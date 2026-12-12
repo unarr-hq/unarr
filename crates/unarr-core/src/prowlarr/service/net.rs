@@ -1064,13 +1064,19 @@ mod tests {
             solver_calls: Mutex<Vec<Instant>>,
         }
         async fn site(headers: HeaderMap) -> AxumResponse {
-            let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).unwrap_or("");
+            let cookie = headers
+                .get(header::COOKIE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
             if cookie.contains("cf_clearance=solved") {
                 return "the page".into_response();
             }
             (
                 StatusCode::FORBIDDEN,
-                [(header::SERVER, "cloudflare"), (header::CONTENT_TYPE, "text/html")],
+                [
+                    (header::SERVER, "cloudflare"),
+                    (header::CONTENT_TYPE, "text/html"),
+                ],
                 CHALLENGE,
             )
                 .into_response()
@@ -1117,11 +1123,22 @@ mod tests {
         assert_eq!(calls.len(), 3);
         // The solver's host has no turn: none waited for one, none taken.
         assert!(
-            !service.last_request.lock().unwrap().contains_key("solver.invalid"),
+            !service
+                .last_request
+                .lock()
+                .unwrap()
+                .contains_key("solver.invalid"),
             "the solver's calls are not counted"
         );
-        let spread = calls.iter().max().unwrap().duration_since(*calls.iter().min().unwrap());
-        assert!(spread < interval / 2, "the solver's calls waited turns: {spread:?}");
+        let spread = calls
+            .iter()
+            .max()
+            .unwrap()
+            .duration_since(*calls.iter().min().unwrap());
+        assert!(
+            spread < interval / 2,
+            "the solver's calls waited turns: {spread:?}"
+        );
         // Each site's own turn is kept: its request again waits it.
         assert!(elapsed >= interval, "{elapsed:?}");
     }
