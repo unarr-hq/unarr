@@ -463,6 +463,67 @@ Library `scaled`; Unarr `6d6c2d3, sha256 037e0896af70`; Sonarr 4.0.20.3014, Rada
 | Radarr /api/v3/queue | 1.5 / 2.1 | 0.7 / 1.2 |
 | Sonarr /api/v3/episode | 5.9 / 41.2 | 2.6 / 4.4 |
 
+### Real library, Sonarr alone (issue #143)
+
+The change of issue #143 is Sonarr's alone (its decisions and its
+schema), so it is measured with `--apps sonarr`: the original Sonarr
+beside Unarr's Sonarr, Radarr not started on either side. Its tables do
+not replace the two above, which measure Sonarr and Radarr together.
+The first run was flagged (the original's warm-up not settled) and is
+not written; this one has ten warm-up passes.
+
+Library `real`; Unarr `8db86c9, sha256 f6662db25902`; Sonarr 4.0.20.3014; first start 300 s, idle 900 s, tail 300 s; .NET heap limit 768 MiB; 10 warm-up passes; 2026-12-12.
+
+| | Sonarr | Unarr | Less |
+|---|--:|--:|--:|
+| First answer on its port | 1.50 s | 0.16 s | 9.6× sooner |
+| Idle, at the end of the idle window: RSS | 220 MiB | 32 MiB | 86 % |
+| Same, anonymous memory | 142 MiB | 11 MiB | 92 % |
+| Idle CPU, from minute 5 of the window | 7.0 s/h | 0.4 s/h | 94 % |
+| The reads: CPU | 1.08 s | 0.21 s | 81 % |
+| The reads: time | 1.03 s | 0.26 s | 75 % |
+| Peak anonymous memory during the reads | 203 MiB | 20 MiB | 90 % |
+| Anonymous memory at the end of the tail | 204 MiB | 19 MiB | 91 % |
+| Idle CPU in the tail, from its first minute | 4.0 s/h | 0.3 s/h | 93 % |
+
+| p50 / max, ms | Originals | Unarr |
+|---|--:|--:|
+| Sonarr /api/v3/series | 7.4 / 9.3 | 2.7 / 5.5 |
+| Sonarr /api/v3/history | 27.3 / 31.6 | 3.3 / 4.0 |
+| Sonarr /api/v3/wanted/missing | 3.7 / 5.1 | 2.1 / 2.3 |
+| Sonarr /api/v3/calendar | 3.5 / 4.8 | 1.4 / 1.6 |
+| Sonarr /api/v3/queue | 1.2 / 1.3 | 0.4 / 1.9 |
+| Sonarr /api/v3/episode | 4.2 / 32.0 | 2.0 / 4.0 |
+
+### Scaled library, Sonarr alone (issue #143)
+
+The same, on the scaled library. The run names `83f2275-dirty`: the
+documentation changed since `8db86c9`, the binary is the same (its
+SHA-256 is that of the real library's run).
+
+Library `scaled`; Unarr `83f2275-dirty, sha256 f6662db25902`; Sonarr 4.0.20.3014; first start 300 s, idle 900 s, tail 300 s; .NET heap limit 768 MiB; 10 warm-up passes; 2026-12-12.
+
+| | Sonarr | Unarr | Less |
+|---|--:|--:|--:|
+| First answer on its port | 1.24 s | 0.16 s | 7.9× sooner |
+| Idle, at the end of the idle window: RSS | 247 MiB | 34 MiB | 86 % |
+| Same, anonymous memory | 170 MiB | 13 MiB | 92 % |
+| Idle CPU, from minute 5 of the window | 6.2 s/h | 0.4 s/h | 93 % |
+| The reads: CPU | 7.52 s | 1.54 s | 80 % |
+| The reads: time | 7.13 s | 1.62 s | 77 % |
+| Peak anonymous memory during the reads | 313 MiB | 28 MiB | 91 % |
+| Anonymous memory at the end of the tail | 297 MiB | 21 MiB | 93 % |
+| Idle CPU in the tail, from its first minute | 3.3 s/h | 0.4 s/h | 86 % |
+
+| p50 / max, ms | Originals | Unarr |
+|---|--:|--:|
+| Sonarr /api/v3/series | 186.1 / 235.4 | 39.4 / 46.9 |
+| Sonarr /api/v3/history | 51.6 / 66.3 | 19.3 / 21.2 |
+| Sonarr /api/v3/wanted/missing | 15.4 / 33.1 | 9.3 / 10.5 |
+| Sonarr /api/v3/calendar | 72.2 / 100.9 | 5.6 / 8.0 |
+| Sonarr /api/v3/queue | 1.4 / 2.6 | 0.4 / 0.7 |
+| Sonarr /api/v3/episode | 4.9 / 36.9 | 2.1 / 3.9 |
+
 Where Unarr is slower than the original, in these tables (whoever updates
 the tables updates this list from them, as CLAUDE.md says):
 
@@ -492,6 +553,12 @@ reads. A write still waits for it, as on the original (up to 1.04 s
 against 1.33 on the whole backup), and Unarr's reads queued behind that
 write wait with it (up to 0.79 s; the original's go on). Three runs by
 hand on each library.
+
+Sonarr alone (the sections "Real library, Sonarr alone" and "Scaled
+library, Sonarr alone" above, the `8db86c9` runs of #143): on the real
+library `/queue`, 1.9 ms at the maximum against 1.3, a single request,
+0.4 ms at p50 against 1.2; on the scaled library no route is slower, at
+p50 or at the maximum.
 
 On the real library, in the `6d6c2d3` run (#87, the decisions of a
 Sonarr batch sharing their series and episodes), no route is slower than
@@ -1353,6 +1420,82 @@ RSS sync is within noise (48.2 and 44.5 MiB): a quarter of its releases
 are of a series in the library. The Radarr rows are the same binary's
 Radarr, unchanged.
 
+### Sonarr's searches (issue #143)
+
+Sonarr's interactive search of a season took 86 s on a homelab library,
+an episode 31 s, with every indexer answer in Prowlarr's cache; Radarr's
+took 282 ms. On the reproduction below the requests of a season search
+(14 indexers, the id tier, the title tier with its two titles, the
+second pages) all go out within 65 ms, in the original's tiers and
+pages, and the time goes to the decisions: each release looked up its
+scene mappings by the title the parser found, and
+`scene_mappings.parse_term` had no index, so each lookup read the whole
+table (16,064 rows on the fixture), several times a release. Radarr's
+search maps its releases to the movie it searches for and has no such
+lookup. The fix indexes the scene mappings by `parse_term` and the
+blocklist by series (Sonarr's migration 11), and parses each title once
+a batch: the indexers of a search list the same releases again and
+again. What the homelab's search spent its first 62 s on, before its
+last indexer was asked, is not established: the search sends to every
+indexer at once and decides once all have answered, and Prowlarr's
+history dates a request when it arrives, not when its answer leaves.
+
+The reproduction, `crates/unarr-api/tests/sonarr_search_speed.rs`: the
+Sonarr fixture's library in a database file, its indexers at mock
+indexers that answer at once, a season search and an episode search of
+Doc (US) (455 releases each) and an RSS sync (90). The same test checks
+that the requests and the decisions are those recorded before the change
+and bounds the database's work per release. Release build (without LTO),
+this container, 2026-12-12, `7844a41` before and `8db86c9` after:
+
+| | Before | After |
+|---|--:|--:|
+| Season search, the first after the start | 964 ms | 446 ms |
+| Episode search | 613 ms | 94 ms |
+| RSS sync, deciding | 164 ms | 39 ms |
+| SQLite steps of the season search | 22,391,800 | 187,800 |
+| Same, per release | 49,212 | 413 |
+
+The first search of a process also compiles the parser's patterns, about
+350 ms of the 446. `make memory-peak`'s scenarios (`--only
+rss,episode-search,episode-search-prowlarr`, three runs, the
+glibc release build of each commit, through Unarr's Prowlarr, which
+caches nothing there), seconds:
+
+| Scenario | Releases | Before | After |
+|---|--:|--:|--:|
+| `rss` | 1106 | 6.44 | 4.82 |
+| `episode-search` | 3337 | 13.18 | 9.61 |
+| `episode-search-prowlarr` | 3342 | 14.06 | 14.06 |
+
+The episode search waits 4.0 s for Prowlarr before its first decision
+in both; the rest is Sonarr's, 3.6 s less. Memory is within noise (the
+rise 95.8 and 94.8 MiB).
+
+After the review (`sonarr/interactive-search-speed` at its head), a
+batch is decided off the database thread, as Lidarr's since #140: the
+catalog in one call, then each question in a call of its own, asked
+once a batch (the scene mappings of a parsed title, the episodes of a
+season, the blocklist of a series), so that other requests are served
+while a search decides. The reproduction now holds 3,000 blocklisted
+releases of the series searched, which the Blocklist check read again
+for every release, the blocklist indexed or not. Release build (without
+LTO), the same container:
+
+| | `21e2d9b` | After |
+|---|--:|--:|
+| Season search, the first after the start | 3,734 ms | 504 ms |
+| Episode search | 3,761 ms | 147 ms |
+| RSS sync, deciding | 809 ms | 43 ms |
+| SQLite steps of the season search | 30,217,800 | 70,400 |
+
+`21e2d9b` is the branch before the review, on the same reproduction;
+its decisions are the recorded ones too. Most of the episode search's
+147 ms is the Blocklist check's comparison of each release with the
+3,000 titles, as before; the original asks the database for the titles
+that match instead. `make memory-peak` and the comparison's tables above
+were not measured again: the reads of the comparison decide no release.
+
 ### The image's allocator
 
 The image holds a static musl build. musl's own allocator takes one lock
@@ -1451,6 +1594,8 @@ idle CPU of each side.
 
 | Date | Library | Unarr | Runs | Originals: idle RSS / CPU | Unarr: idle RSS / CPU | Note |
 |---|---|---|--:|--:|--:|---|
+| 2026-12-12 | scaled, Sonarr alone | `8db86c9` (named `83f2275-dirty`, the same binary) | 1 | 247 MiB / 6.2 s/h | 34 MiB / 0.4 s/h | the same, ten warm-up passes; no route slower than the original's |
+| 2026-12-12 | real, Sonarr alone | `8db86c9` | 1 | 220 MiB / 7.0 s/h | 32 MiB / 0.4 s/h | #143 (`sonarr/interactive-search-speed`): the scene mappings indexed by `parse_term` and the blocklist by series, each title parsed once a batch; the first run with `--apps sonarr`, ten warm-up passes (a run with five flagged the original's warm-up and is not written); `/queue` 1.9 ms at the maximum against 1.3, one request; the searches, not in the reads, in the section "Sonarr's searches" |
 | 2026-12-12 | Lidarr scaled | `4d48f19` | 1 | 258 MiB / 8.6 s/h | 36 MiB / 0.4 s/h | #140, the same binary as the fixture's `4d97a76` run; 12 warm-up passes; `/album` 88.7 ms at p50 against 84.7, 85.5 against 88.4 in the `b28b557` run, a route #140 does not touch (above) |
 | 2026-12-12 | Lidarr fixture | `4d97a76` | 1 | 252 MiB / 8.3 s/h | 29 MiB / 0.4 s/h | #140 (`lidarr/interactive-search-speed`): searches decided off the database thread on a batch read of the library, the missing tracks read by release; the reads do not include `/release` (section "Lidarr's search on a large library": 18.7 s to 0.2 s); 12 warm-up passes, the run with 5 not settled; `/album` 5.8 ms at p50 against 5.5 (above) |
 | 2026-12-10 | Lidarr scaled | `b28b557` | 1 | 289 MiB / 11.4 s/h | 30 MiB / 0.4 s/h | the first run of `make compare-originals APPS=lidarr`: 180 artists, Lidarr alone; no route slower than the original's (section "Lidarr") |

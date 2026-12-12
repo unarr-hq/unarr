@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, Datelike, Utc};
 
 use crate::db::Db;
-use crate::decision::{self, Decision, DecisionInput, SearchCriteria, SearchKind};
+use crate::decision::{self, Decision, SearchCriteria, SearchKind};
 use crate::indexers::request::{self, SearchMode, SeriesIds};
 use crate::indexers::rss::ReleaseInfo;
 use crate::indexers::IndexerService;
@@ -667,21 +667,14 @@ impl SearchService {
         }
         let releases: Vec<ReleaseInfo> = found.releases;
         let queue = self.queue.as_ref().map(|q| q()).unwrap_or_default();
-        let decisions = self
-            .db
-            .call(move |conn| {
-                let catalog = decision::Catalog::load(conn, now)?.with_queue(queue);
-                let lookup = decision::StoreLookup::new(conn);
-                Ok(decision::decide(
-                    &catalog,
-                    &lookup,
-                    now,
-                    releases,
-                    DecisionInput::Search(&criteria),
-                ))
-            })
-            .await?;
-        Ok(decisions)
+        Ok(decision::decide_off_thread(
+            &self.db,
+            queue,
+            now,
+            releases,
+            decision::BatchInput::Search(Box::new(criteria)),
+        )
+        .await?)
     }
 }
 

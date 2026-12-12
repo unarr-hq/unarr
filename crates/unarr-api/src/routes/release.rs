@@ -44,20 +44,7 @@ pub async fn list(State(state): State<AppState>, uri: Uri) -> ApiResult<Json<Vec
             .fetch_recent(now)
             .await?;
         let queue = state.downloads().queued_releases();
-        state
-            .db()
-            .call(move |conn| {
-                let catalog = decision::Catalog::load(conn, now)?.with_queue(queue);
-                let lookup = decision::StoreLookup::new(conn);
-                Ok(decision::decide(
-                    &catalog,
-                    &lookup,
-                    now,
-                    releases,
-                    DecisionInput::Rss,
-                ))
-            })
-            .await?
+        decision::decide_off_thread(state.db(), queue, now, releases, decision::BatchInput::Rss).await?
     };
     let prioritized = state
         .db()

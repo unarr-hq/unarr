@@ -25,9 +25,10 @@ use crate::indexers::rss::ReleaseInfo;
 use crate::model::{CustomFormat, Episode, SceneMapping, Series};
 use crate::parser::title::ParsedEpisodeInfo;
 
-pub use engine::{decide, prioritize, DecisionInput};
+pub use engine::{decide, decide_off_thread, prioritize, BatchInput, DecisionInput};
 pub use lookup::{
-    Catalog, EngineConfig, IndexerInfo, Lookup, ProperDownloadTypes, QueueSource, QueuedRelease, StoreLookup,
+    CallLookup, Catalog, EngineConfig, IndexerInfo, Lookup, ProperDownloadTypes, QueueSource, QueuedRelease,
+    StoreLookup,
 };
 
 /// `DownloadRejectionReason`.

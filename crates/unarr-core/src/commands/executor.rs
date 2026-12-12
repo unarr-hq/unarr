@@ -12,7 +12,7 @@ use tokio::sync::broadcast;
 use super::scheduler;
 use super::{CommandBody, CommandModel, CommandPriority, CommandQueue, CommandStatus, CommandTrigger};
 use crate::db::Db;
-use crate::decision::{self, Decision, DecisionInput};
+use crate::decision::{self, Decision};
 use crate::downloads::pending;
 use crate::downloads::process::{self, Processed};
 use crate::downloads::Downloads;
@@ -2113,20 +2113,8 @@ impl Runtime {
         reports.extend(pending);
         let count = reports.len();
         let queue = self.downloads.queued_releases();
-        let decisions = self
-            .db
-            .call(move |conn| {
-                let catalog = decision::Catalog::load(conn, now)?.with_queue(queue);
-                let lookup = decision::StoreLookup::new(conn);
-                Ok(decision::decide(
-                    &catalog,
-                    &lookup,
-                    now,
-                    reports,
-                    DecisionInput::Rss,
-                ))
-            })
-            .await?;
+        let decisions =
+            decision::decide_off_thread(&self.db, queue, now, reports, decision::BatchInput::Rss).await?;
         let processed = self.process(decisions).await?;
         let mut message = format!(
             "RSS Sync Completed. Reports found: {}, Reports grabbed: {}",

@@ -173,12 +173,13 @@ impl Lookup for MemoryLookup {
         out
     }
 
-    fn blocklist_for_series(&self, series_id: i64) -> Vec<BlocklistEntry> {
+    fn blocklist_for_series(&self, series_id: i64) -> std::sync::Arc<[BlocklistEntry]> {
         self.blocklist
             .iter()
             .filter(|b| b.series_id == series_id)
             .cloned()
-            .collect()
+            .collect::<Vec<_>>()
+            .into()
     }
 
     fn oldest_pending_release_age_minutes(

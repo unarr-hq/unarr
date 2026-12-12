@@ -37,6 +37,7 @@ const SONARR_MIGRATIONS: &[&str] = &[
     include_str!("../migrations/sonarr/0008_episode_statistics.sql"),
     include_str!("../migrations/sonarr/0009_extra_files.sql"),
     include_str!("../migrations/shared/0010_update_history.sql"),
+    include_str!("../migrations/sonarr/0011_decision_lookups.sql"),
 ];
 
 /// Radarr's: the shared tables as they stood when the movie side was
@@ -329,7 +330,18 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         // The sequence existing unarr-sonarr.db files went through.
-        assert_eq!(v, 10);
+        assert_eq!(v, 11);
+        // What every decided release looks up is indexed (issue #143).
+        for index in ["scene_mappings_parse_term", "blocklist_series"] {
+            let found: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                    [index],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(found, 1, "{index}");
+        }
         let tables: i64 = conn
             .query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'series'",

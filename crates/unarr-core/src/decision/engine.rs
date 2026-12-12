@@ -84,6 +84,42 @@ pub fn decide(
     decisions
 }
 
+/// What a batch decided off the database thread is decided for: an owned
+/// [`DecisionInput`], to cross to the thread.
+#[derive(Debug, Clone)]
+pub enum BatchInput {
+    Rss,
+    Search(Box<SearchCriteria>),
+}
+
+/// `GetRssDecision` / `GetSearchDecision` of a whole batch, off the
+/// database thread: the catalog in one call, then each release's queries
+/// in calls of their own ([`CallLookup`](crate::decision::lookup::CallLookup)),
+/// so that the batch does not hold the thread, and every other request,
+/// for as long as it is decided (issue #143). The decisions are those of
+/// [`decide`] on one connection.
+pub async fn decide_off_thread(
+    db: &crate::db::Db,
+    queue: Vec<crate::decision::QueuedRelease>,
+    now: DateTime<Utc>,
+    releases: Vec<ReleaseInfo>,
+    input: BatchInput,
+) -> anyhow::Result<Vec<Decision>> {
+    let db = db.clone();
+    tokio::task::spawn_blocking(move || {
+        let catalog = db
+            .call_blocking(move |conn| Catalog::load(conn, now))?
+            .with_queue(queue);
+        let lookup = crate::decision::lookup::CallLookup::new(db);
+        let input = match &input {
+            BatchInput::Rss => DecisionInput::Rss,
+            BatchInput::Search(criteria) => DecisionInput::Search(criteria),
+        };
+        Ok(decide(&catalog, &lookup, now, releases, input))
+    })
+    .await?
+}
+
 /// The series and episode lists a batch has mapped its releases to, one
 /// copy each: the decisions about one series, or about the same episodes
 /// (every release of one episode, every pack of one season), and the
@@ -93,6 +129,11 @@ pub fn decide(
 struct Shared {
     series: HashMap<i64, Arc<Series>>,
     episodes: HashMap<Vec<i64>, Arc<[Episode]>>,
+    /// The titles parsed so far: the indexers of a search list the same
+    /// release again and again, and parsing a title is most of what a
+    /// decision costs once the lookups are indexed (issue #143). Parsing
+    /// depends on the title and the day alone, both the same in a batch.
+    parsed: HashMap<String, Option<parser::title::ParsedEpisodeInfo>>,
 }
 
 impl Shared {
@@ -168,7 +209,14 @@ fn try_decide(
     shared: &mut Shared,
 ) -> Result<Option<Decision>, mapping::MappingError> {
     let today = ctx.now.date_naive();
-    let mut parsed = parser::parse_title_at(&report.title, today);
+    let mut parsed = match shared.parsed.get(&report.title) {
+        Some(p) => p.clone(),
+        None => {
+            let p = parser::parse_title_at(&report.title, today);
+            shared.parsed.insert(report.title.clone(), p.clone());
+            p
+        }
+    };
     if parsed.as_ref().is_none_or(|p| p.is_possible_special_episode()) {
         let special = mapping::parse_special_episode_title(
             ctx.lookup,
@@ -807,7 +855,7 @@ mod tests {
         fn history_for_episode(&self, episode_id: i64) -> Vec<HistoryEntry> {
             self.library.history_for_episode(episode_id)
         }
-        fn blocklist_for_series(&self, series_id: i64) -> Vec<BlocklistEntry> {
+        fn blocklist_for_series(&self, series_id: i64) -> std::sync::Arc<[BlocklistEntry]> {
             self.library.blocklist_for_series(series_id)
         }
         fn free_space(&self, path: &str) -> Option<i64> {

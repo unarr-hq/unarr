@@ -288,7 +288,7 @@ pub trait Lookup {
     fn scene_mappings_by_parse_term(&self, parse_term: &str) -> Vec<SceneMapping>;
     /// Newest first.
     fn history_for_episode(&self, episode_id: i64) -> Vec<HistoryEntry>;
-    fn blocklist_for_series(&self, series_id: i64) -> Vec<BlocklistEntry>;
+    fn blocklist_for_series(&self, series_id: i64) -> std::sync::Arc<[BlocklistEntry]>;
     /// `PendingReleaseService.OldestPendingRelease`: the age in minutes of the
     /// oldest pending release for these episodes. Pending releases arrive
     /// with the grab pipeline.
@@ -478,11 +478,12 @@ impl Lookup for StoreLookup<'_> {
         logged("history", store::history::for_episode(self.conn, episode_id))
     }
 
-    fn blocklist_for_series(&self, series_id: i64) -> Vec<BlocklistEntry> {
-        logged(
+    fn blocklist_for_series(&self, series_id: i64) -> std::sync::Arc<[BlocklistEntry]> {
+        logged::<Vec<BlocklistEntry>>(
             "blocklist",
             store::history::blocklist_for_series(self.conn, series_id),
         )
+        .into()
     }
 
     fn oldest_pending_release_age_minutes(
@@ -500,6 +501,243 @@ impl Lookup for StoreLookup<'_> {
         }
         crate::downloads::pending::oldest_pending_release_age_hours(self, rows, episode_ids, now)
             .map(|hours| hours * 60.0)
+    }
+
+    fn free_space(&self, path: &str) -> Option<i64> {
+        crate::fs::free_space(std::path::Path::new(path))
+    }
+
+    fn file_exists(&self, path: &str) -> bool {
+        std::path::Path::new(path).exists()
+    }
+}
+
+/// The lookup of a batch decided off the database thread: each query is a
+/// call of its own through `Db::call_blocking`, so that the thread serves
+/// other requests between a batch's queries instead of after the whole
+/// batch (issue #143, as Lidarr's `BatchLookup` of #140). Used from
+/// `spawn_blocking` or a test's thread, never inside a `Db::call`, where
+/// it would wait for itself. Series are cached for the batch, as
+/// [`StoreLookup`] does; what another request writes meanwhile may or may
+/// not be seen, as with the originals' pool of connections.
+pub struct CallLookup {
+    db: crate::db::Db,
+    series_cache: RefCell<HashMap<i64, Option<Series>>>,
+    /// The answers of the batch, by question: its releases ask the same
+    /// again and again (the scene mappings of one parsed title, the
+    /// episodes of one season, the blocklist of one series), each
+    /// question asked of the database thread is a round trip, and nothing
+    /// a batch decides writes what it reads.
+    answers: RefCell<HashMap<String, Box<dyn std::any::Any>>>,
+}
+
+impl CallLookup {
+    pub fn new(db: crate::db::Db) -> CallLookup {
+        CallLookup {
+            db,
+            series_cache: RefCell::new(HashMap::new()),
+            answers: RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// One query, on the store's lookup, in a call of its own.
+    fn ask<T: Default + Send + 'static>(
+        &self,
+        what: &str,
+        query: impl FnOnce(&StoreLookup<'_>) -> T + Send + 'static,
+    ) -> T {
+        logged(
+            what,
+            self.db
+                .call_blocking(move |conn| Ok(query(&StoreLookup::new(conn)))),
+        )
+    }
+
+    /// [`Self::ask`], the answer kept for the batch under `key`.
+    fn ask_once<T: Clone + Default + Send + 'static>(
+        &self,
+        what: &str,
+        key: String,
+        query: impl FnOnce(&StoreLookup<'_>) -> T + Send + 'static,
+    ) -> T {
+        if let Some(kept) = self
+            .answers
+            .borrow()
+            .get(&key)
+            .and_then(|a| a.downcast_ref::<T>())
+        {
+            return kept.clone();
+        }
+        let found = self.ask(what, query);
+        self.answers.borrow_mut().insert(key, Box::new(found.clone()));
+        found
+    }
+
+    fn remember(&self, series: Vec<Series>) -> Vec<Series> {
+        let mut cache = self.series_cache.borrow_mut();
+        for s in &series {
+            cache.insert(s.id, Some(s.clone()));
+        }
+        series
+    }
+
+    fn remember_one(&self, series: Option<Series>) -> Option<Series> {
+        if let Some(s) = &series {
+            self.series_cache.borrow_mut().insert(s.id, Some(s.clone()));
+        }
+        series
+    }
+}
+
+impl Lookup for CallLookup {
+    fn series_by_id(&self, id: i64) -> Option<Series> {
+        if let Some(cached) = self.series_cache.borrow().get(&id) {
+            return cached.clone();
+        }
+        let found = self.ask("series", move |l| l.series_by_id(id));
+        self.series_cache.borrow_mut().entry(id).or_insert(found.clone());
+        found
+    }
+
+    fn series_by_clean_title(&self, clean_title: &str) -> Vec<Series> {
+        let t = clean_title.to_string();
+        let found = self.ask_once("series", format!("title {t}"), move |l| {
+            l.series_by_clean_title(&t)
+        });
+        self.remember(found)
+    }
+
+    fn series_by_clean_title_and_year(&self, clean_title: &str, year: i64) -> Vec<Series> {
+        let t = clean_title.to_string();
+        let found = self.ask_once("series", format!("title {year} {t}"), move |l| {
+            l.series_by_clean_title_and_year(&t, year)
+        });
+        self.remember(found)
+    }
+
+    fn series_inexact(&self, clean_title: &str) -> Vec<Series> {
+        let t = clean_title.to_string();
+        let found = self.ask_once("series", format!("inexact {t}"), move |l| l.series_inexact(&t));
+        self.remember(found)
+    }
+
+    fn series_by_tvdb_id(&self, tvdb_id: i64) -> Option<Series> {
+        let found = self.ask_once("series", format!("tvdb {tvdb_id}"), move |l| {
+            l.series_by_tvdb_id(tvdb_id)
+        });
+        self.remember_one(found)
+    }
+
+    fn series_by_tv_rage_id(&self, tv_rage_id: i64) -> Option<Series> {
+        let found = self.ask_once("series", format!("rage {tv_rage_id}"), move |l| {
+            l.series_by_tv_rage_id(tv_rage_id)
+        });
+        self.remember_one(found)
+    }
+
+    fn series_by_imdb_id(&self, imdb_id: &str) -> Option<Series> {
+        let i = imdb_id.to_string();
+        let found = self.ask_once("series", format!("imdb {i}"), move |l| l.series_by_imdb_id(&i));
+        self.remember_one(found)
+    }
+
+    fn episodes_by_season(&self, series_id: i64, season: i64) -> Vec<Episode> {
+        self.ask_once("episodes", format!("season {series_id} {season}"), move |l| {
+            l.episodes_by_season(series_id, season)
+        })
+    }
+
+    fn episodes_by_scene_season(&self, series_id: i64, scene_season: i64) -> Vec<Episode> {
+        self.ask_once(
+            "episodes",
+            format!("scene season {series_id} {scene_season}"),
+            move |l| l.episodes_by_scene_season(series_id, scene_season),
+        )
+    }
+
+    fn episode_by_number(&self, series_id: i64, season: i64, number: i64) -> Option<Episode> {
+        self.ask_once(
+            "episode",
+            format!("number {series_id} {season} {number}"),
+            move |l| l.episode_by_number(series_id, season, number),
+        )
+    }
+
+    fn episode_by_absolute(&self, series_id: i64, absolute: i64) -> Option<Episode> {
+        self.ask_once("episode", format!("absolute {series_id} {absolute}"), move |l| {
+            l.episode_by_absolute(series_id, absolute)
+        })
+    }
+
+    fn episodes_by_scene_numbering(
+        &self,
+        series_id: i64,
+        scene_season: i64,
+        scene_episode: i64,
+    ) -> Vec<Episode> {
+        self.ask_once(
+            "episodes",
+            format!("scene numbering {series_id} {scene_season} {scene_episode}"),
+            move |l| l.episodes_by_scene_numbering(series_id, scene_season, scene_episode),
+        )
+    }
+
+    fn episodes_by_scene_absolute(&self, series_id: i64, scene_absolute: i64) -> Vec<Episode> {
+        self.ask_once(
+            "episodes",
+            format!("scene absolute {series_id} {scene_absolute}"),
+            move |l| l.episodes_by_scene_absolute(series_id, scene_absolute),
+        )
+    }
+
+    fn episodes_by_air_date(&self, series_id: i64, air_date: &str) -> Vec<Episode> {
+        let d = air_date.to_string();
+        self.ask_once("episodes", format!("air date {series_id} {d}"), move |l| {
+            l.episodes_by_air_date(series_id, &d)
+        })
+    }
+
+    fn episodes_by_file(&self, file_id: i64) -> Vec<Episode> {
+        self.ask_once("episodes", format!("file {file_id}"), move |l| {
+            l.episodes_by_file(file_id)
+        })
+    }
+
+    fn episode_file(&self, id: i64) -> Option<EpisodeFile> {
+        self.ask_once("episode file", format!("episode file {id}"), move |l| {
+            l.episode_file(id)
+        })
+    }
+
+    fn scene_mappings_by_parse_term(&self, parse_term: &str) -> Vec<SceneMapping> {
+        let t = parse_term.to_string();
+        self.ask_once("scene mappings", format!("scene {t}"), move |l| {
+            l.scene_mappings_by_parse_term(&t)
+        })
+    }
+
+    fn history_for_episode(&self, episode_id: i64) -> Vec<HistoryEntry> {
+        self.ask_once("history", format!("history {episode_id}"), move |l| {
+            l.history_for_episode(episode_id)
+        })
+    }
+
+    fn blocklist_for_series(&self, series_id: i64) -> std::sync::Arc<[BlocklistEntry]> {
+        self.ask_once("blocklist", format!("blocklist {series_id}"), move |l| {
+            l.blocklist_for_series(series_id)
+        })
+    }
+
+    fn oldest_pending_release_age_minutes(
+        &self,
+        series_id: i64,
+        episode_ids: &[i64],
+        now: DateTime<Utc>,
+    ) -> Option<f64> {
+        let ids = episode_ids.to_vec();
+        self.ask("pending releases", move |l| {
+            l.oldest_pending_release_age_minutes(series_id, &ids, now)
+        })
     }
 
     fn free_space(&self, path: &str) -> Option<i64> {

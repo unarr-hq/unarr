@@ -39,6 +39,8 @@ base64 = "0.22"
 futures-util = "0.3"
 
 [dev-dependencies]
+# The progress handler counts the database's work in a test (issue #143).
+rusqlite = { workspace = true, features = ["hooks"] }
 unarr-mock.workspace = true
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
