@@ -262,7 +262,7 @@ impl Outbound {
     /// (`ConfigService`'s `Proxy…` and `CertificateValidation`), with the
     /// originals' defaults. An enumeration is stored by name; an older
     /// database may hold its number.
-    pub fn load(conn: &rusqlite::Connection) -> anyhow::Result<Outbound> {
+    pub fn load(conn: &crate::sql::Connection) -> anyhow::Result<Outbound> {
         let values: std::collections::HashMap<String, String> =
             crate::store::config::all_config(conn)?.into_iter().collect();
         let text = |key: &str| values.get(key).cloned().unwrap_or_default();

@@ -487,7 +487,7 @@ pub async fn metadata_test_all(State(state): State<AppState>) -> ApiResult<Json<
 /// endpoints list `GetDefaultDefinitions`, one per implementation, with
 /// no filter. Returns how many were removed.
 pub fn remove_missing_implementations(
-    conn: &rusqlite::Connection,
+    conn: &unarr_core::sql::Connection,
     personality: unarr_core::Personality,
 ) -> anyhow::Result<usize> {
     let mut removed = 0;

@@ -8,7 +8,7 @@ use super::MovieDownloads;
 use crate::commands::{CommandBody, CommandPriority, CommandTrigger};
 use crate::decision::ReleaseSource;
 
-fn config_bool(conn: &rusqlite::Connection, key: &str, default: bool) -> bool {
+fn config_bool(conn: &crate::sql::Connection, key: &str, default: bool) -> bool {
     crate::store::config::config(conn, key)
         .ok()
         .flatten()

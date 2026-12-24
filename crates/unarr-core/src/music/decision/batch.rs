@@ -19,8 +19,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use crate::db::Db;
 use crate::music::decision::{
@@ -234,7 +234,7 @@ pub(super) fn files_of(conn: &Connection, album_ids: &[i64]) -> anyhow::Result<H
         let files = store::track_files_where(
             conn,
             &format!("WHERE f.album_id IN ({marks}) ORDER BY f.id"),
-            rusqlite::params_from_iter(chunk),
+            crate::sql::params_from_iter(chunk),
         )?;
         for f in files {
             out.entry(f.album_id).or_default().push(FileFacts {
@@ -261,7 +261,7 @@ pub(super) fn history_of(
             "SELECT album_id, event_type, date, quality, download_id, source_title FROM history
               WHERE album_id IN ({marks}) ORDER BY date DESC, id DESC"
         ))?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(chunk), |r| {
+        let rows = stmt.query_map(crate::sql::params_from_iter(chunk), |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, Option<i64>>(1)?,

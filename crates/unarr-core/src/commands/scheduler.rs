@@ -2,8 +2,8 @@
 //! `scheduled_tasks` table with the originals' intervals, and the tick
 //! that pushes the ones that are due.
 
+use crate::sql::Connection;
 use chrono::{DateTime, Duration, Utc};
-use rusqlite::Connection;
 
 use super::{CommandBody, CommandPriority};
 use crate::model::ScheduledTask;
@@ -199,6 +199,11 @@ fn tasks_for(
     backlog: super::backlog::Settings,
 ) -> anyhow::Result<Vec<(String, i64)>> {
     let mut tasks = original_tasks_for(conn, personality)?;
+    // ZIP backups snapshot a SQLite file. Also remove any imported backup
+    // task when the scheduler reconciles the defaults on PostgreSQL.
+    if conn.is_postgres() {
+        tasks.retain(|(name, _)| name != "NzbDrone.Core.Backup.BackupCommand");
+    }
     if backlog.enabled() && super::backlog::applies_to(personality) {
         tasks.push((super::backlog::TYPE_NAME.to_string(), backlog.minutes));
     }

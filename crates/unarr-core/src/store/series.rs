@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{named_params, params, Connection, Row};
+use crate::sql::{named_params, params, Connection, Row};
 
 use super::{from_json, parse_enum, parse_ts, parse_ts_required, to_json, ts};
 use crate::model::{Image, NewItemMonitor, Ratings, Season, Series, SeriesStatus, SeriesType};
@@ -338,7 +338,7 @@ pub fn list(conn: &Connection) -> anyhow::Result<Vec<Series>> {
     let mut out = Vec::new();
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
-        out.push(from_row(row, false)?);
+        out.push(from_row(&row, false)?);
     }
     attach_children(conn, &mut out)?;
     Ok(out)
@@ -350,7 +350,7 @@ pub fn get(conn: &Connection, id: i64) -> anyhow::Result<Option<Series>> {
     let Some(row) = rows.next()? else {
         return Ok(None);
     };
-    let mut out = vec![from_row(row, true)?];
+    let mut out = vec![from_row(&row, true)?];
     drop(rows);
     attach_children(conn, &mut out)?;
     Ok(out.pop())
@@ -368,7 +368,7 @@ pub fn get_many(conn: &Connection, ids: &[i64]) -> anyhow::Result<Vec<Series>> {
     let mut out = Vec::new();
     let mut rows = stmt.query(params![json])?;
     while let Some(row) = rows.next()? {
-        out.push(from_row(row, false)?);
+        out.push(from_row(&row, false)?);
     }
     drop(rows);
     attach_children(conn, &mut out)?;
@@ -399,7 +399,7 @@ fn query_series(
     let mut rows = stmt.query(params)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(from_row(row, false)?);
+        out.push(from_row(&row, false)?);
     }
     drop(rows);
     attach_children(conn, &mut out)?;

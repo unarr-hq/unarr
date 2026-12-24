@@ -3,7 +3,7 @@
 //! title, the grab history and the media info, each source trusted as the
 //! original trusts it.
 
-use rusqlite::Connection;
+use crate::sql::Connection;
 
 use super::local::{GrabbedMovieRelease, LocalMovie};
 use crate::decision::upgradable::compare_revision;

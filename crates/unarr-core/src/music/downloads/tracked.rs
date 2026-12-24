@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use crate::downloadclients::{DownloadClientDefinition, DownloadClientItem};
 use crate::downloads::{StatusMessage, TrackedDownloadState, TrackedDownloadStatus};

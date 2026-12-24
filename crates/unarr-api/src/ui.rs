@@ -609,7 +609,7 @@ pub fn new_user(id: i64, username: &str, password: &str) -> anyhow::Result<User>
 /// one a `config.xml` from before Sonarr v3 names becomes the user. Whether
 /// it was added.
 pub fn add_legacy_user(
-    conn: &rusqlite::Connection,
+    conn: &unarr_core::sql::Connection,
     legacy: &unarr_core::config::LegacyUser,
 ) -> anyhow::Result<bool> {
     // A `config.xml` with the two elements left empty names nobody: a

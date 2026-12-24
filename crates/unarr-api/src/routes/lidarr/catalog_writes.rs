@@ -702,7 +702,12 @@ fn delay_items(body: &Value) -> String {
     Value::Array(items).to_string()
 }
 
-fn write_delay_profile(conn: &rusqlite::Connection, id: i64, order: i64, body: &Value) -> anyhow::Result<()> {
+fn write_delay_profile(
+    conn: &unarr_core::sql::Connection,
+    id: i64,
+    order: i64,
+    body: &Value,
+) -> anyhow::Result<()> {
     let flag = |k: &str| body.get(k).and_then(Value::as_bool).unwrap_or(false);
     conn.execute(
         "INSERT OR REPLACE INTO delay_profiles (id, name, items, sort_order, tags, bypass_if_highest_quality,
@@ -778,13 +783,13 @@ pub async fn delay_profile_update(
     Ok(accepted(out))
 }
 
-fn orders(conn: &rusqlite::Connection) -> anyhow::Result<Vec<(i64, i64)>> {
+fn orders(conn: &unarr_core::sql::Connection) -> anyhow::Result<Vec<(i64, i64)>> {
     let mut stmt = conn.prepare("SELECT id, sort_order FROM delay_profiles ORDER BY sort_order, id")?;
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-fn set_orders(conn: &rusqlite::Connection, all: &[(i64, i64)]) -> anyhow::Result<()> {
+fn set_orders(conn: &unarr_core::sql::Connection, all: &[(i64, i64)]) -> anyhow::Result<()> {
     for (id, order) in all {
         conn.execute(
             "UPDATE delay_profiles SET sort_order = ?2 WHERE id = ?1",

@@ -2,8 +2,8 @@
 //! an item a client reports, matched back to the movie it is for, through
 //! its title or the history of its grab.
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use crate::downloadclients::{DownloadClientDefinition, DownloadClientItem};
 use crate::downloads::{StatusMessage, TrackedDownloadState, TrackedDownloadStatus};

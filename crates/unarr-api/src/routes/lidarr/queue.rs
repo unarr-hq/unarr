@@ -9,12 +9,12 @@ use axum::extract::{Path, State};
 use axum::http::Uri;
 use axum::Json;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 use unarr_core::downloads::{TrackedDownloadState, TrackedDownloadStatus};
 use unarr_core::music::decision::protocol_name;
 use unarr_core::music::downloads::AlbumQueueItem;
 use unarr_core::music::store::{self, Album, AlbumRelease, Artist};
+use unarr_core::sql::Connection;
 
 use super::release::quality_resource;
 use super::resources::{self as res, AlbumContext};

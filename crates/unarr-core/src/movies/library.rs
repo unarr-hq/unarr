@@ -5,8 +5,8 @@
 
 use std::sync::LazyLock;
 
+use crate::sql::Connection;
 use fancy_regex::Regex;
-use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use crate::db::Db;

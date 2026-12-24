@@ -1,8 +1,8 @@
 //! Per-provider failure state: the originals' `IndexerStatus` and
 //! `DownloadClientStatus` rows, one per provider, created on first use.
 
+use crate::sql::{named_params, params, Connection, OptionalExtension, Row};
 use chrono::{DateTime, Utc};
-use rusqlite::{named_params, params, Connection, OptionalExtension, Row};
 
 use super::{parse_ts, ts};
 use crate::model::ProviderKind;

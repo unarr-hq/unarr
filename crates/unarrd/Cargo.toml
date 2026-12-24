@@ -13,6 +13,7 @@ name = "unarrd"
 path = "src/main.rs"
 
 [features]
+postgres = ["unarr-core/postgres", "unarr-import/postgres", "unarr-api/postgres"]
 # A build that panics where a test asks it to, for `make panic-test`.
 # Never part of a published binary: `make build` and the image build
 # without it.
@@ -34,6 +35,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 chrono.workspace = true
 serde_json.workspace = true
+roxmltree.workspace = true
 
 [dev-dependencies]
 # A library's `log` records, as html5ever writes them, in the tests of the

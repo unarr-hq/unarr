@@ -48,7 +48,7 @@ async fn load_library(state: &AppState, tmdb_id: Option<i64>, id: Option<i64>) -
 /// These movies with their alternative titles and files. The whole library
 /// reads every title at once; a part of it, only its own.
 pub(super) fn library_of(
-    conn: &rusqlite::Connection,
+    conn: &unarr_core::sql::Connection,
     all: Vec<Movie>,
     whole_library: bool,
 ) -> anyhow::Result<Library> {
@@ -253,7 +253,7 @@ pub(super) struct Collections {
 }
 
 /// What every collection's resource is made of, on the caller's connection.
-pub(super) fn read_collections(conn: &rusqlite::Connection) -> anyhow::Result<Collections> {
+pub(super) fn read_collections(conn: &unarr_core::sql::Connection) -> anyhow::Result<Collections> {
     let mut members: HashMap<i64, Vec<_>> = HashMap::new();
     for m in movies::metadata_in_collections(conn)? {
         members.entry(m.collection_tmdb_id).or_default().push(m);

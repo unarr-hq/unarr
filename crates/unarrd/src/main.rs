@@ -13,6 +13,7 @@ use unarr_core::{Db, Personality};
 #[path = "../../unarr-core/tests/common/callsites.rs"]
 mod callsites;
 mod console;
+mod postgres;
 
 /// The allocator of the static musl build, the one the image ships. musl's
 /// own takes one lock for every allocation, so the threads that serve
@@ -69,6 +70,11 @@ struct Args {
     /// holds its database.
     #[arg(long, env = "UNARR_IMPORT_FROM", value_delimiter = ',')]
     import_from: Vec<PathBuf>,
+
+    /// Copy the named originals' public PostgreSQL tables on first start.
+    /// Comma separated. Each app uses its own PostgreSQL connection settings.
+    #[arg(long, env = "UNARR_IMPORT_POSTGRES", value_delimiter = ',')]
+    import_postgres: Vec<String>,
 
     /// The ffprobe binary for media info; `ffprobe` on the PATH when unset.
     #[arg(long, env = "UNARR_FFPROBE")]
@@ -762,11 +768,75 @@ fn open_restoring(
     }
 }
 
+#[cfg(feature = "postgres")]
+fn import_postgres(personality: Personality, dsn: &str, db: &Db) -> anyhow::Result<()> {
+    // The source marker is committed in the same transaction as the data.
+    // After success no further connection to the original tables is needed.
+    if let Some(app) = db.call_blocking(|conn| unarr_core::store::config::meta(conn, "source.app"))? {
+        anyhow::ensure!(
+            app == personality.app_name(),
+            "another application was imported here"
+        );
+        return Ok(());
+    }
+    let report = unarr_import::postgres::import(personality, dsn, db)
+        .with_context(|| format!("importing {} from PostgreSQL", personality.app_name()))?;
+    tracing::info!(
+        migration = report.migration_version,
+        counts = ?report.counts,
+        skipped = ?report.skipped,
+        "imported PostgreSQL data"
+    );
+    Ok(())
+}
+
 fn open_personality(personality: Personality, args: &Args, logs: &LogBuffer) -> anyhow::Result<Opened> {
     let own_dir = args.data.join(personality_dir(personality));
     std::fs::create_dir_all(&own_dir).with_context(|| format!("creating {}", own_dir.display()))?;
-    let legacy = legacy_source(personality, &own_dir, &args.data, &args.import_from);
-    let (db, mut host) = open_restoring(personality, &own_dir, legacy.as_deref())?;
+    // Select the store before looking for a legacy SQLite file. A previous
+    // SQLite installation may have left a stale copy in the same directory.
+    let marker = own_dir.join(".postgres");
+    let import = args
+        .import_postgres
+        .iter()
+        .any(|app| app.eq_ignore_ascii_case(personality.app_name()));
+    let (db, mut host, legacy) = match postgres::settings(personality, &own_dir)? {
+        #[cfg(feature = "postgres")]
+        Some(dsn) => {
+            anyhow::ensure!(
+                !own_dir.join(unarr_core::backup::RESTORE_DIR).exists(),
+                "a SQLite restore is pending. Resolve it before starting with PostgreSQL"
+            );
+            let db = Db::open_postgres(&dsn, personality)?;
+            // A failed import or config read must not allow the next boot
+            // to silently open an old SQLite library.
+            if !marker.try_exists()? {
+                std::fs::write(&marker, "PostgreSQL\n")?;
+            }
+            if import {
+                if !own_dir.join("config.xml").try_exists()? {
+                    tracing::warn!("No config.xml to carry over. Check authentication and the new API key before exposing the service");
+                }
+                import_postgres(personality, &dsn, &db)?;
+            }
+            let host = prepare_database(personality, &own_dir, None, &db)?;
+            tracing::info!("using PostgreSQL");
+            (db, host, None)
+        }
+        #[cfg(not(feature = "postgres"))]
+        Some(_) => anyhow::bail!("PostgreSQL requires a build with the postgres feature"),
+        None => {
+            anyhow::ensure!(
+                !import,
+                "--import-postgres requires PostgreSQL connection settings"
+            );
+            anyhow::ensure!(!marker.try_exists()?,
+                "PostgreSQL settings are missing. Restore them, or remove .postgres to explicitly switch to SQLite");
+            let legacy = legacy_source(personality, &own_dir, &args.data, &args.import_from);
+            let (db, host) = open_restoring(personality, &own_dir, legacy.as_deref())?;
+            (db, host, legacy)
+        }
+    };
 
     let config_file = own_config_file(&own_dir, legacy.as_deref());
     take_saved_host_settings(&db, &mut host, config_file.as_deref())?;
@@ -1202,6 +1272,13 @@ fn main() -> anyhow::Result<()> {
         .iter()
         .map(|name| parse_personality(name))
         .collect::<anyhow::Result<_>>()?;
+    for app in &args.import_postgres {
+        let selected = parse_personality(app)?;
+        anyhow::ensure!(
+            personalities.contains(&selected),
+            "--import-postgres names a personality that is not enabled: {app}"
+        );
+    }
     unarr_core::mediafiles::mediainfo::set_ffprobe_path(args.ffprobe.clone());
     unarr_core::music::fingerprint::set_fpcalc_path(args.fpcalc.clone());
     unarr_core::prowlarr::service::set_default_search_cache(std::time::Duration::from_secs(
@@ -1249,7 +1326,21 @@ fn main() -> anyhow::Result<()> {
         ),
     }
     if !args.import_from.is_empty() {
-        check_import_source(&args.import_from, &personalities, &args.data)?;
+        let mut sqlite = Vec::new();
+        for &app in &personalities {
+            let dir = args.data.join(personality_dir(app));
+            if !args
+                .import_postgres
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(app.app_name()))
+                && postgres::settings(app, &dir)?.is_none()
+                && !dir.join(".postgres").try_exists()?
+            {
+                sqlite.push(app);
+            }
+        }
+        anyhow::ensure!(!sqlite.is_empty(), "--import-from requires a SQLite personality");
+        check_import_source(&args.import_from, &sqlite, &args.data)?;
     }
 
     // Whatever an earlier run said: nothing listens yet.

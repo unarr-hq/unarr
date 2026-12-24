@@ -18,9 +18,9 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
 use fancy_regex::Regex;
-use rusqlite::Connection;
 
 use super::aggregate::{self, MOVIE_SUBTITLE_LANGUAGES};
 use super::events::MovieImportEvent;

@@ -4,8 +4,8 @@
 //! rows `HistoryService` writes for them are written here; the SignalR
 //! relay and the notifications read the values.
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use super::local::{DeletedMovieFile, GrabbedMovieRelease, LocalMovie};

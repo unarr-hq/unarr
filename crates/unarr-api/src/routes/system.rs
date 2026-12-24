@@ -50,7 +50,7 @@ pub struct SystemResource {
     pub package_version: &'static str,
     pub package_author: &'static str,
     pub package_update_mechanism: &'static str,
-    pub database_version: &'static str,
+    pub database_version: String,
     pub database_type: &'static str,
 }
 
@@ -73,6 +73,10 @@ pub async fn status(State(state): State<AppState>) -> ApiResult<Json<SystemResou
         .await?
         .and_then(|v| v.parse().ok());
     let migration = reported_migration(source, compat::emulated_migration(personality));
+    let (database_type, database_version) = match state.db().postgres_version() {
+        Some(version) => ("postgreSQL", version),
+        None => ("sqLite", rusqlite::version()),
+    };
 
     Ok(Json(SystemResource {
         app_name: personality.app_name(),
@@ -108,8 +112,8 @@ pub async fn status(State(state): State<AppState>) -> ApiResult<Json<SystemResou
         package_version: compat::UNARR_VERSION,
         package_author: compat::UNARR_PACKAGE_AUTHOR,
         package_update_mechanism: "external",
-        database_version: rusqlite::version(),
-        database_type: "sqLite",
+        database_version: database_version.to_owned(),
+        database_type,
     }))
 }
 
@@ -169,12 +173,7 @@ pub async fn api_root() -> Json<serde_json::Value> {
 /// `GET /ping` (`PingController`): open to anyone, for uptime checks and
 /// container healthchecks; 500 when the database does not answer.
 pub async fn ping(State(state): State<AppState>) -> impl IntoResponse {
-    let answers = state
-        .db()
-        .call(|conn| unarr_core::store::config::meta(conn, "source.app"))
-        .await
-        .is_ok();
-    if answers {
+    if state.db().ping().await.is_ok() {
         (StatusCode::OK, Json(serde_json::json!({"status": "OK"})))
     } else {
         (

@@ -12,6 +12,7 @@ Each option has an environment variable; the option wins.
 |---|---|---|---|
 | `--personalities` | `UNARR_PERSONALITIES` | `sonarr` | The personalities to run, comma separated: `sonarr`, `radarr`, `prowlarr`, `lidarr`. |
 | `--data` | `UNARR_CONFIG` | `/config` | Unarr's own files, one folder per personality (`sonarr/`, `radarr/`, `prowlarr/`, `lidarr/`). |
+| `--import-postgres` | `UNARR_IMPORT_POSTGRES` | | Comma-separated personalities to import from PostgreSQL on first start. See [PostgreSQL](postgresql.md) for the build, connection settings and privileges. |
 | `--import-from` | `UNARR_IMPORT_FROM` | | The originals' folders to import at first start, repeated or comma separated: each personality takes the one holding its database. Needed at the first start only. Their data is never changed, and they can be mounted read-only. Without it, each personality looks in `<data>/<personality>`, then in `<data>`. |
 | `--bind` | `UNARR_BIND` | `BindAddress` of `config.xml` | The address every personality listens on. `*` means every IPv4 address (`0.0.0.0`). The port is always the one of `config.xml`. |
 | `--ffprobe` | `UNARR_FFPROBE` | `ffprobe` on the `PATH` | The `ffprobe` binary for media info. The `-full` images include it. The others have none: mount a static build, at `/usr/local/bin/ffprobe` it is on the `PATH`: for example from these [static FFmpeg builds](https://johnvansickle.com/ffmpeg/), `amd64`, `arm64`, or `armhf` for armv7 (32-bit ARM). |
@@ -23,6 +24,14 @@ Each option has an environment variable; the option wins.
 
 `unarrd healthcheck` is the health check (below); `unarrd --help` prints
 the options.
+
+## Database
+
+SQLite is the default. A build with the `postgres` feature accepts
+per-application PostgreSQL settings such as `SONARR__POSTGRES__HOST`
+or `PostgresHost` in `sonarr/config.xml`. To carry over an existing
+library, set `UNARR_IMPORT_POSTGRES` before the first start.
+See [PostgreSQL setup and migration](postgresql.md).
 
 ## Backlog search
 

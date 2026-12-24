@@ -1,8 +1,8 @@
 //! Providers (indexers, download clients, notifications, import lists,
 //! metadata) and the smaller settings tables.
 
+use crate::sql::{named_params, params, Connection, Row};
 use chrono::{DateTime, Utc};
-use rusqlite::{named_params, params, Connection, Row};
 
 use super::{from_json, parse_enum, parse_ts_precise, to_json, ts_precise};
 use crate::model::{
@@ -102,7 +102,7 @@ pub fn list_providers(conn: &Connection, kind: ProviderKind) -> anyhow::Result<V
     let mut rows = stmt.query(params![kind.as_str()])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(provider_from_row(row)?);
+        out.push(provider_from_row(&row)?);
     }
     Ok(out)
 }
@@ -111,7 +111,7 @@ pub fn get_provider(conn: &Connection, kind: ProviderKind, id: i64) -> anyhow::R
     let mut stmt = conn.prepare("SELECT * FROM providers WHERE kind = ?1 AND id = ?2")?;
     let mut rows = stmt.query(params![kind.as_str(), id])?;
     match rows.next()? {
-        Some(row) => Ok(Some(provider_from_row(row)?)),
+        Some(row) => Ok(Some(provider_from_row(&row)?)),
         None => Ok(None),
     }
 }

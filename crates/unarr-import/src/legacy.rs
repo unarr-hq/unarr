@@ -1,17 +1,17 @@
-//! Reading an original application's SQLite database: what the importers
+//! Reading an original application's database: what the importers
 //! of every personality share.
 //!
 //! The legacy schema is read table by table through `SELECT *` and columns are
 //! fetched by name, so a column added by a later migration is simply absent
 //! (and defaulted) on older databases.
 
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::types::{FromSql, Value as SqlValue};
-use rusqlite::{Connection, OpenFlags, Row, Statement};
+use rusqlite::{Connection, OpenFlags, Row};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use unarr_core::indexers::rss::ReleaseInfo;
@@ -32,20 +32,117 @@ pub struct ImportReport {
     pub skipped: BTreeMap<String, i64>,
 }
 
-/// Tables with rows that nothing reads, by name: those not in `handled`.
-pub(crate) fn skipped_tables(legacy: &Connection, handled: &[&str]) -> anyhow::Result<BTreeMap<String, i64>> {
-    let mut stmt = legacy.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")?;
-    let names: Vec<String> = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<Result<_, _>>()?;
-    let mut out = BTreeMap::new();
-    for name in names {
-        if handled.contains(&name.as_str()) {
-            continue;
+/// The source is independent of the target's storage backend. Cache
+/// table names and sequence high-water marks before mapping any rows.
+pub(crate) struct Legacy {
+    pub source: Source,
+    pub version: i64,
+    pub tables: BTreeSet<String>,
+    pub sequences: BTreeMap<String, i64>,
+}
+
+pub(crate) enum Source {
+    Sqlite(Connection, PathBuf),
+    #[cfg(feature = "postgres")]
+    Postgres(Box<crate::postgres::Reader>),
+}
+
+impl Legacy {
+    pub fn open(path: &Path) -> anyhow::Result<Self> {
+        let conn = open_legacy(path).with_context(|| format!("opening {}", path.display()))?;
+        let version = conn
+            .query_row("SELECT max(Version) FROM VersionInfo", [], |r| r.get(0))
+            .context("reading VersionInfo")?;
+        let tables: BTreeSet<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        let sequences = if tables.contains("sqlite_sequence") {
+            conn.prepare("SELECT name, seq FROM sqlite_sequence")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?
+        } else {
+            BTreeMap::new()
+        };
+        Ok(Self {
+            source: Source::Sqlite(conn, path.to_owned()),
+            version,
+            tables,
+            sequences,
+        })
+    }
+
+    pub fn label(&self) -> String {
+        match &self.source {
+            Source::Sqlite(_, path) => path.display().to_string(),
+            #[cfg(feature = "postgres")]
+            Source::Postgres(_) => "PostgreSQL".to_owned(),
         }
-        let rows: i64 = legacy.query_row(&format!("SELECT count(*) FROM \"{name}\""), [], |r| r.get(0))?;
-        if rows > 0 {
-            out.insert(name, rows);
+    }
+
+    pub fn count(&self, name: &str) -> anyhow::Result<i64> {
+        if !self.tables.contains(name) {
+            return Ok(0);
+        }
+        match &self.source {
+            Source::Sqlite(conn, _) => {
+                let table = name.replace('"', "\"\"");
+                Ok(conn.query_row(&format!("SELECT count(*) FROM \"{table}\""), [], |r| r.get(0))?)
+            }
+            #[cfg(feature = "postgres")]
+            Source::Postgres(reader) => reader.count(name),
+        }
+    }
+
+    /// Table and projection are always constants from the importer. Only
+    /// data crosses the source/target boundary, never the source's SQL.
+    pub fn rows(
+        &self,
+        table: &'static str,
+        fields: &str,
+        mut visit: impl FnMut(&LegacyRow) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        if !self.tables.contains(table) {
+            tracing::warn!(table, "legacy table missing, skipping");
+            return Ok(());
+        }
+        match &self.source {
+            Source::Sqlite(conn, _) => {
+                let mut stmt = conn.prepare(&format!("SELECT {fields} FROM \"{table}\" ORDER BY Id"))?;
+                let names: Vec<String> = stmt.column_names().map(|s| s.to_owned()).collect();
+                let mut rows = stmt.query([])?;
+                while let Some(row) = rows.next()? {
+                    visit(&LegacyRow {
+                        row: Cells::Sqlite(row),
+                        names: &names,
+                        table,
+                    })?;
+                }
+                Ok(())
+            }
+            #[cfg(feature = "postgres")]
+            Source::Postgres(reader) => reader
+                .rows(table, fields, |names, values| {
+                    visit(&LegacyRow {
+                        row: Cells::Postgres(values),
+                        names,
+                        table,
+                    })
+                })
+                .context(crate::postgres::ImportError::Source(table)),
+        }
+    }
+}
+
+/// Tables with rows that nothing reads, by name: those not in `handled`.
+pub(crate) fn skipped_tables(legacy: &Legacy, handled: &[&str]) -> anyhow::Result<BTreeMap<String, i64>> {
+    let mut out = BTreeMap::new();
+    for name in &legacy.tables {
+        if !handled.contains(&name.as_str()) {
+            let rows = legacy.count(name)?;
+            if rows > 0 {
+                out.insert(name.clone(), rows);
+            }
         }
     }
     Ok(out)
@@ -109,7 +206,7 @@ pub(crate) fn legacy_release(v: &Value) -> ReleaseInfo {
 
 /// The status rows of a provider kind.
 pub(crate) fn read_statuses(
-    legacy: &Connection,
+    legacy: &Legacy,
     table: &'static str,
 ) -> anyhow::Result<Vec<(i64, ProviderStatus)>> {
     read_table(legacy, table, |r| {
@@ -247,12 +344,29 @@ fn file_uri(path: &Path) -> anyhow::Result<String> {
 
 /// Row with column lookup by name that tolerates absent columns.
 pub(crate) struct LegacyRow<'a> {
-    row: &'a Row<'a>,
+    row: Cells<'a>,
     names: &'a [String],
     table: &'static str,
 }
 
+enum Cells<'a> {
+    Sqlite(&'a Row<'a>),
+    #[cfg(feature = "postgres")]
+    Postgres(&'a [SqlValue]),
+}
+
 impl LegacyRow<'_> {
+    pub fn get<T: FromSql>(&self, index: usize) -> anyhow::Result<T> {
+        match self.row {
+            Cells::Sqlite(row) => Ok(row.get(index)?),
+            #[cfg(feature = "postgres")]
+            Cells::Postgres(values) => {
+                let value = values.get(index).context("missing PostgreSQL column")?;
+                Ok(T::column_result(value.into())?)
+            }
+        }
+    }
+
     fn index(&self, name: &str) -> Option<usize> {
         self.names.iter().position(|n| n == name)
     }
@@ -262,9 +376,7 @@ impl LegacyRow<'_> {
         let i = self
             .index(name)
             .ok_or_else(|| anyhow::anyhow!("{}.{name} is missing in this database", self.table))?;
-        self.row
-            .get::<_, T>(i)
-            .with_context(|| format!("{}.{name}", self.table))
+        self.get::<T>(i).with_context(|| format!("{}.{name}", self.table))
     }
 
     /// Column that may be NULL or absent.
@@ -272,8 +384,7 @@ impl LegacyRow<'_> {
         match self.index(name) {
             None => Ok(None),
             Some(i) => self
-                .row
-                .get::<_, Option<T>>(i)
+                .get::<Option<T>>(i)
                 .with_context(|| format!("{}.{name}", self.table)),
         }
     }
@@ -338,30 +449,15 @@ impl LegacyRow<'_> {
 
 /// Run `SELECT * FROM table` and map every row.
 pub(crate) fn read_table<T>(
-    legacy: &Connection,
+    legacy: &Legacy,
     table: &'static str,
     mut map: impl FnMut(&LegacyRow) -> anyhow::Result<T>,
 ) -> anyhow::Result<Vec<T>> {
-    let exists: i64 = legacy.query_row(
-        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
-        [table],
-        |r| r.get(0),
-    )?;
-    if exists == 0 {
-        tracing::warn!(table, "legacy table missing, skipping");
-        return Ok(Vec::new());
-    }
-    let mut stmt: Statement = legacy.prepare(&format!("SELECT * FROM \"{table}\" ORDER BY Id"))?;
-    let names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
-    let mut rows = stmt.query([])?;
     let mut out = Vec::new();
-    while let Some(row) = rows.next()? {
-        out.push(map(&LegacyRow {
-            row,
-            names: &names,
-            table,
-        })?);
-    }
+    legacy.rows(table, "*", |r| {
+        out.push(map(r)?);
+        Ok(())
+    })?;
     Ok(out)
 }
 

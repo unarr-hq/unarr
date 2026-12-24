@@ -1,7 +1,7 @@
 //! History and blocklist.
 
+use crate::sql::{named_params, params, Connection, Row};
 use chrono::{DateTime, Utc};
-use rusqlite::{named_params, params, Connection, Row};
 
 use super::paging::Paging;
 use super::{from_json, parse_enum, parse_ts, parse_ts_required, quality_from_row, to_json, ts};
@@ -45,7 +45,7 @@ fn query(conn: &Connection, sql: &str, params: &[&dyn rusqlite::ToSql]) -> anyho
     let mut rows = stmt.query(params)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(from_row(row)?);
+        out.push(from_row(&row)?);
     }
     Ok(out)
 }
@@ -98,8 +98,8 @@ fn filter_sql(f: &HistoryFilter) -> String {
     if let Some(id) = f.episode_id {
         clauses.push(format!("h.episode_id = {id}"));
     }
-    if let Some(d) = &f.download_id {
-        clauses.push(format!("h.download_id = '{}'", d.replace('\'', "''")));
+    if f.download_id.is_some() {
+        clauses.push("h.download_id = ?".to_owned());
     }
     if !f.series_ids.is_empty() {
         let list: Vec<String> = f.series_ids.iter().map(|i| i.to_string()).collect();
@@ -132,16 +132,25 @@ pub fn paged(
         "FROM history h JOIN series s ON s.id = h.series_id JOIN episodes e ON e.id = h.episode_id WHERE {}",
         filter_sql(filter)
     );
-    let total: i64 = conn.query_row(&format!("SELECT count(*) {base}"), [], |r| r.get(0))?;
+    let mut params: Vec<&dyn rusqlite::ToSql> = Vec::new();
+    if let Some(id) = &filter.download_id {
+        params.push(id);
+    }
+    let total: i64 = conn.query_row(&format!("SELECT count(*) {base}"), params.as_slice(), |r| {
+        r.get(0)
+    })?;
     let column = match paging.sort_key.as_str() {
         "series.sortTitle" => "s.sort_title",
         _ => "h.date",
     };
     let sql = format!(
-        "SELECT h.* {base} ORDER BY {column} {dir}, h.id {dir} LIMIT ?1 OFFSET ?2",
+        "SELECT h.* {base} ORDER BY {column} {dir}, h.id {dir} LIMIT ? OFFSET ?",
         dir = paging.direction_sql()
     );
-    let records = query(conn, &sql, &[&paging.page_size, &paging.offset()])?;
+    let offset = paging.offset();
+    params.push(&paging.page_size);
+    params.push(&offset);
+    let records = query(conn, &sql, &params)?;
     Ok((records, total))
 }
 
@@ -211,7 +220,7 @@ pub fn insert_blocklist(conn: &Connection, b: &BlocklistEntry) -> anyhow::Result
     Ok(())
 }
 
-fn blocklist_from_row(row: &rusqlite::Row) -> anyhow::Result<BlocklistEntry> {
+fn blocklist_from_row(row: &crate::sql::Row) -> anyhow::Result<BlocklistEntry> {
     Ok(BlocklistEntry {
         id: row.get("id")?,
         series_id: row.get("series_id")?,
@@ -274,7 +283,7 @@ pub fn blocklist_paged(
     let mut rows = stmt.query(params![paging.page_size, paging.offset()])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(blocklist_from_row(row)?);
+        out.push(blocklist_from_row(&row)?);
     }
     Ok((out, total))
 }
@@ -340,7 +349,7 @@ pub fn blocklist_for_series(conn: &Connection, series_id: i64) -> anyhow::Result
     let mut rows = stmt.query(params![series_id])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(blocklist_from_row(row)?);
+        out.push(blocklist_from_row(&row)?);
     }
     Ok(out)
 }

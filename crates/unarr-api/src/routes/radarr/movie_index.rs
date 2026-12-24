@@ -113,7 +113,7 @@ struct Settings {
 }
 
 impl Settings {
-    fn read(conn: &rusqlite::Connection) -> anyhow::Result<Settings> {
+    fn read(conn: &unarr_core::sql::Connection) -> anyhow::Result<Settings> {
         let config = |key: &str, default: i64| -> anyhow::Result<i64> {
             Ok(unarr_core::store::config::config(conn, key)?
                 .and_then(|v| v.parse().ok())
@@ -234,13 +234,13 @@ async fn update(
 
 /// On the database thread: what the answer must read again.
 fn read(
-    conn: &rusqlite::Connection,
+    conn: &unarr_core::sql::Connection,
     reader: &ContextReader,
     changes: &Changes,
     basis: Option<Basis>,
     now: DateTime<Utc>,
 ) -> anyhow::Result<Read> {
-    let whole = |conn: &rusqlite::Connection| -> anyhow::Result<Read> {
+    let whole = |conn: &unarr_core::sql::Connection| -> anyhow::Result<Read> {
         Ok(Read::Whole {
             ctx: reader.read_all(conn)?,
             library: library_of(conn, movies::list_movies(conn)?, true)?,

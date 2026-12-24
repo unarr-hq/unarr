@@ -6,8 +6,8 @@
 //! (`docs/DESIGN.md` section 14), and [`store::series::update_settings`]
 //! never touches it.
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use crate::db::Db;

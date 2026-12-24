@@ -109,7 +109,10 @@ pub async fn refresh_collection_info(
 /// `SyncCollectionMovies`: the movies of a monitored collection that are
 /// out, that the library does not have and that no list exclusion names,
 /// as the collection's settings would add them.
-pub fn movies_to_add(conn: &rusqlite::Connection, collection: &Collection) -> anyhow::Result<Vec<NewMovie>> {
+pub fn movies_to_add(
+    conn: &crate::sql::Connection,
+    collection: &Collection,
+) -> anyhow::Result<Vec<NewMovie>> {
     if !collection.monitored {
         return Ok(Vec::new());
     }
@@ -142,7 +145,7 @@ pub fn movies_to_add(conn: &rusqlite::Connection, collection: &Collection) -> an
 /// The collections a scheduled or manual refresh of all of them covers,
 /// by sort title, each with whether it is due.
 pub fn all_by_sort_title(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     now: DateTime<Utc>,
     manual: bool,
 ) -> anyhow::Result<Vec<(Collection, bool)>> {

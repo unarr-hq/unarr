@@ -1,8 +1,8 @@
 //! `RenameEpisodeFileService`: what a series' files would be called under
 //! the naming settings, and the renames themselves.
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use super::approve::{self, Failure};
 use super::decide::Environment;

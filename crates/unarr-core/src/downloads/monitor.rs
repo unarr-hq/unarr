@@ -155,7 +155,7 @@ fn set_import_blocked(
 /// `CompletedDownloadService.Check` up to the point an import would start:
 /// the download is left `ImportPending` for the importer.
 fn completed_check(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     lookup: &StoreLookup<'_>,
     t: &mut TrackedDownload,
     raised: &mut Vec<ImportEvent>,

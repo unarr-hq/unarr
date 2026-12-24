@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use rusqlite::{params, Connection};
+use crate::sql::{params, Connection};
 use serde_json::{json, Value};
 
 use super::decide::DecisionEnv;

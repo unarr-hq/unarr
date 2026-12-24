@@ -1,6 +1,6 @@
 [package]
 name = "unarr-import"
-description = "Reads the original sonarr.db / radarr.db / lidarr.db and config.xml into the Unarr model"
+description = "Reads the original applications' databases and config.xml into the Unarr model"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,7 +8,11 @@ repository.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+postgres = ["dep:postgres", "unarr-core/postgres"]
+
 [dependencies]
+postgres = { workspace = true, optional = true }
 unarr-core.workspace = true
 anyhow.workspace = true
 rusqlite.workspace = true

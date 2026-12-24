@@ -164,7 +164,7 @@ pub(super) struct Library {
 }
 
 /// The labels of an artist's tags, sorted.
-fn tag_labels(conn: &rusqlite::Connection, artist: &Artist) -> anyhow::Result<Vec<String>> {
+fn tag_labels(conn: &crate::sql::Connection, artist: &Artist) -> anyhow::Result<Vec<String>> {
     let mut labels: Vec<String> = crate::store::catalog::list_tags(conn)?
         .into_iter()
         .filter(|t| artist.tags.contains(&t.id) && !t.label.trim().is_empty())

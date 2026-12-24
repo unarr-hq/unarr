@@ -2,8 +2,8 @@
 //! each a function from a local movie and its download client item to a
 //! rejection or nothing, run in the original's order with its messages.
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use super::local::{LocalMovie, MovieImportRejection, MovieRejectionReason as R};
 use super::sample;

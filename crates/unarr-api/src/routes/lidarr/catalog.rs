@@ -256,7 +256,7 @@ pub async fn exclusion_one(State(state): State<AppState>, Path(id): Path<i64>) -
 }
 
 /// Lidarr's delay profiles: their name and their protocols as items.
-fn delay_profiles_rows(conn: &rusqlite::Connection) -> anyhow::Result<Vec<Value>> {
+fn delay_profiles_rows(conn: &unarr_core::sql::Connection) -> anyhow::Result<Vec<Value>> {
     let mut stmt = conn.prepare(
         "SELECT id, name, items, bypass_if_highest_quality, bypass_if_above_custom_format_score,
             minimum_custom_format_score, sort_order, tags FROM delay_profiles ORDER BY id",
@@ -306,7 +306,7 @@ pub async fn delay_profile(State(state): State<AppState>, Path(id): Path<i64>) -
 }
 
 /// Lidarr's root folders, with their defaults and their disk's space.
-fn root_folder_rows(conn: &rusqlite::Connection) -> anyhow::Result<Vec<(i64, Value)>> {
+fn root_folder_rows(conn: &unarr_core::sql::Connection) -> anyhow::Result<Vec<(i64, Value)>> {
     let mut stmt = conn.prepare(
         "SELECT id, name, path, default_metadata_profile_id, default_quality_profile_id, default_monitor_option,
             default_new_item_monitor_option, default_tags FROM root_folders ORDER BY id",

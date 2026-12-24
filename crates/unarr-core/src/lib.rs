@@ -30,12 +30,15 @@ pub mod notifications;
 pub mod outbound;
 pub mod panics;
 pub mod parser;
+#[cfg(feature = "postgres")]
+pub mod pg_connect;
 pub mod pin;
 pub mod profile;
 pub mod prowlarr;
 pub mod quality;
 pub mod random;
 pub mod search;
+pub mod sql;
 pub mod store;
 pub mod sync;
 pub mod time;

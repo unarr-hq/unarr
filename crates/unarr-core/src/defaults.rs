@@ -13,7 +13,7 @@
 //! insert at start come from the API's schemas:
 //! `unarr_api::routes::metadata_writes::insert_missing_consumers`.
 
-use rusqlite::{params, Connection};
+use crate::sql::{params, Connection};
 
 use crate::model::{ProfileFormatItem, ProfileItem, QualityDefinition, QualityProfile};
 use crate::movies::quality::RADARR_QUALITIES;

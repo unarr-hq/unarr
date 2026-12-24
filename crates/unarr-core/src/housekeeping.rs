@@ -13,8 +13,8 @@
 //! profiles' format items and of clean titles (both are written whole by
 //! the code that owns them), and the removal of bad covers.
 
+use crate::sql::{params, Connection};
 use chrono::{DateTime, Duration, Utc};
-use rusqlite::{params, Connection};
 
 use crate::indexers::status::PERIODS;
 use crate::time;

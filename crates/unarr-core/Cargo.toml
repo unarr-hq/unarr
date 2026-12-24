@@ -12,8 +12,12 @@ publish.workspace = true
 # Places that panic when a test arms them (`panics::switch`). For
 # `make panic-test`; never part of a published binary.
 panic-switch = []
+postgres = ["dep:postgres", "dep:tokio-postgres-rustls", "dep:bytes"]
 
 [dependencies]
+bytes = { version = "1", optional = true }
+postgres = { workspace = true, optional = true }
+tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["ring"], optional = true }
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true

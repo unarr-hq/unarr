@@ -1,7 +1,7 @@
 //! Ids that keep counting, as the originals' AUTOINCREMENT tables do: a
 //! deleted row's id is never handed out again.
 
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::sql::{params, Connection, OptionalExtension};
 
 /// The next id for `table`. Without a stored counter the table's current
 /// maximum starts it, which is what the importer finds in a database whose
@@ -77,7 +77,11 @@ mod tests {
     #[test]
     fn ids_keep_counting_past_deleted_rows() {
         let mut conn = Connection::open_in_memory().unwrap();
-        crate::db::migrate(&mut conn, crate::Personality::Sonarr).unwrap();
+        crate::db::migrate(
+            conn.as_sqlite_mut().expect("in-memory SQLite"),
+            crate::Personality::Sonarr,
+        )
+        .unwrap();
         conn.execute("CREATE TABLE things (id INTEGER PRIMARY KEY)", [])
             .unwrap();
         conn.execute("INSERT INTO things (id) VALUES (5)", []).unwrap();

@@ -5,8 +5,8 @@
 
 use std::path::Path;
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use super::events::{self, EpisodeFileDeleted, Events, ImportEvent};
 use super::local::DeleteReason;

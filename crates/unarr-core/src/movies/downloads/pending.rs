@@ -7,8 +7,8 @@
 //! estimated completion time, and go back through the decision engine
 //! with every RSS sync until they are grabbed or rejected.
 
+use crate::sql::Connection;
 use chrono::{DateTime, Duration, Utc};
-use rusqlite::Connection;
 use serde_json::json;
 
 use super::queue::MovieQueueItem;

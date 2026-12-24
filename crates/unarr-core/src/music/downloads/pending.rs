@@ -2,8 +2,8 @@
 //! a delay profile holds back, or that no client could take, kept with
 //! what they were parsed as until they are grabbed or replaced.
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 use serde_json::json;
 
 use crate::downloads::pending::PendingReleaseReason;
@@ -27,7 +27,7 @@ fn read_release(text: &str) -> Option<ReleaseInfo> {
     serde_json::from_str(text).ok()
 }
 
-fn rows(conn: &Connection, filter: &str, args: impl rusqlite::Params) -> anyhow::Result<Vec<PendingAlbum>> {
+fn rows(conn: &Connection, filter: &str, args: impl crate::sql::Params) -> anyhow::Result<Vec<PendingAlbum>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT id, artist_id, release, parsed_album_info, reason, added FROM pending_releases {filter} ORDER BY id"
     ))?;

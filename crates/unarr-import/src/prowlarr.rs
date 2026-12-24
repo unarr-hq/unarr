@@ -1,4 +1,4 @@
-//! Import of a Prowlarr `prowlarr.db` into Unarr's schema.
+//! Import of a Prowlarr SQLite or PostgreSQL database into Unarr's schema.
 //!
 //! The twin of [`crate::radarr`] for the personality without media: the
 //! tables every original has are read by [`crate::shared`]; here the
@@ -24,7 +24,7 @@ use unarr_core::store::prowlarr::{
 use unarr_core::{time, Db};
 
 use crate::legacy::{
-    open_legacy, provider_row as provider, read_statuses, read_table, skipped_tables, ImportReport,
+    provider_row as provider, read_statuses, read_table, skipped_tables, ImportReport, Legacy,
 };
 use crate::shared::SharedTables;
 
@@ -38,7 +38,7 @@ pub const MIN_MIGRATION: i64 = 37;
 pub const MAX_KNOWN_MIGRATION: i64 = 44;
 
 /// Legacy tables the importer reads. Anything else with rows is logged.
-const HANDLED_TABLES: &[&str] = &[
+pub(crate) const HANDLED_TABLES: &[&str] = &[
     "Config",
     "Users",
     "Tags",
@@ -71,7 +71,7 @@ fn sync_level(v: i64) -> &'static str {
 }
 
 /// The provider tables, their kinds and the attributes of each kind.
-fn read_providers(legacy: &rusqlite::Connection) -> anyhow::Result<Vec<Provider>> {
+fn read_providers(legacy: &Legacy) -> anyhow::Result<Vec<Provider>> {
     let mut providers = read_table(legacy, "Indexers", |r| {
         let attributes = json!({
             "enable": r.flag("Enable", false)?,
@@ -120,33 +120,29 @@ fn read_providers(legacy: &rusqlite::Connection) -> anyhow::Result<Vec<Provider>
 
 /// Import `legacy_db` into `db`, replacing nothing: the target must be empty.
 pub fn import(legacy_db: &Path, db: &Db) -> anyhow::Result<ImportReport> {
-    let legacy = open_legacy(legacy_db).with_context(|| format!("opening {}", legacy_db.display()))?;
-    let migration_version: i64 = legacy
-        .query_row("SELECT max(Version) FROM VersionInfo", [], |r| r.get(0))
-        .context("reading VersionInfo: is this a Prowlarr database?")?;
+    import_from(Legacy::open(legacy_db)?, db)
+}
+
+pub(crate) fn import_from(legacy: Legacy, db: &Db) -> anyhow::Result<ImportReport> {
+    let migration_version = legacy.version;
+    let source = legacy.label();
     let mut report = ImportReport {
         migration_version,
         ..ImportReport::default()
     };
-    let has_indexer_proxies: bool = legacy.query_row(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'IndexerProxies')",
-        [],
-        |r| r.get(0),
-    )?;
     anyhow::ensure!(
-        has_indexer_proxies,
-        "{} has no IndexerProxies table: it is not a Prowlarr database",
-        legacy_db.display()
+        legacy.tables.contains("IndexerProxies"),
+        "{source} has no IndexerProxies table: it is not a Prowlarr database"
     );
     tracing::info!(version = migration_version, "legacy database migration level");
     anyhow::ensure!(
         migration_version >= MIN_MIGRATION,
-        "prowlarr.db is at migration {migration_version}, older than {MIN_MIGRATION} which this importer \
+        "Prowlarr is at migration {migration_version}, older than {MIN_MIGRATION} which this importer \
          supports; upgrade Prowlarr first"
     );
     if migration_version > MAX_KNOWN_MIGRATION {
         let note = format!(
-            "prowlarr.db is at migration {migration_version}, newer than {MAX_KNOWN_MIGRATION} which this \
+            "Prowlarr is at migration {migration_version}, newer than {MAX_KNOWN_MIGRATION} which this \
              importer knows; unknown columns are ignored"
         );
         tracing::warn!("{note}");
@@ -273,12 +269,9 @@ pub fn import(legacy_db: &Path, db: &Db) -> anyhow::Result<ImportReport> {
         ("IndexerDefinitionVersions", definition_versions.len()),
         ("History", history.len()),
     ]);
-    let source = legacy_db.display().to_string();
-    let sequences: Vec<(String, i64)> = {
-        let mut stmt = legacy.prepare("SELECT name, seq FROM sqlite_sequence")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
-        rows.collect::<Result<_, _>>()?
-    };
+    let sequences = legacy.sequences;
+    // Release the source snapshot before writing the history to the target.
+    drop(legacy.source);
 
     db.call_blocking(move |conn| {
         let held: i64 = conn.query_row(

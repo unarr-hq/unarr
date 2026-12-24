@@ -1,8 +1,8 @@
 //! The originals' `UpdateHistoryService`: the versions the application was
 //! started with, and the update a start reveals.
 
+use crate::sql::{params, Connection, OptionalExtension};
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
 
 use super::ts;
 

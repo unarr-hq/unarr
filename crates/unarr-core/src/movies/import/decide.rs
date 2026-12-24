@@ -1,8 +1,8 @@
 //! Radarr's `ImportDecisionMaker`: every video file of a download or a
 //! folder parsed, augmented and run through the specifications.
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use super::aggregate;
 use super::local::{LocalMovie, MovieImportDecision, MovieImportRejection, MovieRejectionReason as R};

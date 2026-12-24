@@ -1,7 +1,7 @@
 //! The `commands` table.
 
+use crate::sql::{params, Connection, OptionalExtension, Row};
 use chrono::{DateTime, Duration, Utc};
-use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use super::{parse_ts, parse_ts_required, ts};
 use crate::commands::{
@@ -113,7 +113,7 @@ pub fn get(
     let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM commands WHERE id = ?1"))?;
     let mut rows = stmt.query(params![id])?;
     match rows.next()? {
-        Some(row) => Ok(Some(from_row(personality, row)?)),
+        Some(row) => Ok(Some(from_row(personality, &row)?)),
         None => Ok(None),
     }
 }
@@ -126,7 +126,7 @@ pub fn queued(conn: &Connection, personality: crate::Personality) -> anyhow::Res
     let mut rows = stmt.query(params![CommandStatus::Queued.as_i64()])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        match from_row(personality, row) {
+        match from_row(personality, &row) {
             Ok(c) => out.push(c),
             Err(e) => tracing::warn!(error = %e, "skipping a stored command"),
         }

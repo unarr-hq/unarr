@@ -1,7 +1,7 @@
 //! Episodes and episode files.
 
+use crate::sql::{named_params, params, Connection, Row};
 use chrono::{DateTime, Utc};
-use rusqlite::{named_params, params, Connection, Row};
 
 use super::paging::Paging;
 use super::{from_json, parse_date, parse_enum, parse_ts, parse_ts_required, quality_from_row, to_json, ts};
@@ -128,7 +128,7 @@ fn query_episodes(
     let mut rows = stmt.query(params)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(episode_from_row(row)?);
+        out.push(episode_from_row(&row)?);
     }
     Ok(out)
 }
@@ -337,7 +337,7 @@ fn query_files(
     let mut rows = stmt.query(params)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(file_from_row(row)?);
+        out.push(file_from_row(&row)?);
     }
     Ok(out)
 }

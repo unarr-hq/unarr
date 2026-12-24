@@ -2,8 +2,8 @@
 //! and `MediaFileDeletionService.DeleteMovieFile`: a movie file's row
 //! removed, its movie detached, the history written.
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use super::events::{self, MovieFileDeleted};
 use crate::mediafiles::local::DeleteReason;

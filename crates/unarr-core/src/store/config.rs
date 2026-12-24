@@ -1,6 +1,6 @@
 //! Naming configuration, key/value settings and import metadata.
 
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::sql::{params, Connection, OptionalExtension};
 
 use crate::model::NamingConfig;
 
@@ -135,38 +135,6 @@ pub fn meta(conn: &Connection, key: &str) -> anyhow::Result<Option<String>> {
             r.get(0)
         })
         .optional()?)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::db::Db;
-
-    #[test]
-    fn naming_defaults_then_overrides() {
-        let db = Db::open_in_memory().unwrap();
-        db.call_blocking(|conn| {
-            assert_eq!(naming(conn)?, NamingConfig::default());
-            let custom = NamingConfig {
-                rename_episodes: true,
-                ..NamingConfig::default()
-            };
-            set_naming(conn, &custom)?;
-            set_naming(conn, &custom)?;
-            assert_eq!(naming(conn)?, custom);
-            set_config(conn, "EnableCompletedDownloadHandling", "True")?;
-            assert_eq!(
-                config(conn, "enablecompleteddownloadhandling")?.as_deref(),
-                Some("True")
-            );
-            assert_eq!(config(conn, "missing")?, None);
-            assert_eq!(all_config(conn)?.len(), 1);
-            set_meta(conn, "source", "sonarr")?;
-            assert_eq!(meta(conn, "source")?.as_deref(), Some("sonarr"));
-            Ok(())
-        })
-        .unwrap();
-    }
 }
 
 /// `EpisodeTitleRequiredType`.
@@ -332,5 +300,37 @@ impl MediaManagementConfig {
                 &d.download_client_working_folders,
             )?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Db;
+
+    #[test]
+    fn naming_defaults_then_overrides() {
+        let db = Db::open_in_memory().unwrap();
+        db.call_blocking(|conn| {
+            assert_eq!(naming(conn)?, NamingConfig::default());
+            let custom = NamingConfig {
+                rename_episodes: true,
+                ..NamingConfig::default()
+            };
+            set_naming(conn, &custom)?;
+            set_naming(conn, &custom)?;
+            assert_eq!(naming(conn)?, custom);
+            set_config(conn, "EnableCompletedDownloadHandling", "True")?;
+            assert_eq!(
+                config(conn, "enablecompleteddownloadhandling")?.as_deref(),
+                Some("True")
+            );
+            assert_eq!(config(conn, "missing")?, None);
+            assert_eq!(all_config(conn)?.len(), 1);
+            set_meta(conn, "source", "sonarr")?;
+            assert_eq!(meta(conn, "source")?.as_deref(), Some("sonarr"));
+            Ok(())
+        })
+        .unwrap();
     }
 }

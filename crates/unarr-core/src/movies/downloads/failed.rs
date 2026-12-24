@@ -2,8 +2,8 @@
 //! `FailedDownloadService`, `IgnoredDownloadService` and the rows their
 //! events leave in the history, the blocklist and the download history.
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 use serde_json::json;
 
 use super::tracked::{download_event, TrackedMovieDownload};

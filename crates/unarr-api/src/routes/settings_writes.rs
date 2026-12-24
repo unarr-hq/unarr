@@ -1428,7 +1428,7 @@ pub(crate) async fn replace<T, F>(
 ) -> ApiResult<bool>
 where
     T: Send + 'static,
-    F: FnOnce(&rusqlite::Connection, &T) -> anyhow::Result<()> + Send + 'static,
+    F: FnOnce(&unarr_core::sql::Connection, &T) -> anyhow::Result<()> + Send + 'static,
 {
     Ok(state
         .db()
@@ -1454,7 +1454,7 @@ pub(crate) async fn insert_new<T, F>(
 ) -> ApiResult<i64>
 where
     T: Send + 'static,
-    F: FnOnce(&rusqlite::Connection, &T) -> anyhow::Result<()> + Send + 'static,
+    F: FnOnce(&unarr_core::sql::Connection, &T) -> anyhow::Result<()> + Send + 'static,
 {
     Ok(state
         .db()
@@ -2100,7 +2100,10 @@ pub async fn delay_profile_update(
 }
 
 /// Every delay profile with new orders written back.
-fn save_orders(conn: &rusqlite::Connection, all: &[unarr_core::model::DelayProfile]) -> anyhow::Result<()> {
+fn save_orders(
+    conn: &unarr_core::sql::Connection,
+    all: &[unarr_core::model::DelayProfile],
+) -> anyhow::Result<()> {
     let tx = conn.unchecked_transaction()?;
     for p in all {
         store::catalog::delete_row(&tx, "delay_profiles", p.id)?;
@@ -2739,7 +2742,7 @@ pub async fn custom_format_update(
 }
 
 /// `CustomFormatService.Delete`: gone from the profiles too.
-fn delete_custom_formats(conn: &rusqlite::Connection, ids: &[i64]) -> anyhow::Result<()> {
+fn delete_custom_formats(conn: &unarr_core::sql::Connection, ids: &[i64]) -> anyhow::Result<()> {
     let tx = conn.unchecked_transaction()?;
     for id in ids {
         store::catalog::delete_row(&tx, "custom_formats", *id)?;

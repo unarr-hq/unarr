@@ -128,8 +128,11 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 #[tokio::test]
 async fn an_api_answer_is_json_in_utf8_versioned_and_never_cached() {
     let app = app();
-    let (status, headers, _) = ask(&app, "GET", "/api/v3/system/status", &[("X-Api-Key", KEY)], "").await;
+    let (status, headers, body) = ask(&app, "GET", "/api/v3/system/status", &[("X-Api-Key", KEY)], "").await;
     assert_eq!(status, StatusCode::OK);
+    let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status["databaseType"], "sqLite");
+    assert_eq!(status["databaseVersion"], rusqlite::version());
     assert_eq!(
         header(&headers, "content-type"),
         Some("application/json; charset=utf-8")
@@ -2266,6 +2269,100 @@ async fn backups_and_failures_are_never_kept() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(header(&headers, "cache-control"), Some("no-cache,no-store"));
     assert_eq!(header(&headers, "last-modified"), None);
+}
+
+/// A PostgreSQL server rejects ZIP backups and restores before queuing a
+/// command, looking up a backup or writing an upload.
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database; see scripts/test-postgres.py"]
+async fn postgres_status_and_restore() {
+    use unarr_core::commands::{scheduler, BackupType};
+
+    let dsn = std::env::var("UNARR_TEST_POSTGRES_BACKEND").unwrap();
+    let p = Personality::Sonarr;
+    let db = tokio::task::spawn_blocking(move || {
+        let mut server = unarr_core::pg_connect::connect(&dsn)?;
+        let exists: bool = server
+            .query_one("SELECT to_regnamespace('unarr_sonarr') IS NOT NULL", &[])?
+            .get(0);
+        anyhow::ensure!(
+            !exists,
+            "test requires a fresh database from scripts/test-postgres.py"
+        );
+        Db::open_postgres(&dsn, p)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let version = db.postgres_version().unwrap().to_owned();
+    assert!(!version.is_empty());
+    let dir = std::env::temp_dir().join(format!("unarr-pg-api-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let host =
+        unarr_import::config_xml::read(&fixtures_dir().join("sonarr/config.xml"), p.default_port()).unwrap();
+    let state = AppState::new(
+        p,
+        db,
+        Settings::from_host_config(host, p),
+        RuntimeInfo::detect(dir.clone()),
+        LogBuffer::new(),
+    );
+    state
+        .db()
+        .call(move |conn| {
+            conn.execute(
+                "INSERT INTO scheduled_tasks (id, type_name, interval_minutes)
+                 VALUES (1, 'NzbDrone.Core.Backup.BackupCommand', 60)",
+                [],
+            )?;
+            scheduler::ensure_defaults_for(conn, p, chrono::Utc::now())
+        })
+        .await
+        .unwrap();
+    let err = unarr_core::backup::create(
+        state.db(),
+        &state.backup_context(),
+        BackupType::Scheduled,
+        chrono::Utc::now(),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("pg_dump"));
+    let app = unarr_api::router(state);
+    let key = [("X-Api-Key", KEY)];
+    assert_eq!(ask(&app, "GET", "/ping", &[], "").await.0, StatusCode::OK);
+    let (got, _, body) = ask(&app, "GET", "/api/v3/system/status", &key, "").await;
+    assert_eq!(got, StatusCode::OK);
+    let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status["databaseType"], "postgreSQL");
+    assert_eq!(status["databaseVersion"], version);
+    let (got, _, body) = ask(&app, "GET", "/api/v3/system/task", &key, "").await;
+    assert_eq!(got, StatusCode::OK);
+    let tasks: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
+    assert!(!tasks.is_empty());
+    assert!(tasks.iter().all(|t| t["taskName"] != "Backup"));
+
+    let json = [("X-Api-Key", KEY), ("Content-Type", "application/json")];
+    let upload = "--XB\r\nContent-Disposition: form-data; name=\"restore\"; filename=\"backup.zip\"\r\n\r\nzip\r\n--XB--\r\n";
+    let form = [
+        ("X-Api-Key", KEY),
+        ("Content-Type", "multipart/form-data; boundary=XB"),
+    ];
+    for (path, headers, data) in [
+        ("/api/v3/command", &json[..], r#"{"name":"Backup"}"#),
+        ("/api/v3/system/backup/restore/1", &key[..], ""),
+        ("/api/v3/system/backup/restore/upload", &form[..], upload),
+    ] {
+        let (got, _, body) = ask(&app, "POST", path, headers, data).await;
+        assert_eq!(got, StatusCode::CONFLICT, "{path}");
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let message = answer["message"].as_str().unwrap();
+        assert!(message.contains("pg_dump") && message.contains("pg_restore"));
+    }
+    assert!(!dir.join(unarr_core::backup::RESTORE_DIR).exists());
+    assert!(!dir.join(".restore-upload.zip").exists());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// Radarr 7 (`TypedResults`): a missing backup is an empty 404, and an

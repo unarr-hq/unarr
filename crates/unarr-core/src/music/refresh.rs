@@ -11,8 +11,8 @@
 
 use std::collections::HashSet;
 
+use crate::sql::{params, Connection, OptionalExtension};
 use chrono::{DateTime, Duration, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use super::metadata::{LidarrMetadata, MetadataError};
@@ -250,7 +250,7 @@ struct LocalAlbum {
 
 const ALBUM_COLUMNS: &str = "id, foreign_album_id, title, release_date, last_info_sync, add_options";
 
-fn album_row(r: &rusqlite::Row) -> rusqlite::Result<LocalAlbum> {
+fn album_row(r: &crate::sql::Row) -> rusqlite::Result<LocalAlbum> {
     let add_options: Option<String> = r.get(5)?;
     Ok(LocalAlbum {
         id: r.get(0)?,

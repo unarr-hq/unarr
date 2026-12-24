@@ -42,6 +42,9 @@ web UI:
 
 ## Getting started
 
+Using PostgreSQL? See [PostgreSQL setup and migration](docs/postgresql.md)
+before the first start. It requires a build with the `postgres` feature.
+
 The image is `ghcr.io/unarr-hq/unarr`, for amd64, arm64 and armv7.
 
 | Tag | Version |
@@ -93,6 +96,9 @@ If you don't want one of them, remove it from `UNARR_PERSONALITIES`, and
 its port from `ports`.
 
 ### Moving from Sonarr, Radarr, Prowlarr and Lidarr
+
+For PostgreSQL, use the [one-time database import](docs/postgresql.md#moving-an-existing-library).
+The file-based instructions below apply to SQLite.
 
 Unarr imports each original at its first start: the database
 (`sonarr.db`, `radarr.db`, `prowlarr.db`, `lidarr.db`) and `config.xml`, with the port,
@@ -197,7 +203,8 @@ health check.
   answered from memory.
 - A [backlog search](docs/configuration.md#backlog-search) that looks for
   missing episodes, movies and albums a little at a time.
-- Backup and restore, including backups made by the originals.
+- SQLite backup and restore, including backups made by the originals.
+- Optional [PostgreSQL storage and import](docs/postgresql.md).
 
 ### What it does not do
 
@@ -207,7 +214,6 @@ health check.
 - The *Import Using Script* setting.
 - HTTPS (use a reverse proxy) and OIDC sign-in.
 - Languages other than English.
-- PostgreSQL.
 - Updating itself: pull the new image instead.
 - Lidarr's plugins, lyrics and other extra files, and tag writing for
   formats other than FLAC and MP3.

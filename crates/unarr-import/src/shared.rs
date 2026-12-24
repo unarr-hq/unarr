@@ -3,12 +3,12 @@
 //! profiles that carry no media notion, users, scheduled tasks and the
 //! key/value settings.
 
-use rusqlite::{Connection, Transaction};
 use serde_json::json;
 use unarr_core::model::*;
+use unarr_core::sql::Transaction;
 use unarr_core::store;
 
-use crate::legacy::{protocol, read_table, LegacyRow};
+use crate::legacy::{protocol, read_table, Legacy, LegacyRow};
 
 pub(crate) struct SharedTables {
     pub tags: Vec<Tag>,
@@ -26,7 +26,7 @@ pub(crate) struct SharedTables {
 }
 
 impl SharedTables {
-    pub(crate) fn read(legacy: &Connection) -> anyhow::Result<SharedTables> {
+    pub(crate) fn read(legacy: &Legacy) -> anyhow::Result<SharedTables> {
         // Older schemas kept Required/Ignored as newline-separated text.
         let term_list = |r: &LegacyRow, column: &str| -> anyhow::Result<Vec<String>> {
             match r.opt::<String>(column)? {
@@ -148,6 +148,10 @@ impl SharedTables {
 
     /// Write the rows into the target, inside the import's transaction.
     pub(crate) fn write(&self, tx: &Transaction) -> anyhow::Result<()> {
+        #[cfg(feature = "postgres")]
+        if tx.is_postgres() {
+            crate::postgres::require_empty(tx)?;
+        }
         for t in &self.tags {
             store::catalog::insert_tag(tx, t)?;
         }
@@ -193,7 +197,7 @@ impl SharedTables {
 
 /// AUTOINCREMENT sequences of the provider tables, so ids created later
 /// continue where the original left off rather than reusing deleted ones.
-pub(crate) fn provider_sequences(legacy: &Connection) -> Vec<(ProviderKind, i64)> {
+pub(crate) fn provider_sequences(legacy: &Legacy) -> Vec<(ProviderKind, i64)> {
     [
         ("Indexers", ProviderKind::Indexer),
         ("DownloadClients", ProviderKind::DownloadClient),
@@ -202,13 +206,6 @@ pub(crate) fn provider_sequences(legacy: &Connection) -> Vec<(ProviderKind, i64)
         ("Metadata", ProviderKind::Metadata),
     ]
     .into_iter()
-    .filter_map(|(table, kind)| {
-        legacy
-            .query_row("SELECT seq FROM sqlite_sequence WHERE name = ?1", [table], |r| {
-                r.get::<_, i64>(0)
-            })
-            .ok()
-            .map(|seq| (kind, seq))
-    })
+    .filter_map(|(table, kind)| legacy.sequences.get(table).map(|seq| (kind, *seq)))
     .collect()
 }
