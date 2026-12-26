@@ -1318,7 +1318,7 @@ async fn replay_music_goldens(set: &str, setup: Option<&'static str>) {
             retag_written_only(&mut want);
             retag_written_only(&mut body);
         }
-        if set == "golden-library" {
+        if matches!(set, "golden-library" | "golden-add-missing") {
             // The covers a folder holds come in the folder's order, the
             // file system's.
             sort_images(&mut want);
