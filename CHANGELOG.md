@@ -41,6 +41,42 @@ an original (issue #9) is an entry of its own. How a version is cut:
 - Sonarr and Lidarr: the order sent with a delay profile is saved.
 - Sonarr, Radarr, Lidarr and Prowlarr: deleting an id that cannot exist (0, a
   negative one, one too large) answers an error, as the originals.
+- Sonarr, Radarr and Lidarr: the patterns of custom formats are read as .NET
+  reads them. What the originals refuse is refused when saving, what they
+  accept works. A stored pattern that cannot be read matches nothing and is
+  named once in the log. *Differs*: a few letters that change length or
+  shape with their case (`ſ`, `ς`) match in either case, an emoji counts as
+  one character, and balancing groups, very large repeats and a reference to
+  a group inside a lookbehind are saved but match nothing.
+- Sonarr, Radarr and Lidarr: a release profile with an invalid pattern refuses
+  every release it applies to, as the originals. It was ignored.
+- Sonarr and Radarr: a release for an episode or a movie whose file is missing
+  from the database is refused where the originals refuse it.
+- Sonarr and Radarr: an imported series or movie keeps a tag that does not
+  exist, which decides its delay and release profiles.
+- Radarr and Prowlarr: a number the original does not know, in an imported
+  database, no longer makes a movie available before its release nor an
+  application synced.
+- Sonarr, Radarr and Lidarr: a torrent whose seeders or peers are no whole
+  number is left out, as in the originals. *Differs*: a feed that starts with
+  a byte order mark is read.
+- Prowlarr: an indexer whose account ended on 0001-01-01 is not searched. One
+  VIP date that cannot be read no longer hides the warnings about the others.
+  The average response time leaves out times that are no number.
+- Sonarr: *System > Status* reports the series removed from TheTVDB.
+- Sonarr, Radarr and Prowlarr: a query value that cannot be read is an error
+  400 that names it. It was ignored. *Differs* in Prowlarr where the original
+  answers 500 (`cat`, `ep`, `indexers`): those are still ignored.
+- Sonarr, Radarr, Lidarr and Prowlarr: an `id` that is null or a text is
+  refused when saving. In a Sonarr series or episode and a Radarr movie or
+  movie file, an `id` left out or 0 is the one of the address.
+- Sonarr and Radarr: *Manual Import* of a series or a movie whose folder is
+  missing answers an error, as the originals.
+- Radarr: *Discover* leaves out the movies of lists that failed recently or
+  whose settings are not valid.
+- Sonarr, Radarr, Lidarr and Prowlarr: the folder browser shows hidden and
+  linked folders and leaves out the ones the originals leave out.
+- Lidarr and Prowlarr: `Location` names what was created, under `/api/v1`.
 
 ## 0.4.0 — 2026-12-25
 

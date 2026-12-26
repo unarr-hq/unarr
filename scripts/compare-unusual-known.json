@@ -78,5 +78,172 @@
     "case": "indexers, with indexer: definition missing",
     "original": "500*",
     "reason": "An indexer whose definition is not there is listed with an error, where the original's whole list fails (CHANGELOG)."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET search",
+    "case": "feed: with a byte order mark",
+    "original": "<absent>",
+    "reason": "A feed that starts with a byte order mark is read; the original fails the indexer (CHANGELOG)."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET search",
+    "case": "torrent: magnet *",
+    "reason": "The magnet address and its hash are read wherever the feed has them; the original leaves them empty, or the item out."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET format matches",
+    "case": "pattern: s",
+    "original": "none of those",
+    "unarr": "also: *",
+    "reason": "The long s and the final sigma match in another case (CHANGELOG)."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET format matches",
+    "case": "pattern: ASCII word",
+    "original": "none of those",
+    "unarr": "also: *",
+    "reason": "The long s and the final sigma match in another case (CHANGELOG)."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET format matches",
+    "case": "pattern: final sigma",
+    "original": "none of those",
+    "unarr": "also: *",
+    "reason": "The long s and the final sigma match in another case (CHANGELOG)."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET format matches",
+    "case": "pattern: *an emoji*",
+    "reason": "A character is a whole one, an emoji included, not a half of UTF-16 (CHANGELOG)."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET format matches",
+    "case": "pattern: lookbehind with a group",
+    "reason": "A limit of the engine: a reference to a group of a lookbehind is read forwards (CHANGELOG)."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET format matches",
+    "case": "pattern: balancing groups",
+    "unarr": "none of those",
+    "reason": "Balancing groups are saved and match nothing (CHANGELOG)."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET *",
+    "case": "history: event *",
+    "original": "* = *",
+    "unarr": "* = *",
+    "reason": "A number the original does not know is shown as the name it is decided as."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET *",
+    "case": "status unknown",
+    "original": "* = *",
+    "unarr": "* = *",
+    "reason": "A number the original does not know is shown as the name it is decided as."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET *",
+    "case": "status negative",
+    "original": "* = *",
+    "unarr": "* = *",
+    "reason": "A number the original does not know is shown as the name it is decided as."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET *",
+    "case": "SeriesType 9",
+    "original": "* = *",
+    "unarr": "* = *",
+    "reason": "A number the original does not know is shown as the name it is decided as."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET *",
+    "case": "MonitorNewItems 9",
+    "original": "* = *",
+    "unarr": "* = *",
+    "reason": "A number the original does not know is shown as the name it is decided as."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET *",
+    "case": "available when 8: *",
+    "original": "* = *",
+    "unarr": "* = *",
+    "reason": "A number the original does not know is shown as the name it is decided as."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET *",
+    "case": "available when 9: *",
+    "original": "* = *",
+    "unarr": "* = *",
+    "reason": "A number the original does not know is shown as the name it is decided as."
+  },
+  {
+    "of": "data",
+    "app": "*",
+    "request": "GET *",
+    "case": "application: level unknown",
+    "original": "* = *",
+    "unarr": "* = *",
+    "reason": "A number the original does not know is shown as the name it is decided as."
+  },
+  {
+    "app": "prowlarr",
+    "request": "GET */api",
+    "field": "cat",
+    "original": "500*",
+    "unarr": "200*",
+    "reason": "Where the original fails with a 500 on a list it cannot read, Unarr passes over what is no number (CHANGELOG)."
+  },
+  {
+    "app": "prowlarr",
+    "request": "GET */api",
+    "field": "ep",
+    "original": "500*",
+    "unarr": "200*",
+    "reason": "Where the original fails with a 500 on a list it cannot read, Unarr passes over what is no number (CHANGELOG)."
+  },
+  {
+    "app": "prowlarr",
+    "request": "GET */indexerstats",
+    "field": "indexers",
+    "original": "500*",
+    "unarr": "200*",
+    "reason": "Where the original fails with a 500 on a list it cannot read, Unarr passes over what is no number (CHANGELOG)."
+  },
+  {
+    "app": "prowlarr",
+    "request": "GET */indexer/schema",
+    "case": "unaltered",
+    "unarr": "200, other body*",
+    "reason": "The same definitions in another order: by name, where the original's follow the disk."
   }
 ]
