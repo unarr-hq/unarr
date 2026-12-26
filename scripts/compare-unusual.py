@@ -1077,7 +1077,8 @@ class Runner:
 def read_back(before, after) -> dict[str, object]:
     if isinstance(after, dict) and "<read>" in after:
         return after
-    return delta(before, after)
+    # The original fills this one in as it answers, at times late: not stored.
+    return {k: v for k, v in delta(before, after).items() if k != "implementationName"}
 
 
 def creation(changes: dict[str, object], where: str, sent) -> str:

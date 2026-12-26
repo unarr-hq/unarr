@@ -124,6 +124,9 @@ class Alterations(unittest.TestCase):
             lines = "one GET /artist/{id:artist}\ntwo GET /artist/{id:none}\nplain GET /artist\nadd POST /artist/{id:artist} x.json"
             self.assertEqual(cu.resolved(lines, Path(tmp)), ["/artist/7"])
 
+    def test_the_name_filled_in_on_the_way_out_is_not_stored(self):
+        self.assertEqual(cu.read_back({"name": "a", "implementationName": "X"}, {"name": "b", "implementationName": ""}), {"name": "b"})
+
     def test_a_difference_counts_when_it_repeats(self):
         case = cu.Case("empty", "GET", "/a", "/a", "x")
         one = cu.Difference(case, "200", "400", 2, ("an empty value", "accepted", "refused"))
