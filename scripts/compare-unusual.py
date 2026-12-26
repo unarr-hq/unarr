@@ -1457,7 +1457,8 @@ def report_all(apps, args, compared, **words) -> int:
         result = compared(app, args, out)
         (out / "report.md").write_text(markdown(result, out, args.against, **words), encoding="utf-8")
         groups = [{**g, "example": {**vars(g["example"]), "sent": None, "body": (g["example"].body or b"").decode()}} for g in result["groups"]]
-        (out / "report.json").write_text(json.dumps({**result, "groups": groups}, indent=1, ensure_ascii=False), encoding="utf-8")
+        partial = bool(args.only) or args.against != "unarr"
+        (out / "report.json").write_text(json.dumps({**result, "partial": partial, "groups": groups}, indent=1, ensure_ascii=False), encoding="utf-8")
         print(f"{app}: {result['cases']} cases, {result['requests']} requests, {result['seconds']} s: {result['differences']} differ in "
               f"{sum(not g['known'] for g in result['groups'])} groups, {result['known']} more by decision, "
               f"{len(result['unused'])} known entries unused; {os.path.relpath(out / 'report.md')}", flush=True)

@@ -1,0 +1,98 @@
+# The comparison with the originals on unusual requests and data (issue #274):
+# `make compare-unusual` and `make compare-unusual-data` on the four
+# applications, on main, every week and on request:
+#
+#   compare  runs an original and Unarr side by side and says what differs
+#            that scripts/compare-unusual-baseline.json does not have; no
+#            permission, no secret, no saved cache
+#   issue    opens an issue for each application with something new, unless
+#            its own is open; it reads the reports as data and runs nothing
+#            of them
+#
+# A comparison that could not finish fails here and opens no issue. What
+# decides is in scripts/compare-unusual-new.py, through Make. The same check
+# on a port's PR is in upstream-checks.yml.
+name: compare-unusual
+
+on:
+  schedule:
+    - cron: "13 1 * * 4"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: { group: compare-unusual, cancel-in-progress: false }
+
+jobs:
+  # The originals are binaries nobody vetted: they run as a user of their own
+  # that cannot become root, with no network, as upstream-checks.yml says at
+  # length. The disks of the data comparison are bind mounts in a user
+  # namespace of that user's.
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix: { app: [sonarr, radarr, lidarr, prowlarr] }
+    env: { APP: "${{ matrix.app }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with: { toolchain: stable }
+      # User namespaces, which Ubuntu's AppArmor refuses by default.
+      - name: The machine
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: make ui
+      - run: make build
+      # Everything that needs root, before that user runs anything.
+      - name: A user of its own, and its folders
+        run: |
+          sudo useradd --system --create-home --user-group --shell /usr/sbin/nologin unarr-checks
+          sudo install -d /srv/checks/work
+          sudo cp -a .cache crates scripts tests upstream Makefile /srv/checks/work/
+          sudo install -D -m 755 target/release/unarrd /srv/checks/work/target/release/unarrd
+          for d in /movies /tv /music /downloads; do sudo mkdir -p "$d"; sudo touch "$d/.unarr-fixture"; done
+          sudo chown -R unarr-checks: /srv/checks /movies /tv /music /downloads
+          sudo chmod 700 "$HOME"
+      - name: Both comparisons, with no network
+        run: |
+          sudo scripts/run-unprivileged.sh unarr-checks \
+            make -s -C /srv/checks/work compare-unusual-new APP="$APP" UNARRD=target/release/unarrd
+      # The reports and the logs alone, and of those what is a plain file: a
+      # link could name a file of the runner.
+      - name: The results
+        if: ${{ !cancelled() }}
+        run: |
+          out="$RUNNER_TEMP/reports"
+          mkdir -p "$out"
+          cd /srv/checks/work/.cache
+          sudo find compare-unusual* -type f \( -path 'compare-unusual-new/*' -o -name 'report.*' -o -name '*.log' \) -exec cp --parents --no-dereference -t "$out" {} +
+          sudo chown -R "$(id -u):$(id -g)" "$out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: compare-unusual-${{ matrix.app }}
+          path: ${{ runner.temp }}/reports
+          retention-days: 30
+
+  # Of the applications whose comparison finished, whatever the others did.
+  issue:
+    needs: compare
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: { issues: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: compare-unusual-*
+          path: .cache/compare-unusual-reports
+      - name: The issues of what is new, unless they are open
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: make compare-unusual-issue

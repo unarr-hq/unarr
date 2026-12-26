@@ -4,7 +4,7 @@ NAME  ?= unarr
 IMAGE ?= ghcr.io/unarr-hq/unarr
 TAG   ?= dev
 
-.PHONY: help build run run-both test panic-test fmt lint check deny release-notes clean docker docker-full check-name golden golden-radarr golden-lidarr golden-lidarr-acquisition golden-lidarr-import golden-lidarr-rename golden-lidarr-settings golden-lidarr-library golden-lidarr-manualimport golden-lidarr-retag golden-lidarr-trackfile golden-lidarr-clients golden-lidarr-pending golden-lidarr-prowlarr-sync golden-prowlarr golden-prowlarr-engine golden-prowlarr-natives golden-prowlarr-sync golden-prowlarr-writes golden-script sonarr radarr lidarr prowlarr ui ui-sonarr ui-radarr ui-lidarr ui-prowlarr prowlarr-definitions ui-present bazarr bazarr-radarr prowlarr-sync prowlarr-sync-radarr recyclarr recyclarr-radarr http-audit compare-unusual compare-unusual-data anonymize scale-fixture compare-originals compare-prowlarr memory-peak route-percentiles test-scripts upstream-sonarr upstream-radarr upstream-prowlarr upstream-lidarr bump-sonarr bump-radarr bump-prowlarr bump-lidarr ui-smoke \
+.PHONY: help build run run-both test panic-test fmt lint check deny release-notes clean docker docker-full check-name golden golden-radarr golden-lidarr golden-lidarr-acquisition golden-lidarr-import golden-lidarr-rename golden-lidarr-settings golden-lidarr-library golden-lidarr-manualimport golden-lidarr-retag golden-lidarr-trackfile golden-lidarr-clients golden-lidarr-pending golden-lidarr-prowlarr-sync golden-prowlarr golden-prowlarr-engine golden-prowlarr-natives golden-prowlarr-sync golden-prowlarr-writes golden-script sonarr radarr lidarr prowlarr ui ui-sonarr ui-radarr ui-lidarr ui-prowlarr prowlarr-definitions ui-present bazarr bazarr-radarr prowlarr-sync prowlarr-sync-radarr recyclarr recyclarr-radarr http-audit compare-unusual compare-unusual-data compare-unusual-new compare-unusual-baseline compare-unusual-issue anonymize scale-fixture compare-originals compare-prowlarr memory-peak route-percentiles test-scripts upstream-sonarr upstream-radarr upstream-prowlarr upstream-lidarr bump-sonarr bump-radarr bump-prowlarr bump-lidarr ui-smoke \
 	upstream-plan-sonarr upstream-plan-radarr upstream-plan-prowlarr upstream-plan-lidarr upstream-announce-sonarr upstream-announce-radarr upstream-announce-prowlarr upstream-announce-lidarr \
 	upstream-assemble-sonarr upstream-assemble-radarr upstream-assemble-prowlarr upstream-assemble-lidarr upstream-pr-sonarr upstream-pr-radarr upstream-pr-prowlarr upstream-pr-lidarr \
 	upstream-apply-sonarr upstream-apply-radarr upstream-apply-prowlarr upstream-apply-lidarr upstream-prowlarr-definitions upstream-prowlarr-definitions-issue \
@@ -428,6 +428,16 @@ compare-unusual-data: ui-present ## Give the pinned originals and unarrd the sam
 	cargo build --bin unarrd
 	@python3 -I scripts/compare-unusual-data.py $(if $(filter command line environment,$(origin APP)),--app $(APP)) $(ARGS)
 
+compare-unusual-new: ui-present ## Both comparisons above on one application, and what they find that scripts/compare-unusual-baseline.json does not have (APP=sonarr|radarr|lidarr|prowlarr; UNARRD, a binary already built; status 1 when it could not finish)
+	@test -n "$(UNARRD)" || cargo build --bin unarrd
+	@python3 -I scripts/compare-unusual-new.py run --app $(APP) --unarrd $(or $(UNARRD),target/debug/unarrd)
+
+compare-unusual-baseline: ## Write scripts/compare-unusual-baseline.json, the differences not fixed yet, from the reports that compare-unusual-new, or compare-unusual and compare-unusual-data, left in .cache (REPORTS=folders of others, such as the workflow's artifacts)
+	@python3 -I scripts/compare-unusual-new.py baseline $(if $(REPORTS),--reports $(REPORTS))
+
+compare-unusual-issue: ## Open the issues of what compare-unusual-new found new, unless they are open (the workflow, GITHUB_TOKEN)
+	@python3 -I scripts/compare-unusual-new.py issue --reports .cache/compare-unusual-reports
+
 anonymize: ## Anonymised copy of a Sonarr, Radarr, Prowlarr or Lidarr backup zip or config dir (FROM=..., APP=sonarr, OUT=.cache/anonymized)
 	@test -n "$(FROM)" || { echo "usage: make anonymize FROM=backup.zip [APP=radarr|prowlarr|lidarr] [OUT=dir]"; exit 2; }
 	@python3 scripts/arr-anonymize.py --app $(APP) --from "$(FROM)" --out "$(OUT)"
@@ -444,9 +454,9 @@ check-name: ## Check a project name on crates.io, PyPI, npm, Docker Hub, brew, A
 upstream-main-protected: ## Refuse unless a ruleset on main restricts its updates to a bypass list the token GH_TOKEN is not in (GITHUB_REPOSITORY)
 	@python3 -I scripts/upstream-checks.py main-protected
 
-upstream-checks-plan: ## The port's PR and the checks asked for, as a job's outputs (PR_JSON from gh pr view, PR, RECORDINGS, HTTP_AUDIT, COMPARE, REPLAYS, OLD_PIN_REQUEST, OLD_PIN_WAIT)
+upstream-checks-plan: ## The port's PR and the checks asked for, as a job's outputs (PR_JSON from gh pr view, PR, RECORDINGS, HTTP_AUDIT, COMPARE, REPLAYS, UNUSUAL, OLD_PIN_REQUEST, OLD_PIN_WAIT)
 	@python3 -I scripts/upstream-checks.py plan --pr-json "$$PR_JSON" --pr "$$PR" --repository "$$GITHUB_REPOSITORY" \
-		--recordings "$$RECORDINGS" --http-audit "$$HTTP_AUDIT" --compare "$${COMPARE:-none}" --replays "$$REPLAYS" \
+		--recordings "$$RECORDINGS" --http-audit "$$HTTP_AUDIT" --compare "$${COMPARE:-none}" --replays "$$REPLAYS" --unusual "$${UNUSUAL:-false}" \
 		--old-pin-request "$$OLD_PIN_REQUEST" --old-pin-wait "$${OLD_PIN_WAIT:-0}"
 
 upstream-checks-prepare: ## What the checks need from the network (Recyclarr, TRaSH-Guides, main and its pin), before upstream-checks-run goes without it (WORK, CHECK_APP, CHECKS, CHECKS_OUT)

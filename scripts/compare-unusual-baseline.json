@@ -1,0 +1,18 @@
+{
+ "sonarr": {
+  "requests": {},
+  "data": {}
+ },
+ "radarr": {
+  "requests": {},
+  "data": {}
+ },
+ "lidarr": {
+  "requests": {},
+  "data": {}
+ },
+ "prowlarr": {
+  "requests": {},
+  "data": {}
+ }
+}
