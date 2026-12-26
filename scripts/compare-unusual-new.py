@@ -66,7 +66,10 @@ def die(msg: str) -> None:
 # ------------------------------------------------------------- the baseline
 
 def did(text: str) -> str:
-    """What a side did, without its words: they name the case."""
+    """What a side did, without its words: they name the case. A provider
+    that cannot be reached is a 400 one time and a 500 the next."""
+    if unusual.PASSING.search(text):
+        return "not reached"
     found = re.match(r"\d{3}\b|no answer|<absent>", text)
     return found.group(0) if found else "an answer"
 

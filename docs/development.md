@@ -79,8 +79,9 @@ sides, has them work on it and compares what comes out:
 | `queue` | delays, the blocklist, finished downloads, *Clean Library* | the queue and its messages, the library, the disk |
 
 Each side has its own disk: `/tv`, `/movies`, `/music` and `/downloads` are
-folders of `.cache/compare-unusual-data/<app>` in a mount namespace. To look
-at a scene by hand, add `--keep`: both servers stay up after the first one.
+folders of `/dev/shm` in a mount namespace, so that every machine lists their
+files in the same order. To look at a scene by hand, add `--keep`: both servers
+stay up after the first one.
 
 ### Every week
 

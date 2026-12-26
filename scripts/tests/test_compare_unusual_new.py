@@ -91,6 +91,11 @@ class New(unittest.TestCase):
         got = new.compared("sonarr", reports([save(original="400 “other words”; nothing changes")]), baseline_of(reports([save()])))
         self.assertEqual(got["new"], [])
 
+    def test_a_provider_not_reached_is_one_outcome(self):
+        before = baseline_of(reports([save(original="500 “An error occurred while sending the request.”; nothing changes")]))
+        got = new.compared("sonarr", reports([save(original="400 “Unable to post to webhook”; nothing changes")]), before)
+        self.assertEqual((got["new"], got["gone"]), ([], []))
+
     def test_an_entry_gone_or_smaller_is_said_and_is_no_error(self):
         got = new.compared("sonarr", reports([save()]), baseline_of(self.before))
         self.assertEqual((got["new"], [(e["known"], e["count"]) for e in got["gone"]]), ([], [(2, 1), (1, 0)]))
