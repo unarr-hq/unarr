@@ -135,6 +135,8 @@ an original (issue #9) is an entry of its own. How a version is cut:
 - Sonarr, Radarr, Lidarr and Prowlarr: the folder browser shows hidden and
   linked folders and leaves out the ones the originals leave out.
 - Lidarr and Prowlarr: `Location` names what was created, under `/api/v1`.
+- Lidarr: the message of a finished NZBGet download gives the script's status.
+  It said `{scriptStatus}`.
 - Sonarr, Radarr, Lidarr and Prowlarr: the settings of an indexer, a download
   client, a notification, an import list, a metadata consumer, an application
   and a condition are read by their types too. A number for a host or a text
