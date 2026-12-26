@@ -968,6 +968,9 @@ class Runner:
             for i in (0, 1):
                 if left[i]:
                     self.pair.one(i, "PUT", path, usual)
+                    if group.resource in LIBRARY:
+                        # The refresh of this save would undo the next one.
+                        self.settle()
                     still = read_back(before[i], self.item(i, path))
                     if still:
                         return d, f"{self.pair.sides[i].name}, {case.name} {case.field}: {str(still)[:200]}"
@@ -1079,7 +1082,8 @@ class Runner:
 def read_back(before, after) -> dict[str, object]:
     if isinstance(after, dict) and "<read>" in after:
         return after
-    return delta(before, after)
+    # The original fills this one in as it answers, at times late: not stored.
+    return {k: v for k, v in delta(before, after).items() if k != "implementationName"}
 
 
 def creation(changes: dict[str, object], where: str, sent) -> str:
@@ -1462,7 +1466,8 @@ def report_all(apps, args, compared, **words) -> int:
         result = compared(app, args, out)
         (out / "report.md").write_text(markdown(result, out, args.against, **words), encoding="utf-8")
         groups = [{**g, "example": {**vars(g["example"]), "sent": None, "body": (g["example"].body or b"").decode()}} for g in result["groups"]]
-        (out / "report.json").write_text(json.dumps({**result, "groups": groups}, indent=1, ensure_ascii=False), encoding="utf-8")
+        partial = bool(args.only) or args.against != "unarr"
+        (out / "report.json").write_text(json.dumps({**result, "partial": partial, "groups": groups}, indent=1, ensure_ascii=False), encoding="utf-8")
         print(f"{app}: {result['cases']} cases, {result['requests']} requests, {result['seconds']} s: {result['differences']} differ in "
               f"{sum(not g['known'] for g in result['groups'])} groups, {result['known']} more by decision, "
               f"{len(result['unused'])} known entries unused; {os.path.relpath(out / 'report.md')}", flush=True)

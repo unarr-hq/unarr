@@ -974,6 +974,9 @@ are made under section 10.
    check by hand" (section 7) and says that it is not to be merged until
    the comparison has been measured on its branch and committed there.
    It holds the merge, not the cursor (section 9).
+   `make compare-unusual-new` needs the original too, and section 10 runs
+   it without being asked. Each thing it reports as new with this pin is
+   work, a question or accepted, as for check 5; it holds nothing.
 8. **The clients' version.** `system/status` reports the pinned version,
    and Bazarr, Prowlarr and Recyclarr branch on it (Prowlarr also reads
    the `X-Application-Version` header). By the jump:
@@ -1135,7 +1138,15 @@ What the job does, in this order, each step as its inputs ask:
    the exchange just recorded: for a major, they are the first half of
    the clients' check (section 8, check 8, point 1); the second, reading
    the clients' source, is the port's.
-6. **Reports**, in a comment on the port's PR: per check, the commit, the
+6. **Compares on unusual requests and data** (`make compare-unusual-new`,
+   about 15 minutes, for the port's personality alone): what differs with
+   the new pin and is not in `main`'s
+   `scripts/compare-unusual-baseline.json`, which holds what differs with
+   the old one. It runs unless its input `unusual` is false; the block of
+   section 7 does not name it. It blocks nothing. Once the port is merged,
+   what is left of it is written in the baseline
+   (`make compare-unusual-baseline`), or the weekly run opens an issue.
+7. **Reports**, in a comment on the port's PR: per check, the commit, the
    outcome, and what differs, with the route or the recording, what the
    original answered and what Unarr answered. It decides none of it.
 
