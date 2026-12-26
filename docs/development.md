@@ -105,6 +105,21 @@ the entries that can go. A known case of a request may also turn into another
 difference that is no worse (a save that lost data is now refused, in other
 words); one that turns into a worse one is new.
 
+## What a request body may hold
+
+The originals read a body into a C# class before the action runs: a value of
+another type is refused, a name is read in any case, a member that is left
+out has its default. Unarr does the same in one place
+(`crates/unarr-api/src/bodies.rs`), from a table for each application of the
+classes, their enums and the actions that read them
+(`crates/unarr-api/src/bodies/<app>.txt`). The tables are written from the
+original's sources, never by hand. After a new pin:
+
+    python3 -I scripts/body-types.py --app sonarr --source ../Sonarr
+
+with a checkout of the original at the tag of `upstream/<app>.pin`. A type
+the script cannot follow is an error or a line on the standard error.
+
 ## Workspace
 
 - `unarr-core`: the domain.
