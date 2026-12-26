@@ -147,6 +147,11 @@ fn sonarr() -> Result<()> {
         };
         let (rows, total) = history::paged(c, &paging, &filter)?;
         assert_eq!((rows.len(), total), (1, 1));
+        for (size, expected) in [(-2, 1), (-1, 1), (0, 0), (1, 0)] {
+            let page = Paging::resolve(Some(2), Some(size), None, None, &[], "date");
+            let (rows, total) = history::paged(c, &page, &filter)?;
+            assert_eq!((rows.len(), total), (expected, 1), "page size {size}");
+        }
         series::delete_cascade(c, &[1])?;
         assert!(stats::season_statistics(c, None, DATE.parse()?)?.is_empty());
         Ok(())
@@ -182,6 +187,12 @@ fn radarr() -> Result<()> {
         assert_eq!(store::movies_by_clean_titles(c, &["ete".into()])?.len(), 1);
         assert_eq!(store::wanted_rows(c, true, false)?[0].id, 1);
         assert_eq!(store::wanted_rows(c, false, false)?[0].id, 2);
+        let all = Paging::resolve(Some(2), Some(-2), None, None, &[], "date");
+        assert_eq!(
+            store::history_page(c, &all, &store::HistoryFilter::default())?.1,
+            0
+        );
+        assert_eq!(store::blocklist_page(c, &all, &[], None)?.1, 0);
         Ok(())
     })
 }

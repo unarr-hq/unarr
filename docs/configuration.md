@@ -10,8 +10,8 @@ Each option has an environment variable; the option wins.
 
 | Option | Variable | Default | What |
 |---|---|---|---|
-| `--personalities` | `UNARR_PERSONALITIES` | `sonarr` | The personalities to run, comma separated: `sonarr`, `radarr`, `prowlarr`, `lidarr`. |
-| `--data` | `UNARR_CONFIG` | `/config` | Unarr's own files, one folder per personality (`sonarr/`, `radarr/`, `prowlarr/`, `lidarr/`). |
+| `--personalities` | `UNARR_PERSONALITIES` | `sonarr` | The personalities to run, comma separated: `sonarr`, `radarr`, `lidarr`, `prowlarr`. |
+| `--data` | `UNARR_CONFIG` | `/config` | Unarr's own files, one folder per personality (`sonarr/`, `radarr/`, `lidarr/`, `prowlarr/`). |
 | `--import-postgres` | `UNARR_IMPORT_POSTGRES` | | Comma-separated personalities to import from PostgreSQL on first start. See [PostgreSQL](postgresql.md) for the build, connection settings and privileges. |
 | `--import-from` | `UNARR_IMPORT_FROM` | | The originals' folders to import at first start, repeated or comma separated: each personality takes the one holding its database. Needed at the first start only. Their data is never changed, and they can be mounted read-only. Without it, each personality looks in `<data>/<personality>`, then in `<data>`. |
 | `--bind` | `UNARR_BIND` | `BindAddress` of `config.xml` | The address every personality listens on. `*` means every IPv4 address (`0.0.0.0`). The port is always the one of `config.xml`. |
@@ -145,7 +145,7 @@ proxy in front. OIDC sign-in (Radarr) is refused.
 
 Each personality writes its log files where the original does, under its
 name: `<data>/<personality>/logs/sonarr.txt`, with `sonarr.debug.txt` and
-`sonarr.trace.txt` at those levels (`radarr`, `prowlarr`, `lidarr` alike). The
+`sonarr.trace.txt` at those levels (`radarr`, `lidarr`, `prowlarr` alike). The
 System > Logs pages show them.
 
 The level is the Log Level of Settings > General (info by default) and
@@ -157,12 +157,12 @@ The console (what `docker logs` shows) stays at info whatever that level
 is, as in the originals, unless `ConsoleLogLevel` in `config.xml` or
 `SONARR__LOG__CONSOLELEVEL` names another. `ConsoleLogFormat` `Clef`, or
 `SONARR__LOG__CONSOLEFORMAT=Clef`, writes one JSON object a line, for a log
-shipper (`RADARR__`, `PROWLARR__`, `LIDARR__` for the others).
+shipper (`RADARR__`, `LIDARR__`, `PROWLARR__` for the others).
 
 ## Custom scripts
 
 A *Custom Script* connection (Settings > Connect) runs in Sonarr, Radarr,
-Prowlarr and Lidarr.
+Lidarr and Prowlarr.
 
 - **The path** is the script's in the container, absolute, with no
   arguments. The file must be executable and start with the program that

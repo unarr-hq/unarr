@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/unarr-hq/unarr"
@@ -41,7 +41,7 @@ tracing-log = "0.2"
 log = "0.4"
 clap = { version = "4", features = ["derive", "env"] }
 roxmltree = "0.21"
-fancy-regex = "0.20"
+fancy-regex = "0.20.2"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 
 # Small, fast, lean: the non-functional requirements live here too.

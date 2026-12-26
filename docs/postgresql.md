@@ -1,8 +1,8 @@
 # PostgreSQL
 
-Unarr can run Sonarr, Radarr, Prowlarr and Lidarr directly on
+Unarr can run Sonarr, Radarr, Lidarr and Prowlarr directly on
 PostgreSQL. Each uses its own schema in the configured main database,
-named `unarr_sonarr`, `unarr_radarr`, `unarr_prowlarr` or `unarr_lidarr`.
+named `unarr_sonarr`, `unarr_radarr`, `unarr_lidarr` or `unarr_prowlarr`.
 The original application's tables stay in `public`. Setting only the
 connection details starts a **fresh library** in an empty schema.
 To bring over existing data, enable the import on the **first start**.
@@ -26,6 +26,9 @@ for the smaller image. For a local binary, run
 1. Stop the originals and back up each main database with `pg_dump -Fc`
    and each config directory. Test with a restored copy first. The
    originals and Unarr can both act on the same media and download clients.
+   Review the connections in the copy before importing. Enabled Email and
+   Telegram connections can send messages, and Emby and Jellyfin connections
+   can update the media server.
 2. Make a separate writable `/config` for Unarr. Copy the original
    `config.xml` into each matching subdirectory, e.g.
    `/config/sonarr/config.xml`, to keep the API key, authentication
@@ -135,7 +138,7 @@ removes trailing line breaks. To supply the password directly, replace
 error.
 
 Use the prefix `SONARR__POSTGRES__`, `RADARR__POSTGRES__`,
-`PROWLARR__POSTGRES__` or `LIDARR__POSTGRES__` with the suffixes below.
+`LIDARR__POSTGRES__` or `PROWLARR__POSTGRES__` with the suffixes below.
 Environment names are case-insensitive. Each environment variable overrides
 the corresponding element of that personality's `config.xml` under
 `/config/<app>/`, including when a password file overrides an XML password.

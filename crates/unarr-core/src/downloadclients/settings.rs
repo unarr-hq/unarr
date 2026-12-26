@@ -46,6 +46,26 @@ impl ClientSettings {
         }
     }
 
+    /// The application the settings are of.
+    pub fn app(&self) -> App {
+        match self {
+            ClientSettings::Sabnzbd(s) => s.app,
+            ClientSettings::Nzbget(s) => s.app,
+            ClientSettings::QBittorrent(s) => s.app,
+            ClientSettings::Transmission(s) => s.app,
+        }
+    }
+
+    /// The category a release is added with.
+    pub fn set_category(&mut self, category: String) {
+        match self {
+            ClientSettings::Sabnzbd(s) => s.category = category,
+            ClientSettings::Nzbget(s) => s.category = category,
+            ClientSettings::QBittorrent(s) => s.category = category,
+            ClientSettings::Transmission(s) => s.category = category,
+        }
+    }
+
     /// The JSON the store keeps, under the schema's field names.
     pub fn to_value(&self) -> Value {
         match self {
@@ -563,7 +583,7 @@ fn valid_port(port: i64) -> Option<ValidationFailure> {
 }
 
 /// `ValidUrlBase`: a path, not a URL (`^(?!\/?https?://[-_a-z0-9.]+)`).
-fn valid_url_base(app: App, url_base: &str) -> Option<ValidationFailure> {
+pub(crate) fn valid_url_base(app: App, url_base: &str) -> Option<ValidationFailure> {
     if blank(url_base) {
         return None;
     }

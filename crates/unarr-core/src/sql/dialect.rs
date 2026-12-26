@@ -239,11 +239,18 @@ pub(super) fn translate(sql: &str, keys: &HashMap<String, Vec<String>>) -> Resul
                 (1, "FROM".into())
             }
             [")", ..] => (1, close.remove(&i).unwrap_or(")").into()),
-            // SQLite accepts a negative limit to request all rows.
-            ["LIMIT", value, ..] if value.starts_with('?') => {
-                (2, format!("LIMIT nullif({value}, CAST(-1 AS bigint))"))
+            // SQLite treats every negative limit as unlimited and negative
+            // offsets as zero. Keep each anonymous placeholder exactly once.
+            ["LIMIT", value, ..] if value.starts_with(['?', ':']) => (
+                2,
+                format!("LIMIT nullif(greatest(CAST({value} AS bigint), -1), -1)"),
+            ),
+            ["OFFSET", value, ..] if value.starts_with(['?', ':']) => {
+                (2, format!("OFFSET greatest(CAST({value} AS bigint), 0)"))
             }
-            ["LIMIT", "-", "1", ..] => (3, "LIMIT ALL".into()),
+            // Radarr's history and blocklist format the two integers inline.
+            ["LIMIT", "-", n, ..] if n.parse::<u64>().is_ok_and(|n| n > 0) => (3, "LIMIT ALL".into()),
+            ["OFFSET", "-", n, ..] if n.parse::<u64>().is_ok() => (3, "OFFSET 0".into()),
             [_, "IN", "(", ")", ..] => (4, "false".into()),
             [_, "NOT", "IN", "(", ")", ..] => (5, "true".into()),
             ["ASC", ..] => (1, "ASC NULLS FIRST".into()),
@@ -328,11 +335,14 @@ mod tests {
     fn optional_filters_and_unlimited_pages() {
         let query = pg(
             "SELECT * FROM history WHERE indexer_id = ?1 AND (?2 IS NULL OR event_type = ?2)
-             ORDER BY date DESC, id ASC LIMIT ?3",
+             ORDER BY date DESC, id ASC LIMIT ?3 OFFSET ?4",
         );
         assert!(query.contains("CAST(?2 AS text) IS NULL OR event_type = ?2"));
         assert!(query.contains("date DESC NULLS LAST , id ASC NULLS FIRST"));
-        assert!(query.ends_with("LIMIT nullif(?3, CAST(-1 AS bigint))"));
+        assert!(query.ends_with(
+            "LIMIT nullif(greatest(CAST(?3 AS bigint), -1), -1) OFFSET greatest(CAST(?4 AS bigint), 0)"
+        ));
+        assert_eq!(pg("SELECT 1 LIMIT -2 OFFSET -2"), "SELECT 1 LIMIT ALL OFFSET 0");
     }
 
     #[test]

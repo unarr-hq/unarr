@@ -15,7 +15,7 @@ are in [docs/DESIGN.md](docs/DESIGN.md), section 8 for the phases.
 
 ## Where it stands, December 2026
 
-Sonarr, Radarr, Prowlarr and Lidarr are complete and audited against the
+Sonarr, Radarr, Lidarr and Prowlarr are complete and audited against the
 originals' source. Sonarr and Radarr have run in place of the originals on
 the maintainer's home server since November 2026, Prowlarr since 4
 December, Lidarr since 10 December, the four in one process and one
@@ -24,7 +24,8 @@ container ([#10](https://github.com/unarr-hq/unarr/issues/10),
 [#13](https://github.com/unarr-hq/unarr/issues/13)). The soak of #10 is over:
 0.1.0 was released on 20 December 2026, 0.2.0 (Radarr's TMDb lists) and
 0.2.1 (notifications as the originals send them) on 21 December, 0.3.0
-(custom scripts and the full image) on 24 December ([#11](https://github.com/unarr-hq/unarr/issues/11)).
+(custom scripts and the full image) on 24 December, 0.4.0 (email, Telegram,
+Emby and Jellyfin) on 25 December ([#11](https://github.com/unarr-hq/unarr/issues/11)).
 
 | Phase | What | Status | Work order |
 |---|---|---|---|

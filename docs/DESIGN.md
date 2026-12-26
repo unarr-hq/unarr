@@ -1086,7 +1086,7 @@ been 20 MB since 20 November 2026 (section 21.11).
     of slicing past the end, a `PUT` whose body is not an object is a 400,
     client time-left figures clamp at ten years and date additions are
     checked, feed dates outside years 1 to 9999 are refused, and titles
-    over 512 bytes are not parsed (6,001 bytes of `-` took 26 seconds of the
+    over 512 characters are not parsed (6,001 bytes of `-` took 26 seconds of the
     database thread).
   - Secrets stay out of logs and API errors: `http::redact` blanks the
     secret query values (`apikey`, `passkey`, `token`, SABnzbd's login
@@ -1194,8 +1194,9 @@ been 20 MB since 20 November 2026 (section 21.11).
   (`episodefile`, `episode`, `series` with its statistics), to the
   notifications and to the event-driven health checks. There is no event
   bus to subscribe to; the order is the call order.
-- **Three notification implementations, the others round-trip.** Discord,
-  the generic webhook and the Plex Media Server send with the originals'
+- **Six notification implementations, the others round-trip.** Discord,
+  the generic webhook and the Plex Media Server, then email, Telegram and
+  Emby/Jellyfin (below), send with the originals'
   payloads (embed fields, colours and titles; the webhook's event types,
   `PUT` or `POST`, basic credentials and headers; Plex's identifying query
   parameters, the section whose location holds the series' root folder,
@@ -1216,6 +1217,26 @@ been 20 MB since 20 November 2026 (section 21.11).
   no block within five minutes of the first failure) in the shared
   `provider_status` table; a test whose target never answers escapes as a
   500, as the originals' does.
+- **Email** (`notifications/email.rs`, on `lettre`) serves the four
+  applications: plain text over SMTP, TLS from the first byte on port 465
+  and `STARTTLS` on the others, as *Use Encryption* asks. *Certificate
+  Validation* is asked before the connection and not when a certificate
+  fails, with the same outcome.
+- **Telegram and Emby/Jellyfin** (`notifications/telegram.rs`,
+  `notifications/media_browser.rs`) serve the four applications, Prowlarr
+  without the second, which it does not have. Telegram's text is encoded as
+  .NET's `HtmlEncode` does, and only Sonarr's and Radarr's ends with a new
+  line and the chosen links. Emby/Jellyfin updates wait per host for
+  `ProcessQueue`, as Plex's do; an item waits once, and the kind of the
+  update is named only when there is one. Lidarr's are sent at once, for
+  each media folder of the server and with the word `music` as the path:
+  the original assigns where it means to compare. Three deliberate
+  differences: a Telegram message longer than 1 KiB is a URL-encoded form
+  as the short ones are, not `multipart/form-data`, which Telegram reads
+  the same; an item whose provider id is not a number is passed over, where
+  the originals fail to read the whole answer; and a download of a known
+  series that waits without an episode is told of by its title, where
+  Sonarr's handler fails and tells nobody.
 - **Plex updates are queued and flushed where the originals flush them.**
   The series to refresh queue per server and go out on
   `DownloadsProcessedEvent` (after the monitored downloads are processed),
@@ -1536,9 +1557,12 @@ been 20 MB since 20 November 2026 (section 21.11).
   UI (no attribution, and not the names the originals' tooling reads),
   spans on every task, and one process per personality (it gives up the
   shared process this project is for).
-- **Paging of the exclusions.** `importlistexclusion/paged` answers no
-  record for `pageSize=0`, as recorded; the other paged resources clamp
-  the size to one, as their goldens say.
+- **Pages and sizes below one** are echoed and used as they come, on every
+  paged resource: a page below one reads the first, a size of zero reads
+  nothing, and a negative one is SQLite's `LIMIT -1`, everything. The
+  queue is a list in memory to the originals too, so a negative size takes
+  nothing there, and a size of zero divides by zero when the page is past
+  the first: a 500, answered as such.
 - **The allocator's mmap threshold is pinned** (`fs::tune_allocator`, glibc
   only); section 9 says why.
 - **Found by driving the UI in a browser** (Playwright against the release
@@ -2354,9 +2378,9 @@ been 20 MB since 20 November 2026 (section 21.11).
   ffprobe mounted under `/usr/local/bin`) shows as a disk in both.
   Filtering mounts that are files would be a departure from the original;
   it is left as is.
-- Notifications beyond Discord, the webhook and Plex keep their settings
-  and send nothing. Plex's sign-in through plex.tv and its server list
-  are offered as the originals offer them (issue #16, 21 November 2026).
+- Notifications beyond Discord, the webhook, Plex, email, Telegram,
+  Emby/Jellyfin and the custom scripts keep their settings and send
+  nothing. Plex's sign-in through plex.tv and its server list are offered as the originals offer them (issue #16, 21 November 2026).
   Health notifications arm fifteen minutes after
   the runtime's own clock started, so a long replay with a pinned clock
   never sends them.
