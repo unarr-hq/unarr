@@ -2839,6 +2839,8 @@ impl Runtime {
                     }
                 }
             }
+            // `SeriesRefreshCompleteEvent`.
+            self.check_health_later_with(CheckSet::SeriesRefreshed, None);
             return Ok(());
         }
 
@@ -2889,6 +2891,7 @@ impl Runtime {
             self.update_tags(series_id).await;
             self.rescan_after_refresh(id, series_id, false, trigger).await;
         }
+        self.check_health_later_with(CheckSet::SeriesRefreshed, None);
         Ok(())
     }
 
@@ -3222,6 +3225,12 @@ impl Runtime {
         // The checks with `CheckOn(SeriesDeletedEvent)`.
         if !series.is_empty() {
             self.check_health_later_with(CheckSet::SeriesGone, None);
+        }
+        if series
+            .iter()
+            .any(|s| s.status == crate::model::SeriesStatus::Deleted)
+        {
+            self.check_health_later_with(CheckSet::SeriesRefreshed, None);
         }
     }
 
