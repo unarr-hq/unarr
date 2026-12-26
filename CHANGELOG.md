@@ -11,6 +11,16 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-26
+
+**Before you upgrade**
+
+- Sonarr, Radarr and Lidarr: a release profile with an invalid pattern now
+  refuses every release it applies to, as in the originals. If nothing is
+  grabbed any more, check your release profiles.
+- Scripts that use the API: a request with a value of the wrong type is now
+  refused, as in the originals.
+
 **Fixed**
 
 - Sonarr, Radarr, Lidarr and Prowlarr: a row of the original's database that
