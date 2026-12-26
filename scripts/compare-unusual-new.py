@@ -12,8 +12,8 @@ what is new.
 
 The baseline counts, it does not list cases. For each application and each
 comparison an entry is a cause: what was altered and what each side did of it
-(for the data, which fields differ). Under it stands each resource (for the
-data, what was looked at) with the number of cases that differ. More cases
+(for the data, what was looked at). Under it stands each resource (for the
+data, the fields that differ) with the number of cases that differ. More cases
 than that are new, and so is a resource or a cause that is not there: a second
 field that breaks as a known one does is seen. What the count cannot show is
 one case fixed and another broken by the same cause in the same resource.
@@ -76,7 +76,7 @@ def key_of(of: str, each: dict) -> tuple[str, str]:
     of it are told apart by what they answer."""
     sides = f"{did(each['original'])} → {did(each['unarr'])}"
     if of == "data":
-        return f"{each['field'] or 'the whole'}: {sides}", each["look"]
+        return each["look"], each["field"] or sides
     method, route = each["request"].split(" ", 1)
     family = unusual.family_of(unusual.Case(each["case"], method, route, route))
     resource = re.sub(r"(/\{id\}|/1)$", "", unusual.short(route))
@@ -150,9 +150,9 @@ def unfinished(reports: dict[str, dict], result: dict) -> str:
     if missing:
         return f"{' and '.join(missing)} did not finish"
     for entry in result["new"]:
-        stopped = entry["where"] == "the application starts" and any(": no → " in e for e in entry["examples"])
-        if stopped or ": no answer → " in entry["cause"]:
-            return f"the original did not answer ({entry['where']}: {entry['examples'][0][:200]})"
+        stopped = entry["cause"] == "the application starts" and any(": no → " in e for e in entry["examples"])
+        if stopped or "no answer → " in f"{entry['cause']} {entry['where']}":
+            return f"the original did not answer ({entry['examples'][0][:300]})"
     return ""
 
 
@@ -200,10 +200,10 @@ def text(result: dict) -> str:
     """Plain lines: whoever puts them on GitHub fences them."""
     lines = [f"{result['app']}: {result['cases']} cases, {len(result['new'])} new, {len(result['gone'])} entries of the baseline that can go or shrink"]
     for e in result["new"]:
-        lines += ["", f"[{e['of']}] {e['where']}: {e['cause']}", f"  {e['count']} cases" + (f", {e['known']} of them known: these are among them" if e["known"] else "")]
+        lines += ["", f"[{e['of']}] {e['cause']} | {e['where']}", f"  {e['count']} cases" + (f", {e['known']} of them known: these are among them" if e["known"] else "")]
         lines += [f"  - {x}" for x in e["examples"]]
     if result["gone"]:
-        lines += ["", "In the baseline and no longer so:"] + [f"  [{e['of']}] {e['where']}: {e['cause']}: {e['known']} cases, now {e['count']}" for e in result["gone"]]
+        lines += ["", "In the baseline and no longer so:"] + [f"  [{e['of']}] {e['cause']} | {e['where']}: {e['known']} cases, now {e['count']}" for e in result["gone"]]
     return "\n".join(lines)
 
 
@@ -218,7 +218,7 @@ def body(result: dict, version: str, commit: str, run_url: str) -> str:
         "### Personality", "", app, "", "### Version of the original compared", "", version, "", "### Unarr version", "", f"`main` at {commit}", "",
         "### Request or screen", "",
         f"The weekly comparison found {len(result['new'])} things that differ and are not in `scripts/compare-unusual-baseline.json`. "
-        "Each has its resource (or what was looked at), what was altered, and some cases as *original → Unarr*.", "",
+        "Each has what was altered (or looked at), its resource (or fields), and some cases as *original → Unarr*.", "",
         checks.fence(text({**result, "gone": []}), lines=400, chars=45000), "",
         f"The whole reports are in the run's artifact `compare-unusual-{app}`: {run_url}", "", "To repeat it:", "",
         "```sh", *(f"make {COMPARISONS[k]} APP={app}" for k in kinds), "```", "",
