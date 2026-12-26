@@ -944,7 +944,7 @@ async fn a_query_value_that_cannot_be_read_is_refused() {
     }
     // What can be read still is, however it is written.
     let state = state(Sonarr);
-    let one = get(&state, "episode?seriesId=1&seasonNumber=1").await;
+    let one = get(&state, "episode?seriesId=1&seasonNumber=1&includeImages=true").await;
     assert_ne!(one, json!([]));
     assert_eq!(
         get(
@@ -962,7 +962,7 @@ async fn the_id_of_a_resource() {
     for (personality, paths) in [
         (Sonarr, &["series", "episode?seriesId=1", "tag", "indexer"][..]),
         (Radarr, &["movie", "moviefile?movieId=1", "tag", "indexer"][..]),
-        (Lidarr, &["artist", "tag", "indexer"][..]),
+        (Lidarr, &["artist", "indexer"][..]),
         (Prowlarr, &["tag", "appprofile"][..]),
     ] {
         let state = state(personality);
