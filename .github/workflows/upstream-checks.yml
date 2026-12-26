@@ -3,10 +3,12 @@ name: upstream-checks
 # What a port's PR needs an original running for (issue #9, section 4;
 # upstream/PORTING.md, section 10): the Recyclarr exchange recorded again,
 # the old pin asked for a golden that differs by timing, the HTTP audit,
-# the comparison with the originals, the replays. Started on request, on a
+# the comparison with the originals, the replays, and what the new original
+# does otherwise on unusual requests and data. Started on request, on a
 # port's PR (<app>/upstream-<version>), or called by upstream-loop.yml when
 # the port asks for them (the block `upstream-next` of its PR's body). On a
-# port of Prowlarr only the HTTP audit and the old pin apply: the recordings,
+# port of Prowlarr only the HTTP audit, the old pin and the unusual
+# requests and data apply: the recordings,
 # the comparison and the replays are Sonarr's and Radarr's, and the plan
 # leaves them out, saying so (scripts/upstream-checks.py, NOT_FOR_PROWLARR);
 # so on a port of Lidarr (NOT_FOR_LIDARR).
@@ -41,6 +43,10 @@ on:
         description: "Run the Bazarr, Prowlarr and Recyclarr replays against Unarr"
         type: boolean
         default: true
+      unusual:
+        description: "Run make compare-unusual-new: what differs with the new pin and is not in main's baseline"
+        type: boolean
+        default: true
       old_pin_request:
         description: "A golden that differs by timing: the API request to ask of main's pin (/api/v3/...), or empty"
         type: string
@@ -56,6 +62,7 @@ on:
       http_audit: { type: boolean, default: true }
       compare: { type: string, default: real }
       replays: { type: boolean, default: true }
+      unusual: { type: boolean, default: true }
       old_pin_request: { type: string, default: "" }
       old_pin_wait: { type: number, default: 0 }
 
@@ -92,6 +99,7 @@ jobs:
           HTTP_AUDIT: ${{ inputs.http_audit }}
           COMPARE: ${{ inputs.compare }}
           REPLAYS: ${{ inputs.replays }}
+          UNUSUAL: ${{ inputs.unusual }}
           OLD_PIN_REQUEST: ${{ inputs.old_pin_request }}
           OLD_PIN_WAIT: ${{ inputs.old_pin_wait }}
         run: |

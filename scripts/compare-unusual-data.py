@@ -49,6 +49,7 @@ import shutil
 import signal
 import sqlite3
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -1654,6 +1655,8 @@ def act_files(run: Run) -> None:
             continue
         label = run.stage.labels[h.slug]
         run.note(f"{look}: how it ended", label, "", ANSWER, ended)
+        # An import whose name is taken asks for a rescan.
+        run.settle()
         items_of(run, h.slug, look, label)
     run.settle()
     run.disk("the disk")
@@ -2422,7 +2425,19 @@ exec setpriv --bounding-set=-dac_override,-dac_read_search --inh-caps=-dac_overr
 
 
 class Servers(unusual.Servers):
-    """Both sides on the same planted data, each with its own disks and mock."""
+    """Both sides on the same planted data, each with its own disks and mock.
+    The disks are in memory: there a folder lists its files in the order they
+    came, where a disk's order is its own, and which of two files for one item
+    is read first decides what differs."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.disks = Path(tempfile.mkdtemp(prefix=f"unarr-unusual-{self.app}-", dir="/dev/shm"))
+        self.roots = tuple(self.disks / str(i) for i in (1, 2))
+
+    def end(self) -> None:
+        self.stop()
+        shutil.rmtree(self.disks, ignore_errors=True)
 
     def planted(self, scene: str, port: int, now: datetime.datetime, part: int) -> tuple[Stage, Path]:
         """The database of a scene for the side whose mock has that port."""
@@ -2444,7 +2459,6 @@ class Servers(unusual.Servers):
     def begin(self, scene: str, now: datetime.datetime, part: int) -> tuple[tuple, Stage]:
         self.stop()
         self.starts += 1
-        self.roots = tuple(self.out / f"disks-{i}" for i in (1, 2))
         for root in self.roots:
             shutil.rmtree(root, ignore_errors=True)
             for name in DISKS:
@@ -2523,7 +2537,7 @@ def compare(app: str, args, out: Path) -> dict:
     unused = [e for e in known if e["app"] in ("*", app)]
 
     def ended(*_) -> None:
-        servers.stop()
+        servers.end()
         os._exit(143)
 
     signal.signal(signal.SIGTERM, ended)
@@ -2543,7 +2557,7 @@ def compare(app: str, args, out: Path) -> dict:
                 else:
                     SCENES[scene][1](run)
                 if args.keep:
-                    log(f"{app}, {scene}: original on {sides[0].port}, the other on {sides[1].port}, disks in {out}; Ctrl-C to stop")
+                    log(f"{app}, {scene}: original on {sides[0].port}, the other on {sides[1].port}, disks in {servers.disks}; Ctrl-C to stop")
                     signal.pause()
                 found[part] = differences_of(list(run.seen.values()))
                 cases, sent = cases + len(run.seen), sent + sides[0].sent
@@ -2569,7 +2583,7 @@ def compare(app: str, args, out: Path) -> dict:
             unused = [e for e in unused if e in left]
             found += differences
     finally:
-        servers.stop()
+        servers.end()
     return {"app": app, "seconds": round(time.monotonic() - began), "requests": requests, "starts": servers.starts, "cases": cases,
             "problems": sorted(set(problems)), "groups": unusual.grouped(found),
             "each": [{"look": d.case.route, "case": d.case.name, "field": d.case.field, "original": d.original, "unarr": d.unarr, "rank": d.rank, "known": d.known} for d in found],
