@@ -91,6 +91,17 @@ class New(unittest.TestCase):
         got = new.compared("sonarr", reports([save(original="400 “other words”; nothing changes")]), baseline_of(reports([save()])))
         self.assertEqual(got["new"], [])
 
+    def test_a_known_case_may_move_to_what_is_no_worse(self):
+        lost, refused = save(), save(unarr="400 “no”, in other words", rank=3)
+        before = baseline_of(reports([lost, lost]))
+        self.assertEqual(new.compared("sonarr", reports([lost, refused]), before)["new"], [])
+        self.assertEqual(new.compared("sonarr", reports([refused, refused]), before)["new"], [])
+        # Each moves once, and not to something worse, nor to another resource.
+        self.assertEqual([e["count"] - e["known"] for e in new.compared("sonarr", reports([lost, refused, refused]), before)["new"]], [1])
+        self.assertEqual(len(new.compared("sonarr", reports([lost]), baseline_of(reports([refused])))["new"]), 1)
+        elsewhere = {**refused, "request": "PUT /api/v3/customfilter/{id}"}
+        self.assertEqual(len(new.compared("sonarr", reports([elsewhere]), before)["new"]), 1)
+
     def test_a_provider_not_reached_is_one_outcome(self):
         before = baseline_of(reports([save(original="500 “An error occurred while sending the request.”; nothing changes")]))
         got = new.compared("sonarr", reports([save(original="400 “Unable to post to webhook”; nothing changes")]), before)

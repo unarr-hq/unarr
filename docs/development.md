@@ -101,9 +101,9 @@ by the same cause in the same resource is not seen.
     make compare-unusual-baseline         # write the baseline from the reports in .cache
 
 A branch that fixes differences need not touch the baseline: the report lists
-the entries that can go. When a fix turns a difference into another one (a save
-that was taken is now refused, in other words), the new one is reported: write
-the baseline again.
+the entries that can go. A known case of a request may also turn into another
+difference that is no worse (a save that lost data is now refused, in other
+words); one that turns into a worse one is new.
 
 ## Workspace
 

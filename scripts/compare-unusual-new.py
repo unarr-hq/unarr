@@ -18,6 +18,11 @@ than that are new, and so is a resource or a cause that is not there: a second
 field that breaks as a known one does is seen. What the count cannot show is
 one case fixed and another broken by the same cause in the same resource.
 
+A fix often leaves a smaller difference behind: a save that lost data is now
+refused, in other words. So a known case of a request may move to another
+outcome of the same alteration and resource that is no worse; one that moves
+to a worse one is new.
+
 Fewer cases, or none, is no error: the report says the entry can go.
 
 A run that could not finish is no difference: ``run`` then exits with 1 and
@@ -129,6 +134,11 @@ def write_baseline(root: Path) -> None:
 
 # ------------------------------------------------------------- what is new
 
+def rank_of(cause: str) -> int:
+    """How bad a cause of the requests is, 0 the worst; the data's has no rank."""
+    return next((i for i, rank in enumerate(unusual.RANKS) if cause.endswith(f". {rank}")), len(unusual.RANKS))
+
+
 def shown(of: str, each: dict) -> str:
     place = f"{each['request']}, {each['field'] or 'the body'}, " if of == "requests" else ""
     return f"{place}{each['case']}: {each['original']} → {each['unarr']}"[:600]
@@ -141,8 +151,15 @@ def compared(app: str, reports: dict[str, dict], baseline: dict) -> dict:
         cases += report["cases"]
         now = counted(of, report)
         before = {(c, r): n for c, requests in baseline.get(app, {}).get(of, {}).items() for r, n in requests.items()}
-        for (cause, where), found in sorted(now.items()):
+        # What the baseline has too many of, for the cases that moved.
+        spare = {k: n - len(now.get(k, [])) for k, n in before.items() if n > len(now.get(k, []))}
+        for (cause, where), found in sorted(now.items(), key=lambda x: (rank_of(x[0][0]), x[0])):
             known = before.get((cause, where), 0)
+            for (other, place), n in spare.items() if of == "requests" else ():
+                if place == where and other.split(": ")[0] == cause.split(": ")[0] and rank_of(other) <= rank_of(cause):
+                    moved = max(0, min(n, len(found) - known))
+                    spare[other, place] -= moved
+                    known += moved
             if len(found) > known:
                 new.append({"of": of, "cause": cause, "where": where, "count": len(found), "known": known,
                             "examples": [shown(of, e) for e in found[:EXAMPLES]]})
