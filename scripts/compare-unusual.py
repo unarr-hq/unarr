@@ -963,6 +963,9 @@ class Runner:
             for i in (0, 1):
                 if left[i]:
                     self.pair.one(i, "PUT", path, usual)
+                    if group.resource in LIBRARY:
+                        # The refresh of this save would undo the next one.
+                        self.settle()
                     still = read_back(before[i], self.item(i, path))
                     if still:
                         return d, f"{self.pair.sides[i].name}, {case.name} {case.field}: {str(still)[:200]}"

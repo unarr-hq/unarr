@@ -1655,6 +1655,8 @@ def act_files(run: Run) -> None:
             continue
         label = run.stage.labels[h.slug]
         run.note(f"{look}: how it ended", label, "", ANSWER, ended)
+        # An import whose name is taken asks for a rescan.
+        run.settle()
         items_of(run, h.slug, look, label)
     run.settle()
     run.disk("the disk")
