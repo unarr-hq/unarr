@@ -579,3 +579,237 @@ async fn a_large_number_is_refused_only_where_the_original_reads_an_int() {
         assert!(answer["errors"]["$.id"].is_array(), "{app}: {answer}");
     }
 }
+
+/// A query value the action's parameter cannot read is a 400 that names it.
+#[tokio::test]
+async fn a_query_value_that_cannot_be_read_is_refused() {
+    for (personality, requests) in [
+        (
+            Sonarr,
+            &[
+                ("series?tvdbId=1.5", "tvdbId", "The value '1.5' is not valid."),
+                (
+                    "series?includeSeasonImages=1",
+                    "includeSeasonImages",
+                    "The value '1' is not valid.",
+                ),
+                ("episode?seriesId=zz", "seriesId", "The value 'zz' is not valid."),
+                (
+                    "history/series?seriesId=1&eventType=99",
+                    "eventType",
+                    "The value '99' is invalid.",
+                ),
+                ("rename?seriesId=", "seriesId", "The value '' is invalid."),
+                (
+                    "queue/details?episodeIds=1,2",
+                    "episodeIds",
+                    "The value '1,2' is not valid.",
+                ),
+                (
+                    "config/naming/examples?renameEpisodes=zz",
+                    "RenameEpisodes",
+                    "The value 'zz' is not valid for RenameEpisodes.",
+                ),
+            ][..],
+        ),
+        (
+            Radarr,
+            &[
+                (
+                    "movie?tmdbId=99999999999",
+                    "tmdbId",
+                    "The value '99999999999' is not valid.",
+                ),
+                ("moviefile?movieId=zz", "movieId", "The value 'zz' is not valid."),
+                (
+                    "calendar?unmonitored=zz",
+                    "unmonitored",
+                    "The value 'zz' is not valid.",
+                ),
+                (
+                    "history/movie?movieId=1&eventType=2",
+                    "eventType",
+                    "The value '2' is invalid.",
+                ),
+            ][..],
+        ),
+        (
+            Lidarr,
+            &[(
+                "filesystem?includeFiles=",
+                "includeFiles",
+                "The value '' is invalid.",
+            )][..],
+        ),
+        (
+            Prowlarr,
+            &[
+                (
+                    "indexerstats?startDate=2026-02-30",
+                    "startDate",
+                    "The value '2026-02-30' is not valid.",
+                ),
+                (
+                    "search?limit=zz",
+                    "Limit",
+                    "The value 'zz' is not valid for Limit.",
+                ),
+                (
+                    "indexer/1/newznab?t=caps&season=zz",
+                    "season",
+                    "The value 'zz' is not valid for season.",
+                ),
+            ][..],
+        ),
+    ] {
+        let state = state(personality);
+        for (path, field, message) in requests {
+            let (status, answer) = send(&state, "GET", path, &Value::Null).await;
+            assert_eq!(status, 400, "{path}: {answer}");
+            assert_eq!(answer["errors"], json!({ *field: [message] }), "{path}");
+        }
+    }
+    // What can be read still is, however it is written.
+    let state = state(Sonarr);
+    let one = get(&state, "episode?seriesId=1&seasonNumber=1").await;
+    assert_ne!(one, json!([]));
+    assert_eq!(
+        get(
+            &state,
+            "episode?SERIESID=%201&seasonNumber=0x1&includeImages=TRUE&other=zz"
+        )
+        .await,
+        one
+    );
+}
+
+/// An `id` that is null or a text is refused; one removed or 0 is the path's.
+#[tokio::test]
+async fn the_id_of_a_resource() {
+    for (personality, paths) in [
+        (Sonarr, &["series", "episode?seriesId=1", "tag", "indexer"][..]),
+        (Radarr, &["movie", "moviefile?movieId=1", "tag", "indexer"][..]),
+        (Lidarr, &["artist", "tag", "indexer"][..]),
+        (Prowlarr, &["tag", "appprofile"][..]),
+    ] {
+        let state = state(personality);
+        for path in paths {
+            let app = personality.app_name();
+            let before = get(&state, path).await;
+            let mut resource = first(&before);
+            let url = format!("{}/{}", path.split('?').next().unwrap(), resource["id"]);
+            for bad in [Value::Null, json!("abc")] {
+                resource["id"] = bad;
+                let (status, answer) = send(&state, "PUT", &url, &resource).await;
+                assert_eq!(status, 400, "{app} {url}: {answer}");
+                assert!(answer["errors"]["$.id"].is_array(), "{app} {url}: {answer}");
+                assert_eq!(get(&state, path).await, before, "{app} {url}");
+            }
+            if *path == "indexer" {
+                continue; // a save tests it
+            }
+            resource["id"] = json!(0);
+            let (status, answer) = send(&state, "PUT", &url, &resource).await;
+            assert_eq!(status, 202, "{app} {url} with id 0: {answer}");
+            resource.as_object_mut().unwrap().remove("id");
+            let (status, answer) = send(&state, "PUT", &url, &resource).await;
+            assert_eq!(status, 202, "{app} {url} without an id: {answer}");
+        }
+    }
+}
+
+/// The library's folders are not on this machine.
+#[tokio::test]
+async fn a_manual_import_of_a_folder_that_is_not_there() {
+    for (personality, one) in [(Sonarr, "seriesId=1"), (Radarr, "movieId=1")] {
+        let state = state(personality);
+        let (status, answer) = send(&state, "GET", &format!("manualimport?{one}"), &Value::Null).await;
+        assert_eq!(status, 500, "{answer}");
+        let message = answer["message"].as_str().unwrap();
+        assert!(
+            message.starts_with("Could not find a part of the path '/"),
+            "{message}"
+        );
+        let (status, answer) = send(&state, "GET", "manualimport?folder=zz", &Value::Null).await;
+        assert_eq!(status, 500, "{answer}");
+        assert_eq!(get(&state, "manualimport?folder=/not/there").await, json!([]));
+    }
+}
+
+/// What is created is named in `Location`, under the application's own API.
+#[tokio::test]
+async fn the_location_of_what_is_created() {
+    for (personality, path) in [
+        (Lidarr, "metadata"),
+        (Lidarr, "downloadclient"),
+        (Prowlarr, "appprofile"),
+    ] {
+        let state = state(personality);
+        let mut new = first(&get(&state, path).await);
+        new.as_object_mut().unwrap().remove("id");
+        new["name"] = json!("A new one");
+        new["enable"] = json!(false);
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("{}/{path}?forceSave=true", personality.api_prefix()))
+            .header("X-Api-Key", API_KEY)
+            .header("content-type", "application/json")
+            .body(Body::from(new.to_string()))
+            .unwrap();
+        let response = unarr_api::router(state.clone()).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 201, "{path}");
+        let location = response.headers()["location"].to_str().unwrap().to_string();
+        assert!(location.contains(&format!("/api/v1/{path}/")), "{location}");
+    }
+}
+
+/// The Discover page takes the movies of the lists in use alone: the
+/// fixture's list has settings that do not validate.
+#[tokio::test]
+async fn the_movies_of_a_list_that_is_not_in_use_are_not_shown() {
+    let state = state(Radarr);
+    assert_eq!(get(&state, "importlist/movie").await, json!([]));
+    let valid = |c: &mut rusqlite::Connection| {
+        use unarr_core::{model::ProviderKind, store::providers};
+        let mut list = providers::get_provider(c, ProviderKind::ImportList, 1)?.unwrap();
+        list.settings["listId"] = json!("top");
+        providers::update_provider(c, &list)
+    };
+    state.db().call_blocking(valid).unwrap();
+    assert_eq!(
+        get(&state, "importlist/movie").await.as_array().unwrap().len(),
+        88
+    );
+}
+
+#[tokio::test]
+async fn a_folder_is_listed_as_the_originals_list_it() {
+    let state = state(Lidarr);
+    let dir = std::env::temp_dir().join(format!("unarr_listing_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("etc")).unwrap();
+    std::fs::create_dir_all(dir.join(".hidden")).unwrap();
+    std::fs::create_dir_all(dir.join("@eaDir")).unwrap();
+    std::os::unix::fs::symlink(dir.join("etc"), dir.join("link")).unwrap();
+    let dir = dir.to_str().unwrap();
+    let names = |shown: &Value| -> Vec<String> {
+        let folders = shown["directories"].as_array().unwrap();
+        folders
+            .iter()
+            .map(|d| d["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let shown = get(&state, &format!("filesystem?path={dir}/")).await;
+    assert_eq!(names(&shown), [".hidden", "etc", "link"]);
+    // What is being typed: the folder it is in, there or not.
+    assert_eq!(get(&state, &format!("filesystem?path={dir}/li")).await, shown);
+    let typed = get(
+        &state,
+        &format!("filesystem?path={dir}/li&allowFoldersWithoutTrailingSlashes=true"),
+    )
+    .await;
+    assert_eq!(typed, shown);
+    let root = get(&state, "filesystem").await;
+    assert!(names(&root).contains(&"etc".to_string()), "{root}");
+    assert!(root.get("parent").is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}

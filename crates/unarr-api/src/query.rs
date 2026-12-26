@@ -49,13 +49,13 @@ impl Params {
 
     pub fn bool(&self, name: &str, default: bool) -> bool {
         match self.get(name) {
-            Some(v) => v.eq_ignore_ascii_case("true") || v == "1",
+            Some(v) => v.trim().eq_ignore_ascii_case("true"),
             None => default,
         }
     }
 
     pub fn i64(&self, name: &str) -> Option<i64> {
-        self.get(name).and_then(|v| v.parse().ok())
+        self.get(name).and_then(|v| int32(v).ok()).map(i64::from)
     }
 
     /// Repeated or comma-separated integers.
@@ -63,16 +63,13 @@ impl Params {
         self.all(name)
             .iter()
             .flat_map(|v| v.split(','))
-            .filter_map(|v| v.trim().parse().ok())
+            .filter_map(|v| int32(v).ok().map(i64::from))
             .collect()
     }
 
     /// A timestamp, accepting a bare date (`2026-11-06`) as midnight UTC.
     pub fn time(&self, name: &str) -> Option<DateTime<Utc>> {
-        let v = self.get(name)?;
-        unarr_core::time::parse_utc(v).or_else(|| {
-            unarr_core::time::parse_date(v).and_then(|d| d.and_hms_opt(0, 0, 0).map(|t| t.and_utc()))
-        })
+        self.get(name).and_then(date_time)
     }
 
     /// `sortDirection`: `ascending`/`descending`, else None.
@@ -352,6 +349,38 @@ impl<'a> Binder<'a> {
         self.time(name).unwrap_or(DateTime::<Utc>::MIN_UTC)
     }
 
+    /// Refuses what an action's parameters cannot read, for the handlers that
+    /// take them from [`Params`]. `parameters` has them as `name:type`, the
+    /// type as C# writes it; `event` are the names of the enum of `event?`.
+    /// Those of a `model` are its properties, which the message names.
+    pub fn check(&mut self, parameters: &str, event: &[&str], model: bool) {
+        for parameter in parameters.split_whitespace() {
+            let (name, kind) = parameter.split_once(':').unwrap_or((parameter, ""));
+            if kind == "int[]" {
+                self.ints(name);
+                continue;
+            }
+            let Some((value, shown)) = self.single(name) else {
+                continue;
+            };
+            let text = value.trim();
+            let read = match kind.trim_end_matches('?') {
+                _ if text.is_empty() => Ok(kind.ends_with('?')),
+                "bool" if text.eq_ignore_ascii_case("true") || text.eq_ignore_ascii_case("false") => Ok(true),
+                "int" => int32(value).map(|_| true),
+                "long" => text.parse::<i64>().map(|_| true).map_err(|_| Unread::NotValid),
+                "date" => date_time(value).map(|_| true).ok_or(Unread::NotValid),
+                "event" => enum_value(value, event).map(|defined| defined.is_some()),
+                _ => Err(Unread::NotValid),
+            };
+            match read {
+                Ok(true) => {}
+                Ok(false) => self.refuse(name, format!("The value '{shown}' is invalid.")),
+                Err(why) => self.refuse_unread(name, &shown, why, model.then_some(name)),
+            }
+        }
+    }
+
     /// A value of `name` the action's type cannot read (a `Guid`, say),
     /// refused as the framework refuses it.
     pub fn refuse_value(&mut self, name: &str, value: &str) {
@@ -368,6 +397,12 @@ impl<'a> Binder<'a> {
     /// original answers a query it cannot bind (a body or a missing route
     /// says `problem+json`).
     pub fn finish(self) -> Result<(), ApiError> {
+        self.finish_as("application/json; charset=utf-8")
+    }
+
+    /// [`Binder::finish`] with the media type of the few actions that say
+    /// `problem+json`.
+    pub fn finish_as(self, content_type: &'static str) -> Result<(), ApiError> {
         if self.errors.is_empty() {
             return Ok(());
         }
@@ -379,7 +414,7 @@ impl<'a> Binder<'a> {
         };
         Err(ApiError::Unbound(Box::new(crate::error::validation_problem(
             document,
-            "application/json; charset=utf-8",
+            content_type,
             serde_json::json!(self.errors),
         ))))
     }
@@ -570,6 +605,41 @@ mod tests {
         assert_eq!(
             protocol("protocol=3").1,
             refused(&[("protocol", &["The value '3' is invalid."])])
+        );
+    }
+
+    /// A handler's parameters, checked before it runs.
+    #[test]
+    fn a_table_of_parameters_refuses_as_the_framework_does() {
+        let check = |q: &str, model| {
+            bound(q, Personality::Sonarr, |b| {
+                b.check(
+                    "tvdbId:int? id:int full:bool from:date? ids:int[] kind:event?",
+                    &["no", "yes"],
+                    model,
+                )
+            })
+            .1
+        };
+        assert!(check(
+            "tvdbId=&id=0x10&full=TRUE&from=2026-12-24&ids=1&kind=yes&other=x",
+            false
+        )
+        .is_empty());
+        assert_eq!(
+            check("tvdbId=1.5&id=&full=1&from=zz&ids=1,2&kind=7", false),
+            refused(&[
+                ("from", &["The value 'zz' is not valid."]),
+                ("full", &["The value '1' is not valid."]),
+                ("id", &["The value '' is invalid."]),
+                ("ids", &["The value '1,2' is not valid."]),
+                ("kind", &["The value '7' is invalid."]),
+                ("tvdbId", &["The value '1.5' is not valid."]),
+            ])
+        );
+        assert_eq!(
+            check("full=x", true),
+            refused(&[("full", &["The value 'x' is not valid for full."])])
         );
     }
 

@@ -143,6 +143,11 @@ pub async fn manual_import(State(state): State<AppState>, uri: Uri) -> ApiResult
     {
         return Err(ApiError::blank_path());
     }
+    if series_id.is_none() && download_id.as_deref().is_none_or(|v| v.trim().is_empty()) {
+        if let Some(relative) = folder.as_deref().filter(|f| !f.starts_with('/')) {
+            return Err(ApiError::relative_path(relative));
+        }
+    }
     let (db, downloads, env2) = (state.db().clone(), state.downloads().clone(), env.clone());
     let items = blocking::run(move || match series_id {
         Some(id) => manual::get_media_files_for_series(&db, &env2, id, season),

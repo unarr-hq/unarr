@@ -37,7 +37,7 @@ pub fn history_resource(h: &HistoryRow) -> Value {
 }
 
 /// `HistoryEventType`'s names, by number, as ASP.NET binds the enum.
-const EVENT_TYPES: &[&str] = &[
+pub(crate) const EVENT_TYPES: &[&str] = &[
     "unknown",
     "releaseGrabbed",
     "indexerQuery",
@@ -108,16 +108,19 @@ pub async fn history_indexer(State(state): State<AppState>, uri: Uri) -> ApiResu
 /// `CalculateAverageElapsedTime`: the mean of the positive `elapsedTime`
 /// of the answers not served from the cache, truncated.
 fn average_elapsed(rows: &[&HistoryRow]) -> i64 {
-    let times: Vec<i64> = rows
+    let times: Vec<i32> = rows
         .iter()
         .filter(|h| h.data_value("cached") != Some("1"))
-        .filter_map(|h| h.data_value("elapsedTime").and_then(|v| v.parse::<i64>().ok()))
+        .filter_map(|h| {
+            h.data_value("elapsedTime")
+                .and_then(|v| v.trim().parse::<i32>().ok())
+        })
         .filter(|&t| t > 0)
         .collect();
     if times.is_empty() {
         0
     } else {
-        (times.iter().map(|&t| t as f64).sum::<f64>() / times.len() as f64) as i64
+        (times.iter().map(|&t| f64::from(t)).sum::<f64>() / times.len() as f64) as i64
     }
 }
 
@@ -276,4 +279,25 @@ pub async fn indexer_stats(State(state): State<AppState>, uri: Uri) -> ApiResult
         "userAgents": user_agents,
         "hosts": hosts,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `int.TryParse`: a time past 32 bits is no time.
+    #[test]
+    fn an_elapsed_time_that_is_no_int_is_not_counted() {
+        let row = |elapsed: &str| HistoryRow {
+            id: 1,
+            indexer_id: 1,
+            date: String::new(),
+            data: [("elapsedTime".to_string(), elapsed.to_string())].into(),
+            event_type: Some(2),
+            download_id: None,
+            successful: true,
+        };
+        let rows = [row("100"), row("99999999999"), row("201"), row("-5")];
+        assert_eq!(average_elapsed(&rows.iter().collect::<Vec<_>>()), 150);
+    }
 }

@@ -221,8 +221,9 @@ pub async fn create(State(state): State<AppState>, uri: Uri, Json(body): Json<Va
     let resource = provider_resource(state.personality(), &stored);
     broadcast(&state, "created", resource.clone());
     let location = format!(
-        "{}/api/v3/downloadclient/{}",
+        "{}{}/downloadclient/{}",
         state.settings().url_base,
+        state.personality().api_prefix(),
         stored.id
     );
     Ok((

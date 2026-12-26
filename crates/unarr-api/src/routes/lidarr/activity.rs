@@ -19,7 +19,7 @@ use crate::resources::PagingResource;
 use crate::state::AppState;
 
 /// `EntityHistoryEventType`, in declaration order.
-const EVENT_TYPES: &[&str] = &[
+pub(crate) const EVENT_TYPES: &[&str] = &[
     "unknown",
     "grabbed",
     "artistFolderImported",

@@ -131,7 +131,12 @@ pub async fn create(State(state): State<AppState>, Json(body): Json<Value>) -> A
         .await?;
     let resource = provider_resource(state.personality(), &stored);
     broadcast(&state, "created", resource.clone());
-    let location = format!("{}/api/v3/metadata/{}", state.settings().url_base, stored.id);
+    let location = format!(
+        "{}{}/metadata/{}",
+        state.settings().url_base,
+        state.personality().api_prefix(),
+        stored.id
+    );
     Ok((
         StatusCode::CREATED,
         [(header::LOCATION, location)],

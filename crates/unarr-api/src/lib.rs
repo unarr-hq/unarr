@@ -576,8 +576,9 @@ async fn reject_put_without_id(
 }
 
 /// `Accepted(id)` of the originals' `RestController`: the 202 of a resource
-/// that was saved names it in `Location`, as a 201 does. An episode and the
-/// deprecated language profile are answered without it, and so is an edit
+/// that was saved names it in `Location`, as a 201 does. An episode, a
+/// remote path mapping (Radarr's apart) and the deprecated language profile
+/// are answered without it, and so is an edit
 /// of several resources. [`http::finish`] makes the path a whole URL.
 async fn saved_at(
     axum::extract::State(state): axum::extract::State<AppState>,
@@ -592,6 +593,9 @@ async fn saved_at(
                 .trim_start_matches(state.personality().api_prefix())
         })
         .filter(|path| !path.starts_with("/episode/") && !path.starts_with("/languageprofile/"))
+        .filter(|path| {
+            !path.starts_with("/remotepathmapping/") || state.personality() == unarr_core::Personality::Radarr
+        })
         .filter(|path| {
             path.rsplit('/')
                 .next()
