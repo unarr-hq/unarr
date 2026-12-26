@@ -12,12 +12,12 @@
 [![CI](https://github.com/unarr-hq/unarr/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/unarr-hq/unarr/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
-Unarr is one small binary that replaces Sonarr, Radarr, Lidarr and
-Prowlarr: the same APIs and the official web UIs, with your existing
+Unarr brings Sonarr, Radarr, Lidarr and Prowlarr together in one small
+binary: the same APIs and the official web UIs, with your existing
 databases imported at first start, so the tools around them keep working
-unchanged. Each application it replaces runs inside it as a
-*personality*, with its own port, database, settings and API key. The
-name reads as *un arr*, Italian for "one arr": one in place of four.
+unchanged. Each application runs inside it as a *personality*, with its
+own port, database, settings and API key. The name reads as *un arr*,
+Italian for "one arr": four in one.
 
 It needs a fraction of the memory, at rest:
 
@@ -56,7 +56,7 @@ Choose a `-full` image if you run custom scripts: it adds `bash`, `curl`,
 the standard image needs you to add yourself. It is larger: about 240 MB to
 download, instead of 26.
 
-Each personality listens on the port of the application it replaces, read
+Each personality listens on the usual port of its application, read
 from its `config.xml`: Sonarr 8989, Radarr 7878, Lidarr 8686, Prowlarr 9696
 by default. `/config` holds Unarr's own data, one folder per personality.
 The container runs as user 65532: when `/config` is a host folder, set
