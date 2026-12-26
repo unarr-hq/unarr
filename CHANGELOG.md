@@ -11,6 +11,12 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+**New**
+
+- Optional [PostgreSQL support](docs/postgresql.md) for Sonarr, Radarr,
+  Lidarr and Prowlarr. Each personality can import an existing library
+  once and run directly from its own PostgreSQL schema.
+
 ## 0.5.0 — 2026-12-26
 
 **Before you upgrade**

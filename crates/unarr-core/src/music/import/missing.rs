@@ -7,8 +7,8 @@
 
 use std::sync::Arc;
 
+use crate::sql::{Connection, OptionalExtension};
 use anyhow::{anyhow, bail, Context};
-use rusqlite::{Connection, OptionalExtension};
 use serde_json::json;
 
 use super::approve::best_root_folder;
@@ -158,7 +158,11 @@ fn defaults(conn: &Connection, path: &str) -> anyhow::Result<Defaults> {
 /// `AddArtistValidator`, for a path the naming made under a root folder.
 fn validate(conn: &Connection, new: &NewArtist) -> anyhow::Result<()> {
     let path = &new.path;
-    let exists = |sql: &str, id: i64| conn.prepare(sql)?.exists([id]);
+    let exists = |sql: &str, id: i64| {
+        conn.query_row(sql, [id], |_| Ok(()))
+            .optional()
+            .map(|row| row.is_some())
+    };
     if !exists(
         "SELECT 1 FROM quality_profiles WHERE id = ?1",
         new.quality_profile_id,

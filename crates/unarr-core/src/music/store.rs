@@ -5,7 +5,7 @@
 //! documents stay the original's JSON (parsed here into `Value`s), the
 //! timestamps its text with the fraction of a second it wrote.
 
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
+use crate::sql::{params, params_from_iter, Connection, OptionalExtension, Row};
 use serde_json::Value;
 
 /// A JSON column: `Value::Null` when absent or not JSON.
@@ -233,7 +233,7 @@ impl Album {
 pub fn albums_where(
     conn: &Connection,
     filter: &str,
-    args: impl rusqlite::Params,
+    args: impl crate::sql::Params,
 ) -> anyhow::Result<Vec<Album>> {
     let sql = format!("{ALBUM_SELECT} {filter}");
     let mut stmt = conn.prepare(&sql)?;
@@ -385,7 +385,7 @@ impl Track {
 pub fn tracks_where(
     conn: &Connection,
     filter: &str,
-    args: impl rusqlite::Params,
+    args: impl crate::sql::Params,
 ) -> anyhow::Result<Vec<Track>> {
     let sql = format!("{TRACK_SELECT} {filter}");
     let mut stmt = conn.prepare(&sql)?;
@@ -437,7 +437,7 @@ impl TrackFile {
 pub fn track_files_where(
     conn: &Connection,
     filter: &str,
-    args: impl rusqlite::Params,
+    args: impl crate::sql::Params,
 ) -> anyhow::Result<Vec<TrackFile>> {
     let sql = format!("SELECT f.* FROM track_files f {filter}");
     let mut stmt = conn.prepare(&sql)?;
@@ -505,7 +505,7 @@ pub fn album_statistics_of(
 fn statistics_where(
     conn: &Connection,
     filter: &str,
-    args: impl rusqlite::Params,
+    args: impl crate::sql::Params,
 ) -> anyhow::Result<Vec<(i64, i64, Statistics)>> {
     let sql = format!(
         "SELECT a.id AS artist_id, b.id AS album_id,

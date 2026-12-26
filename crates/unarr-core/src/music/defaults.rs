@@ -6,7 +6,7 @@
 //! Each table is filled only when it is empty, so an imported database
 //! keeps its own.
 
-use rusqlite::{params, Connection};
+use crate::sql::{params, Connection};
 use serde_json::Value;
 
 const BLANK: &str = include_str!("lidarr-blank.json");

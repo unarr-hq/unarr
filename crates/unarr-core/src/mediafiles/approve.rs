@@ -7,8 +7,8 @@
 
 use std::path::Path;
 
+use crate::sql::Connection;
 use chrono::{DateTime, NaiveDate, Timelike, Utc};
-use rusqlite::Connection;
 
 use super::decide::Environment;
 use super::deletion;

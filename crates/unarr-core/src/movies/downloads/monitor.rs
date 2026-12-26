@@ -187,7 +187,7 @@ fn set_import_blocked(
 /// `CompletedDownloadService.Check` up to the point an import would start:
 /// the download is left `ImportPending` for the importer of milestone 4c.
 fn completed_check(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     lookup: &dyn MovieLookup,
     t: &mut TrackedMovieDownload,
     raised: &mut Vec<MovieImportEvent>,

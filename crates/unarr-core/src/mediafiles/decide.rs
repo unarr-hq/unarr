@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use super::aggregate;
 use super::local::{ImportDecision, ImportRejection, LocalEpisode, RejectionReason as R};

@@ -544,7 +544,7 @@ fn path_rule(property: &str, code: &str, message: String, path: &str) -> Validat
 /// fails: a valid path, not a root folder, no other artist's, not above
 /// another artist's, not the recycling bin, not a system folder.
 fn artist_path_failure(
-    conn: &rusqlite::Connection,
+    conn: &unarr_core::sql::Connection,
     path: &str,
     own_id: i64,
 ) -> anyhow::Result<Option<ValidationFailure>> {
@@ -621,7 +621,10 @@ fn artist_path_failure(
 }
 
 /// The two profiles' rules: `ValidId`, then that the profile exists.
-fn profile_failures(conn: &rusqlite::Connection, body: &Value) -> anyhow::Result<Vec<ValidationFailure>> {
+fn profile_failures(
+    conn: &unarr_core::sql::Connection,
+    body: &Value,
+) -> anyhow::Result<Vec<ValidationFailure>> {
     let mut failures = Vec::new();
     let quality = body["qualityProfileId"].as_i64().unwrap_or(0);
     let metadata = body["metadataProfileId"].as_i64().unwrap_or(0);
@@ -667,7 +670,7 @@ fn profile_failures(conn: &rusqlite::Connection, body: &Value) -> anyhow::Result
 }
 
 /// `ArtistController`'s rules for a new artist (shared and post).
-fn post_failures(conn: &rusqlite::Connection, body: &Value) -> anyhow::Result<Vec<ValidationFailure>> {
+fn post_failures(conn: &unarr_core::sql::Connection, body: &Value) -> anyhow::Result<Vec<ValidationFailure>> {
     let mut failures = profile_failures(conn, body)?;
     let path = body["path"].as_str().unwrap_or("");
     if !path.trim().is_empty() {
@@ -1308,7 +1311,7 @@ pub async fn album_update(
 /// makes of it: the album's artist, and the artist's folder to rescan when
 /// the tracks were unlinked. `None` when the album does not exist.
 fn save_album_edit(
-    conn: &rusqlite::Connection,
+    conn: &unarr_core::sql::Connection,
     id: i64,
     b: &Value,
 ) -> anyhow::Result<Option<(i64, Option<String>)>> {
@@ -1610,7 +1613,7 @@ fn stored_quality(q: &Value) -> Option<Value> {
 /// name is never taken: Lidarr's `SceneChecker.IsSceneTitle` needs a
 /// release group `ParseMusicTitle` never sets, so it is always false.
 fn edit_track_file(
-    conn: &rusqlite::Connection,
+    conn: &unarr_core::sql::Connection,
     id: i64,
     quality: Option<&Value>,
     release_group: Option<&str>,
@@ -1762,12 +1765,12 @@ mod tests {
                 .collect::<Result<_, _>>()?;
             let (old, new, other) = (releases[0], releases[1], releases[2]);
             conn.execute("UPDATE album_releases SET monitored = (id = ?1) WHERE album_id = ?2", [old, album])?;
-            conn.execute(
+            let file: i64 = conn.query_row(
                 "INSERT INTO track_files (album_id, path, size, date_added, modified, quality)
-                 VALUES (?1, '/music/linked.flac', 1, '2024-01-01T00:00:00Z', '2024-01-01T00:00:00Z', '{}')",
+                 VALUES (?1, '/music/linked.flac', 1, '2024-01-01T00:00:00Z', '2024-01-01T00:00:00Z', '{}') RETURNING id",
                 [album],
+                |r| r.get(0),
             )?;
-            let file = conn.last_insert_rowid();
             conn.execute(
                 "UPDATE tracks SET track_file_id = ?1
                   WHERE album_release_id IN (SELECT id FROM album_releases WHERE album_id = ?2)",

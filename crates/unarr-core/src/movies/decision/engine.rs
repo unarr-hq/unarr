@@ -7,8 +7,8 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use crate::decision::lookup::{Catalog, ProperDownloadTypes};
 use crate::decision::{megabytes, ReleaseSource};

@@ -55,7 +55,7 @@ impl AllowFingerprinting {
     }
 
     /// The setting as the database holds it.
-    pub fn load(conn: &rusqlite::Connection) -> anyhow::Result<AllowFingerprinting> {
+    pub fn load(conn: &crate::sql::Connection) -> anyhow::Result<AllowFingerprinting> {
         Ok(Self::parse(
             crate::store::config::config(conn, "AllowFingerprinting")?.as_deref(),
         ))

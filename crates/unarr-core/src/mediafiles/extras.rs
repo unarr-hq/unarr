@@ -13,8 +13,8 @@
 
 use std::path::Path;
 
+use crate::sql::{named_params, params, Connection, Row};
 use chrono::{DateTime, Utc};
-use rusqlite::{named_params, params, Connection, Row};
 
 use super::local::{DeleteReason, LocalEpisode};
 use super::transfer::{self, TransferMode};

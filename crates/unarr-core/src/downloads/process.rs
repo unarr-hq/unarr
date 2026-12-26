@@ -127,7 +127,7 @@ pub async fn process_decisions(
 /// [`pending::add_many`] in one transaction: its rows, reason changes and
 /// duplicate removals land together or not at all.
 fn add_pending(
-    conn: &mut rusqlite::Connection,
+    conn: &mut crate::sql::Connection,
     now: DateTime<Utc>,
     items: &[(Decision, PendingReleaseReason)],
 ) -> anyhow::Result<bool> {

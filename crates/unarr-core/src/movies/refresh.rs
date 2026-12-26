@@ -54,7 +54,7 @@ impl std::fmt::Display for RefreshError {
 
 /// `CertificationCountry` of the metadata settings, as the mapping wants
 /// it: the country code in upper case, `US` unless saved otherwise.
-pub fn certification_country(conn: &rusqlite::Connection) -> anyhow::Result<String> {
+pub fn certification_country(conn: &crate::sql::Connection) -> anyhow::Result<String> {
     Ok(crate::store::config::config(conn, "certificationcountry")?
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "US".into())

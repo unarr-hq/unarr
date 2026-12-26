@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::sql::{named_params, params, Connection, OptionalExtension, Row};
 use chrono::{DateTime, Utc};
-use rusqlite::{named_params, params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::model::ProviderKind;
@@ -147,17 +147,19 @@ pub fn insert_history(conn: &Connection, h: &HistoryRow) -> anyhow::Result<()> {
 pub fn append_history(conn: &Connection, h: &HistoryRow) -> anyhow::Result<i64> {
     let mut stmt = conn.prepare_cached(
         "INSERT INTO history (indexer_id, date, data, event_type, download_id, successful)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING id",
     )?;
-    stmt.execute(params![
-        h.indexer_id,
-        h.date,
-        serde_json::to_string(&h.data)?,
-        h.event_type,
-        h.download_id,
-        h.successful
-    ])?;
-    Ok(conn.last_insert_rowid())
+    Ok(stmt.query_row(
+        params![
+            h.indexer_id,
+            h.date,
+            serde_json::to_string(&h.data)?,
+            h.event_type,
+            h.download_id,
+            h.successful
+        ],
+        |r| r.get(0),
+    )?)
 }
 
 /// A row that asked the indexer: an answer served from the search cache
@@ -295,7 +297,7 @@ pub fn history_page(
     let (clause, mut values) = filter.sql();
     let total: i64 = conn.query_row(
         &format!("SELECT COUNT(*) FROM history{clause}"),
-        rusqlite::params_from_iter(values.iter()),
+        crate::sql::params_from_iter(values.iter()),
         |r| r.get(0),
     )?;
     let direction = if descending { "DESC" } else { "ASC" };
@@ -304,7 +306,7 @@ pub fn history_page(
     let mut stmt = conn.prepare(&format!(
         "SELECT * FROM history{clause} ORDER BY date {direction}, id {direction} LIMIT ? OFFSET ?"
     ))?;
-    let rows = stmt.query_map(rusqlite::params_from_iter(values.iter()), history_from_row)?;
+    let rows = stmt.query_map(crate::sql::params_from_iter(values.iter()), history_from_row)?;
     let rows = rows.collect::<Result<Vec<_>, _>>()?;
     Ok((rows, total))
 }
@@ -409,9 +411,9 @@ pub fn get_app_sync_profile(conn: &Connection, id: i64) -> anyhow::Result<Option
 
 /// A new app profile: its id.
 pub fn add_app_sync_profile(conn: &Connection, p: &AppSyncProfile) -> anyhow::Result<i64> {
-    conn.execute(
+    Ok(conn.query_row(
         "INSERT INTO app_sync_profiles (name, enable_rss, enable_interactive_search,
-            enable_automatic_search, minimum_seeders) VALUES (?1, ?2, ?3, ?4, ?5)",
+            enable_automatic_search, minimum_seeders) VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id",
         params![
             p.name,
             p.enable_rss,
@@ -419,8 +421,8 @@ pub fn add_app_sync_profile(conn: &Connection, p: &AppSyncProfile) -> anyhow::Re
             p.enable_automatic_search,
             p.minimum_seeders
         ],
-    )?;
-    Ok(conn.last_insert_rowid())
+        |r| r.get(0),
+    )?)
 }
 
 pub fn update_app_sync_profile(conn: &Connection, p: &AppSyncProfile) -> anyhow::Result<()> {
@@ -515,12 +517,12 @@ pub fn add_indexer_mapping(
     remote_indexer_id: i64,
     remote_indexer_name: Option<&str>,
 ) -> anyhow::Result<i64> {
-    conn.execute(
+    Ok(conn.query_row(
         "INSERT INTO application_indexer_mapping (indexer_id, app_id, remote_indexer_id, remote_indexer_name)
-         VALUES (?1, ?2, ?3, ?4)",
+         VALUES (?1, ?2, ?3, ?4) RETURNING id",
         params![indexer_id, app_id, remote_indexer_id, remote_indexer_name],
-    )?;
-    Ok(conn.last_insert_rowid())
+        |r| r.get(0),
+    )?)
 }
 
 pub fn delete_indexer_mapping(conn: &Connection, id: i64) -> anyhow::Result<()> {

@@ -6,10 +6,10 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
+use crate::sql::Connection;
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use fancy_regex::Regex;
-use rusqlite::Connection;
 
 use super::approve;
 use super::decide::{self, MovieEnvironment};

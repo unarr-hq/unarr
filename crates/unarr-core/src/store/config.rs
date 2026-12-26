@@ -1,6 +1,6 @@
 //! Naming configuration, key/value settings and import metadata.
 
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::sql::{params, Connection, OptionalExtension};
 
 use crate::model::NamingConfig;
 

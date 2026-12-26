@@ -12,8 +12,8 @@ pub mod specs;
 
 use std::sync::Arc;
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::decision::{RejectionKind, ReleaseSource, SeedConfiguration};
@@ -227,7 +227,7 @@ pub fn library_albums(conn: &Connection, albums: Vec<Album>) -> anyhow::Result<V
         let mut stmt = conn.prepare(&format!(
             "SELECT id, clean_title FROM albums WHERE id IN ({marks})"
         ))?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(chunk), |r| {
+        let rows = stmt.query_map(crate::sql::params_from_iter(chunk), |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
         })?;
         for row in rows {
@@ -275,7 +275,7 @@ pub fn albums_missing_tracks(
             "SELECT DISTINCT r.album_id FROM album_releases r JOIN tracks t ON t.album_release_id = r.id
               WHERE r.album_id IN ({marks}) AND r.monitored = 1 AND +t.track_file_id = 0"
         ))?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(chunk), |r| r.get::<_, i64>(0))?;
+        let rows = stmt.query_map(crate::sql::params_from_iter(chunk), |r| r.get::<_, i64>(0))?;
         for row in rows {
             out.insert(row?);
         }

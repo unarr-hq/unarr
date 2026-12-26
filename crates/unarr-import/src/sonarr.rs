@@ -1,4 +1,4 @@
-//! Import of a Sonarr v4 `sonarr.db` into Unarr's schema.
+//! Import of a Sonarr v4 SQLite or PostgreSQL database into Unarr's schema.
 //!
 //! The legacy schema is read table by table through `SELECT *` and columns are
 //! fetched by name, so a column added by a later migration is simply absent
@@ -9,7 +9,6 @@
 
 use std::path::Path;
 
-use anyhow::Context;
 use chrono::Utc;
 use serde_json::{json, Value};
 use unarr_core::decision::{ReleaseSource, SeriesMatchType};
@@ -24,8 +23,8 @@ use unarr_core::{time, Db};
 
 pub use crate::legacy::ImportReport;
 use crate::legacy::{
-    history_event, legacy_release, open_legacy, protocol, provider_row as provider, quality_model,
-    read_library, read_statuses, read_table, skipped_tables, write_row, LegacyRow,
+    history_event, legacy_release, protocol, provider_row as provider, quality_model, read_library,
+    read_statuses, read_table, skipped_tables, write_row, Legacy, LegacyRow,
 };
 use crate::shared::{provider_sequences, SharedTables};
 
@@ -36,7 +35,7 @@ pub const MIN_MIGRATION: i64 = 196;
 pub const MAX_KNOWN_MIGRATION: i64 = 240;
 
 /// Legacy tables the importer reads. Anything else with rows is logged.
-const HANDLED_TABLES: &[&str] = &[
+pub(crate) const HANDLED_TABLES: &[&str] = &[
     "Tags",
     "RootFolders",
     "QualityDefinitions",
@@ -137,10 +136,11 @@ struct LegacySeason {
 
 /// Import `legacy_db` into `db`, replacing nothing: the target must be empty.
 pub fn import(legacy_db: &Path, db: &Db) -> anyhow::Result<ImportReport> {
-    let legacy = open_legacy(legacy_db).with_context(|| format!("opening {}", legacy_db.display()))?;
-    let migration_version: i64 = legacy
-        .query_row("SELECT max(Version) FROM VersionInfo", [], |r| r.get(0))
-        .context("reading VersionInfo: is this a Sonarr database?")?;
+    import_from(Legacy::open(legacy_db)?, db)
+}
+
+pub(crate) fn import_from(legacy: Legacy, db: &Db) -> anyhow::Result<ImportReport> {
+    let migration_version = legacy.version;
     let mut report = ImportReport {
         migration_version,
         ..ImportReport::default()
@@ -672,7 +672,8 @@ pub fn import(legacy_db: &Path, db: &Db) -> anyhow::Result<ImportReport> {
     ];
     report.counts.extend(counts);
     let migration_version = report.migration_version;
-    let source = legacy_db.display().to_string();
+    let source = legacy.label();
+    let ids = legacy.sequences;
 
     db.call_blocking(move |conn| {
         anyhow::ensure!(
@@ -726,11 +727,7 @@ pub fn import(legacy_db: &Path, db: &Db) -> anyhow::Result<ImportReport> {
             ("CustomFilters", "custom_filters"),
             ("AutoTagging", "auto_tagging"),
         ] {
-            if let Ok(seq) =
-                legacy.query_row("SELECT seq FROM sqlite_sequence WHERE name = ?1", [table], |r| {
-                    r.get::<_, i64>(0)
-                })
-            {
+            if let Some(&seq) = ids.get(table) {
                 store::sequence::seed(&tx, ours, seq)?;
             }
         }

@@ -29,7 +29,7 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    pub fn load(conn: &rusqlite::Connection) -> anyhow::Result<Catalog> {
+    pub fn load(conn: &unarr_core::sql::Connection) -> anyhow::Result<Catalog> {
         Ok(Catalog {
             series: store::series::list(conn)?
                 .into_iter()
@@ -41,7 +41,7 @@ impl Catalog {
     }
 
     /// Only the given series: what a request about a few episodes needs.
-    pub fn load_for(conn: &rusqlite::Connection, series_ids: &[i64]) -> anyhow::Result<Catalog> {
+    pub fn load_for(conn: &unarr_core::sql::Connection, series_ids: &[i64]) -> anyhow::Result<Catalog> {
         let mut ids = series_ids.to_vec();
         ids.sort_unstable();
         ids.dedup();
@@ -194,7 +194,7 @@ pub fn episode_resource(
 
 /// Files of the given episodes, by id, when `include.file` is set.
 fn files_for(
-    conn: &rusqlite::Connection,
+    conn: &unarr_core::sql::Connection,
     episodes: &[Episode],
     include: Include,
 ) -> anyhow::Result<HashMap<i64, EpisodeFile>> {

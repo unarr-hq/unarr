@@ -236,7 +236,7 @@ async fn record_grab(
             // One transaction: a grab is a history row per episode plus its
             // download history, all or none.
             let tx = conn.transaction()?;
-            let conn: &rusqlite::Connection = &tx;
+            let conn: &crate::sql::Connection = &tx;
             let parsed = remote.parsed.clone().unwrap_or_default();
             let series = remote.series.as_ref().expect("checked by the caller");
             let first_id = store::history::next_ids(conn, remote.episodes.len())?;

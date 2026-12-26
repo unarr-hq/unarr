@@ -7,8 +7,8 @@
 
 use std::sync::OnceLock;
 
+use crate::sql::Connection;
 use fancy_regex::Regex;
-use rusqlite::Connection;
 
 use crate::music::store::{self, Artist, NamingConfig, TrackFile};
 use crate::naming::{replace_tokens_by, truncate, Handlers, TokenMatch};
@@ -201,7 +201,7 @@ pub fn track_file_name(
     let mut tracks: Vec<NamingTrack> = {
         const COLUMNS: &str = "SELECT t.title, t.absolute_track_number, t.medium_number, t.album_release_id, m.name, m.foreign_artist_id
                FROM tracks t LEFT JOIN artist_metadata m ON m.id = t.artist_metadata_id";
-        let row = |r: &rusqlite::Row<'_>| {
+        let row = |r: &crate::sql::Row<'_>| {
             Ok(NamingTrack {
                 title: r.get::<_, Option<String>>(0)?.unwrap_or_default(),
                 absolute_track_number: r.get(1)?,
@@ -223,7 +223,7 @@ pub fn track_file_name(
             NamedTracks::Ids(ids) => {
                 let marks = vec!["?"; ids.len()].join(", ");
                 conn.prepare(&format!("{COLUMNS} WHERE t.id IN ({marks}) ORDER BY t.id"))?
-                    .query_map(rusqlite::params_from_iter(ids.iter()), row)?
+                    .query_map(crate::sql::params_from_iter(ids.iter()), row)?
                     .collect::<Result<_, _>>()?
             }
         }
@@ -589,7 +589,10 @@ fn sample_track_name(naming: &NamingConfig, today: chrono::NaiveDate, multi: boo
         return Ok("Artist.Name.Album.Name.TrackNum.Track.Title.MP3256".into());
     }
     let mut conn = Connection::open_in_memory()?;
-    crate::db::migrate(&mut conn, crate::Personality::Lidarr)?;
+    crate::db::migrate(
+        conn.as_sqlite_mut().expect("in-memory SQLite"),
+        crate::Personality::Lidarr,
+    )?;
     let media = if multi {
         serde_json::json!([
             {"number": 1, "name": "First Years", "format": "CD"},
@@ -690,7 +693,11 @@ mod tests {
             quality: i64,
         ) -> Library {
             let mut conn = Connection::open_in_memory().unwrap();
-            crate::db::migrate(&mut conn, crate::Personality::Lidarr).unwrap();
+            crate::db::migrate(
+                conn.as_sqlite_mut().expect("in-memory SQLite"),
+                crate::Personality::Lidarr,
+            )
+            .unwrap();
             let media: Vec<serde_json::Value> = media
                 .iter()
                 .map(|(n, name)| serde_json::json!({"number": n, "name": name, "format": "CD"}))

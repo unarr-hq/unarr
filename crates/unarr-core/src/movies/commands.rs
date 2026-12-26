@@ -135,7 +135,7 @@ pub async fn movies_search(
 }
 
 /// `AvailabilityDelay` of the indexer settings, in days.
-pub(crate) fn availability_delay(conn: &rusqlite::Connection) -> anyhow::Result<i64> {
+pub(crate) fn availability_delay(conn: &crate::sql::Connection) -> anyhow::Result<i64> {
     Ok(crate::store::config::config(conn, "availabilitydelay")?
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(0))
@@ -195,7 +195,7 @@ pub async fn cutoff_unmet_movies_search(
 /// Whether a movie's file is below the cutoff of its profile; the files
 /// and the profiles read once, not once per movie.
 pub(crate) fn below_cutoff(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
 ) -> anyhow::Result<impl Fn(&Movie) -> bool + Send + 'static> {
     let profiles = crate::store::catalog::list_quality_profiles(conn)?;
     let files: std::collections::HashMap<i64, i64> = store::list_movie_files(conn)?

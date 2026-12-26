@@ -2,8 +2,8 @@
 //! client reports, matched back to the series and episodes it is for,
 //! through its title or the history of its grab.
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use crate::decision::lookup::{Catalog, Lookup};
 use crate::decision::mapping::MappingError;

@@ -1,6 +1,6 @@
 //! Tags, root folders, quality definitions, quality profiles, custom formats.
 
-use rusqlite::{params, Connection};
+use crate::sql::{params, Connection};
 
 use super::{from_json, to_json};
 use crate::model::{

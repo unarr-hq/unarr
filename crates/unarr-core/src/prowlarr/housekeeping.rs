@@ -5,8 +5,8 @@
 //! the log database and of the update's files have no counterpart (the
 //! log is in memory, the image updates itself).
 
+use crate::sql::Connection;
 use chrono::{DateTime, Duration, Utc};
-use rusqlite::Connection;
 
 use crate::housekeeping::Report;
 

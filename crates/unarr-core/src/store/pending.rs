@@ -1,6 +1,6 @@
 //! The `pending_releases` table.
 
-use rusqlite::{params, Connection, Row};
+use crate::sql::{params, Connection, Row};
 
 use super::{parse_ts_required, ts};
 use crate::downloads::pending::{PendingRelease, PendingReleaseReason};
@@ -28,7 +28,7 @@ fn query(conn: &Connection, sql: &str, args: &[&dyn rusqlite::ToSql]) -> anyhow:
     let mut rows = stmt.query(args)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(from_row(row)?);
+        out.push(from_row(&row)?);
     }
     Ok(out)
 }

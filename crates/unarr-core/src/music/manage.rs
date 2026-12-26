@@ -3,8 +3,8 @@
 //! scanned (`AlbumMonitoredService`), and deletions with their handlers
 //! (the rows, the files when asked, the import list exclusions).
 
+use crate::sql::{params, Connection, OptionalExtension};
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use super::remote::{RemoteAlbum, RemoteMetadata};

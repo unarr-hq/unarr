@@ -195,7 +195,10 @@ fn root_folder_resource(
 }
 
 /// The folders of the library: one per series, movie or artist.
-fn library_paths(conn: &rusqlite::Connection, personality: Personality) -> anyhow::Result<Vec<String>> {
+fn library_paths(
+    conn: &unarr_core::sql::Connection,
+    personality: Personality,
+) -> anyhow::Result<Vec<String>> {
     Ok(match personality {
         Personality::Radarr => unarr_core::movies::store::list_movies(conn)?
             .into_iter()

@@ -3,7 +3,7 @@
 //! grab history and the media info, each source trusted as the originals
 //! trust it.
 
-use rusqlite::Connection;
+use crate::sql::Connection;
 
 use super::local::{GrabbedRelease, LocalEpisode};
 use super::mediainfo::MediaInfo;

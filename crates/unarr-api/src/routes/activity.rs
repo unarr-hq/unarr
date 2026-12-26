@@ -156,7 +156,7 @@ struct HistoryLoad {
 
 impl HistoryLoad {
     fn read(
-        conn: &rusqlite::Connection,
+        conn: &unarr_core::sql::Connection,
         entries: Vec<HistoryEntry>,
         total: i64,
         include_episode: bool,

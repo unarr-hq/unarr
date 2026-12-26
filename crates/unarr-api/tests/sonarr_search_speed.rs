@@ -231,6 +231,7 @@ const STEP_GRAIN: u64 = 100;
 
 async fn count_steps(db: &Db, on: bool) {
     db.call(move |conn| {
+        let conn = conn.as_sqlite_mut().expect("SQLite step counter");
         if on {
             conn.progress_handler(
                 STEP_GRAIN as std::os::raw::c_int,

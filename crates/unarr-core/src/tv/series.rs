@@ -6,8 +6,8 @@
 //! (`docs/DESIGN.md` section 14), and [`store::series::update_settings`]
 //! never touches it.
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use crate::db::Db;
@@ -880,7 +880,11 @@ mod update_tests {
     /// a rule that tags every monitored series.
     fn library() -> Connection {
         let mut conn = Connection::open_in_memory().unwrap();
-        crate::db::migrate(&mut conn, crate::Personality::Sonarr).unwrap();
+        crate::db::migrate(
+            conn.as_sqlite_mut().expect("in-memory SQLite"),
+            crate::Personality::Sonarr,
+        )
+        .unwrap();
         conn.execute_batch(
             "INSERT INTO quality_profiles (id, name, cutoff, items) VALUES (1, 'Any', 1, '[]');
              INSERT INTO tags (id, label) VALUES (1, 'drama'), (2, 'followed');",

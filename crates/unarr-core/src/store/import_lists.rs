@@ -1,8 +1,8 @@
 //! What the import lists returned and when: the originals'
 //! `ImportListItems` and the sync half of `ImportListStatus`.
 
+use crate::sql::{params, Connection, OptionalExtension};
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{parse_ts, ts};
 
@@ -51,7 +51,7 @@ fn items_where(conn: &Connection, clause: &str, list: Option<i64>) -> anyhow::Re
         "SELECT id, import_list_id, title, tvdb_id, year, tmdb_id, imdb_id, mal_id, ani_list_id
          FROM import_list_items {clause} ORDER BY id"
     ))?;
-    let map = |r: &rusqlite::Row| {
+    let map = |r: &crate::sql::Row| {
         Ok(ListItem {
             id: r.get(0)?,
             import_list_id: r.get(1)?,

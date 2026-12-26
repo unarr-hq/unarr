@@ -193,14 +193,14 @@ impl ContextReader {
     }
 
     /// As [`MovieContext::load`], on the caller's connection.
-    pub fn read_all(&self, conn: &rusqlite::Connection) -> anyhow::Result<MovieContext> {
+    pub fn read_all(&self, conn: &unarr_core::sql::Connection) -> anyhow::Result<MovieContext> {
         self.read(conn, None)
     }
 
     /// As [`MovieContext::load_for`], on the caller's connection.
     pub fn read_for<'a>(
         &self,
-        conn: &rusqlite::Connection,
+        conn: &unarr_core::sql::Connection,
         movies: impl IntoIterator<Item = &'a Movie>,
     ) -> anyhow::Result<MovieContext> {
         let mut ids: Vec<i64> = movies.into_iter().map(|m| m.metadata.id).collect();
@@ -211,7 +211,7 @@ impl ContextReader {
 
     fn read(
         &self,
-        conn: &rusqlite::Connection,
+        conn: &unarr_core::sql::Connection,
         metadata_ids: Option<&[i64]>,
     ) -> anyhow::Result<MovieContext> {
         let config = |key: &str, default: i64| -> anyhow::Result<i64> {

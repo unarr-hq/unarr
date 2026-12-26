@@ -7,10 +7,10 @@ use axum::extract::State;
 use axum::http::Uri;
 use axum::Json;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 use serde_json::{json, Value};
 use unarr_core::model::QualityProfile;
 use unarr_core::music::store::{self, Album, AlbumRelease, Artist};
+use unarr_core::sql::Connection;
 
 use super::resources::{self as res, object, AlbumContext};
 use crate::error::{ApiError, ApiResult};
@@ -47,7 +47,7 @@ struct Row {
     download_id: Option<String>,
 }
 
-fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
+fn row(r: &unarr_core::sql::Row) -> rusqlite::Result<Row> {
     let parse = |t: Option<String>| {
         t.and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or(Value::Null)
@@ -107,7 +107,7 @@ fn context(conn: &Connection, rows: &[Row], albums: bool, tracks: bool) -> anyho
             store::tracks_where(
                 conn,
                 &format!("WHERE t.id IN ({marks})"),
-                rusqlite::params_from_iter(&ids),
+                unarr_core::sql::params_from_iter(&ids),
             )?
             .into_iter()
             .map(|t| (t.id, t))
@@ -295,7 +295,7 @@ pub async fn history(State(state): State<AppState>, uri: Uri) -> ApiResult<Json<
             };
             let total: i64 = conn.query_row(
                 &format!("SELECT count(*) {HISTORY_FROM} {filter}"),
-                rusqlite::params_from_iter(&args),
+                unarr_core::sql::params_from_iter(&args),
                 |r| r.get(0),
             )?;
             let mut paged = args.clone();
@@ -305,7 +305,7 @@ pub async fn history(State(state): State<AppState>, uri: Uri) -> ApiResult<Json<
                 .prepare(&format!(
                     "SELECT h.* {HISTORY_FROM} {filter} ORDER BY {order} LIMIT ? OFFSET ?"
                 ))?
-                .query_map(rusqlite::params_from_iter(&paged), row)?
+                .query_map(unarr_core::sql::params_from_iter(&paged), row)?
                 .collect::<Result<_, _>>()?;
             let cx = context(conn, &rows, include.0, include.2)?;
             Ok((total, rows, cx))

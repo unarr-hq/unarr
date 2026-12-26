@@ -46,7 +46,7 @@ fn validate_path(t: &mut TrackedAlbumDownload) -> bool {
 
 /// `Check`: a finished download whose artist can be told waits for its
 /// import.
-pub fn check(conn: &rusqlite::Connection, t: &mut TrackedAlbumDownload) -> anyhow::Result<()> {
+pub fn check(conn: &crate::sql::Connection, t: &mut TrackedAlbumDownload) -> anyhow::Result<()> {
     if t.item.status != DownloadItemStatus::Completed {
         return Ok(());
     }

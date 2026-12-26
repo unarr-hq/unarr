@@ -51,8 +51,7 @@ trusted networks apply when saved, not at restart (§21.9).
   mechanism are fixed; `GET /update` lists the running release alone;
   there is no `UpdateCheck`; the update log is always empty. Out of scope:
   `docs/audit/1-settings.md`, §18. The image is updated by its tag.
-- **PostgreSQL** and **Syslog**: SQLite only, no syslog. Out of scope:
-  `docs/audit/1-settings.md`.
+- **Syslog** is unsupported. See `docs/audit/1-settings.md`.
 - **Log size and archives** are fixed at 1 MB and 50 archives (§14,
   "Logs"). There is no log database: `GET /log` is an in-memory buffer.
 - **Analytics** and **launch browser** are stored, always off or unused

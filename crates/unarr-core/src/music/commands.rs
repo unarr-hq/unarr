@@ -172,7 +172,7 @@ async fn wanted(
 /// The albums of the missing list (`cutoff` false) or of the cutoff-unmet
 /// one (true), monitored, of monitored artists, without `queued`, by id.
 pub(crate) fn wanted_albums(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     queued: &[i64],
     artist_id: Option<i64>,
     cutoff: bool,

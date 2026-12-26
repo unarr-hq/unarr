@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{named_params, params, Connection, Row};
+use crate::sql::{named_params, params, Connection, Row};
 
 use crate::model::SceneMapping;
 

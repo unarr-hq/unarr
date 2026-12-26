@@ -209,7 +209,7 @@ const START_ORDER: &[&str] = &[
 /// from nothing gets all of them; one where a consumer was deleted gets it
 /// back. Returns how many were added.
 pub fn insert_missing_consumers(
-    conn: &rusqlite::Connection,
+    conn: &unarr_core::sql::Connection,
     personality: unarr_core::Personality,
 ) -> anyhow::Result<usize> {
     let mut known: Vec<&'static Value> = schemas::all(personality, SchemaKind::Provider(KIND))

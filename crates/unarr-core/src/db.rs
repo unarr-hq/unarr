@@ -1,4 +1,4 @@
-//! SQLite access. One connection per database, owned by a dedicated thread;
+//! Database access. One connection per database, owned by a dedicated thread;
 //! callers hand it closures and await the result.
 //!
 //! The originals keep thousands of rows and a single user, so one serialised
@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, Weak};
 use std::thread;
 
+use crate::sql::Connection as StoreConnection;
 use rusqlite::Connection;
 
 use crate::Personality;
@@ -94,7 +95,7 @@ const LIDARR_MIGRATIONS: &[&str] = &[
 pub const RADARR_MEDIA_INFO_STREAMS: &str = include_str!("../migrations/radarr/0002_media_info_streams.sql");
 
 /// The migration set of a personality's database.
-fn migrations(personality: Personality) -> &'static [&'static str] {
+pub(crate) fn migrations(personality: Personality) -> &'static [&'static str] {
     match personality {
         Personality::Sonarr => SONARR_MIGRATIONS,
         Personality::Lidarr => LIDARR_MIGRATIONS,
@@ -103,7 +104,7 @@ fn migrations(personality: Personality) -> &'static [&'static str] {
     }
 }
 
-type Job = Box<dyn FnOnce(&mut Connection) + Send + 'static>;
+type Job = Box<dyn FnOnce(&mut StoreConnection) + Send + 'static>;
 
 /// How long a write waits for the lock another connection holds: the
 /// housekeeping's `VACUUM` (`Db::vacuum_aside`), which lasts some seconds
@@ -115,6 +116,7 @@ const VACUUM_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 #[derive(Clone)]
 pub struct Db {
     tx: mpsc::Sender<Job>,
+    postgres_version: Option<Arc<str>>,
     /// The caches told which rows the thread's calls write.
     watchers: Watchers,
     /// The file, for the work done on a connection of its own (`VACUUM`
@@ -157,6 +159,9 @@ impl Db {
     /// cloud session's machine; on a NAS some seconds. An in-memory
     /// database has no second connection: it is compacted on the thread.
     pub fn vacuum_aside(&self) -> anyhow::Result<()> {
+        if self.postgres_version.is_some() {
+            return Ok(());
+        }
         let Some(path) = &self.path else {
             return self.call_blocking(|conn| Ok(conn.execute_batch("VACUUM")?));
         };
@@ -187,8 +192,35 @@ impl Db {
         conn.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
         refuse_another_personality(&conn, personality)?;
         migrate(&mut conn, personality)?;
+        Self::worker(StoreConnection::Sqlite(conn), None)
+    }
+
+    /// Open a dedicated PostgreSQL session, separate from any async runtime.
+    #[cfg(feature = "postgres")]
+    pub fn open_postgres(dsn: &str, personality: Personality) -> anyhow::Result<Db> {
+        thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let (conn, version) = StoreConnection::postgres(dsn, personality)?;
+                    Self::worker(conn, Some(version.into()))
+                })
+                .join()
+                .map_err(|_| anyhow::anyhow!("PostgreSQL initialization failed"))?
+        })
+    }
+
+    pub fn postgres_version(&self) -> Option<&str> {
+        self.postgres_version.as_deref()
+    }
+
+    pub async fn ping(&self) -> anyhow::Result<()> {
+        self.call(|conn| Ok(conn.query_row("SELECT 1", [], |_| Ok(()))?))
+            .await
+    }
+
+    fn worker(mut conn: StoreConnection, postgres_version: Option<Arc<str>>) -> anyhow::Result<Db> {
         let watchers = Watchers::default();
-        let hooked = watchers.install(&mut conn);
+        let hooked = conn.as_sqlite_mut().map(|sqlite| watchers.install(sqlite));
         let (tx, rx) = mpsc::channel::<Job>();
         let watching = watchers.clone();
         // The thread logs where its opener does: one process serves several
@@ -207,7 +239,11 @@ impl Db {
                 // database until the process starts again.
                 let served = crate::panics::catch_sync(|| job(&mut conn));
                 let closed = crate::panics::catch_sync(|| roll_back_what_was_left_open(&conn));
-                watching.account(&conn, &hooked);
+                if let (Some(sqlite), Some(hooked)) = (conn.as_sqlite_mut(), &hooked) {
+                    watching.account(sqlite, hooked);
+                } else if conn.take_changed() {
+                    watching.each(Watcher::everything);
+                }
                 for panic in [served, closed].into_iter().filter_map(Result::err) {
                     // Not through `tracing`: a log layer that panicked is
                     // one of the ways here.
@@ -217,6 +253,7 @@ impl Db {
         })?;
         Ok(Db {
             tx,
+            postgres_version,
             watchers,
             path: None,
             thread: Arc::new(thread),
@@ -248,7 +285,7 @@ impl Db {
     pub async fn call<T, F>(&self, f: F) -> anyhow::Result<T>
     where
         T: Send + 'static,
-        F: FnOnce(&mut Connection) -> anyhow::Result<T> + Send + 'static,
+        F: FnOnce(&mut StoreConnection) -> anyhow::Result<T> + Send + 'static,
     {
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         self.tx
@@ -266,7 +303,7 @@ impl Db {
     pub fn call_blocking<T, F>(&self, f: F) -> anyhow::Result<T>
     where
         T: Send + 'static,
-        F: FnOnce(&mut Connection) -> anyhow::Result<T> + Send + 'static,
+        F: FnOnce(&mut StoreConnection) -> anyhow::Result<T> + Send + 'static,
     {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         self.tx
@@ -283,7 +320,7 @@ impl Db {
 /// A `Transaction` rolls back as it is dropped, unwinding included. One
 /// begun by hand would still be open after its call, and every later call
 /// would join it.
-fn roll_back_what_was_left_open(conn: &Connection) {
+fn roll_back_what_was_left_open(conn: &StoreConnection) {
     if !conn.is_autocommit() {
         tracing::error!("A database call left a transaction open: rolled back");
         if let Err(e) = conn.execute_batch("ROLLBACK") {
@@ -295,8 +332,8 @@ fn roll_back_what_was_left_open(conn: &Connection) {
 /// What a call answers: its result, or the panic it ended with as an
 /// error, so that the caller gets an answer either way.
 fn answer<T>(
-    f: impl FnOnce(&mut Connection) -> anyhow::Result<T>,
-    conn: &mut Connection,
+    f: impl FnOnce(&mut StoreConnection) -> anyhow::Result<T>,
+    conn: &mut StoreConnection,
 ) -> anyhow::Result<T> {
     crate::panics::catch_sync(|| f(conn)).unwrap_or_else(|panic| {
         tracing::error!("A database call {panic}");
@@ -782,6 +819,7 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(v, 2);
+        let conn = StoreConnection::Sqlite(conn);
         let (cookies, until) = crate::store::prowlarr::indexer_cookies(&conn, 3).unwrap();
         assert_eq!(cookies.as_deref(), Some(r#"{"cf_clearance":"x"}"#));
         assert!(until.is_some());
@@ -809,7 +847,8 @@ mod tests {
         )
         .unwrap();
         migrate(&mut conn, Personality::Sonarr).unwrap();
-        let tags = |conn: &Connection| crate::store::series::get(conn, 3).unwrap().unwrap().tags;
+        let conn = StoreConnection::Sqlite(conn);
+        let tags = |conn: &StoreConnection| crate::store::series::get(conn, 3).unwrap().unwrap().tags;
         assert_eq!(tags(&conn), [7]);
         crate::store::series::set_tags(&conn, 3, &[7, 7, 99999]).unwrap();
         assert_eq!(tags(&conn), [7, 99999]);

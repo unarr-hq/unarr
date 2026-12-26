@@ -7,8 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::sql::Connection;
 use chrono::{Datelike, NaiveDate};
-use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
 use super::library::date_of;

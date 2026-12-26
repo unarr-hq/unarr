@@ -7,8 +7,8 @@
 //! writers live in this module) and the events are returned to the runtime,
 //! which relays them to the API and, later, to the notifications.
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use super::local::{DeleteReason, DeletedEpisodeFile, GrabbedRelease, LocalEpisode};

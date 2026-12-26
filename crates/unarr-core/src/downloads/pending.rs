@@ -10,8 +10,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::sql::Connection;
 use chrono::{DateTime, Duration, Utc};
-use rusqlite::Connection;
 
 use super::queue::{hash_int31, QueueItem, QueueStatus};
 use super::Downloads;

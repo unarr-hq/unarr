@@ -1,12 +1,12 @@
-//! Import of a Lidarr `lidarr.db` into Unarr's schema.
+//! Import of a Lidarr SQLite or PostgreSQL database into Unarr's schema.
 //!
 //! The twin of [`crate::radarr`]: the tables every application has are read
 //! by [`crate::shared`], the music side here. The library is three levels
 //! deep and its track table the largest any personality meets (a quarter of
-//! a million rows on the maintainer's NAS), so the music tables are never
-//! read into memory: the original's file is attached to Unarr's connection
-//! and each table is copied by one `INSERT … SELECT`, row by row inside
-//! SQLite, in the import's transaction. Unarr's music tables keep the
+//! a million rows on the maintainer's NAS), so each music table is streamed
+//! in bounded batches. Between SQLite databases the original's file is
+//! attached to Unarr's connection for a single `INSERT … SELECT` per table.
+//! Both paths use one transaction. Unarr's music tables keep the
 //! original's columns (`migrations/lidarr/0001_music.sql`), its embedded
 //! documents as the JSON it wrote, its timestamps with their fraction of a
 //! second.
@@ -15,16 +15,16 @@ use std::path::Path;
 
 use anyhow::Context;
 use chrono::Utc;
-use rusqlite::Connection;
 use serde_json::{json, Value};
 use unarr_core::model::*;
+use unarr_core::sql::{params_from_iter, Connection, Transaction};
 use unarr_core::store;
 use unarr_core::store::provider_status::ProviderStatus;
 use unarr_core::{time, Db};
 
 use crate::legacy::{
-    open_legacy, provider_row as provider, read_library, read_only_uri, read_statuses, read_table,
-    skipped_tables, write_row, ImportReport,
+    provider_row as provider, read_library, read_only_uri, read_statuses, read_table, skipped_tables,
+    write_row, ImportReport, Legacy, Source,
 };
 use crate::shared::{provider_sequences, SharedTables};
 
@@ -37,7 +37,7 @@ pub const MIN_MIGRATION: i64 = 81;
 pub const MAX_KNOWN_MIGRATION: i64 = 81;
 
 /// Legacy tables the importer reads. Anything else with rows is logged.
-const HANDLED_TABLES: &[&str] = &[
+pub(crate) const HANDLED_TABLES: &[&str] = &[
     "Tags",
     "RootFolders",
     "QualityDefinitions",
@@ -81,21 +81,22 @@ const HANDLED_TABLES: &[&str] = &[
     "sqlite_sequence",
 ];
 
-/// The original's timestamp spelling (`2026-03-28 09:00:00Z`, with up to
-/// seven decimals) as Unarr's (`2026-03-28T09:00:00Z`, the decimals kept).
-fn ts(column: &str) -> String {
-    format!("replace([{column}], ' ', 'T')")
-}
-
 /// The music tables, each copied whole: Unarr's table, its columns, and the
 /// expressions that read them from the original's table.
 /// A table copied: the original's name, Unarr's, and each column with the
 /// expression that reads it.
 type TableCopy = (&'static str, &'static str, Vec<(&'static str, String)>);
 
-fn music_copies() -> Vec<TableCopy> {
-    // Not in double quotes: SQLite reads those as text when no column has the name.
-    let c = |s: &str| format!("[{s}]");
+fn music_copies(source: &Source) -> Vec<TableCopy> {
+    // A missing column must fail the copy. SQLite can read double quotes
+    // as a string literal, while PostgreSQL requires them to preserve case.
+    let c = |s: &str| match source {
+        Source::Sqlite(..) => format!("[{s}]"),
+        #[cfg(feature = "postgres")]
+        Source::Postgres(_) => format!("\"{s}\""),
+    };
+    // Keep the original's fractional seconds when changing its space to T.
+    let ts = |column: &str| format!("replace({}, ' ', 'T')", c(column));
     vec![
         (
             "MetadataProfiles",
@@ -107,7 +108,7 @@ fn music_copies() -> Vec<TableCopy> {
                 ("secondary_album_types", c("SecondaryAlbumTypes")),
                 (
                     "release_statuses",
-                    "coalesce(nullif([ReleaseStatuses], ''), '[]')".into(),
+                    format!("coalesce(nullif({}, ''), '[]')", c("ReleaseStatuses")),
                 ),
             ],
         ),
@@ -142,9 +143,12 @@ fn music_copies() -> Vec<TableCopy> {
                 ("path", c("Path")),
                 ("monitored", c("Monitored")),
                 ("monitor_new_items", c("MonitorNewItems")),
-                ("quality_profile_id", "coalesce([QualityProfileId], 0)".into()),
+                (
+                    "quality_profile_id",
+                    format!("coalesce({}, 0)", c("QualityProfileId")),
+                ),
                 ("metadata_profile_id", c("MetadataProfileId")),
-                ("tags", "coalesce([Tags], '[]')".into()),
+                ("tags", format!("coalesce({}, '[]')", c("Tags"))),
                 ("added", ts("Added")),
                 ("add_options", c("AddOptions")),
                 ("last_info_sync", ts("LastInfoSync")),
@@ -209,7 +213,7 @@ fn music_copies() -> Vec<TableCopy> {
                 ("artist_metadata_id", c("ArtistMetadataId")),
                 ("title", c("Title")),
                 ("explicit", c("Explicit")),
-                ("track_file_id", "coalesce([TrackFileId], 0)".into()),
+                ("track_file_id", format!("coalesce({}, 0)", c("TrackFileId"))),
                 ("ratings", c("Ratings")),
                 ("duration", c("Duration")),
                 ("medium_number", c("MediumNumber")),
@@ -361,34 +365,30 @@ fn music_copies() -> Vec<TableCopy> {
 
 /// Import `legacy_db` into `db`, which must hold no library yet.
 pub fn import(legacy_db: &Path, db: &Db) -> anyhow::Result<ImportReport> {
+    import_from(Legacy::open(legacy_db)?, db)
+}
+
+pub(crate) fn import_from(legacy: Legacy, db: &Db) -> anyhow::Result<ImportReport> {
     let started = std::time::Instant::now();
-    let legacy = open_legacy(legacy_db).with_context(|| format!("opening {}", legacy_db.display()))?;
-    let migration_version: i64 = legacy
-        .query_row("SELECT max(Version) FROM VersionInfo", [], |r| r.get(0))
-        .context("reading VersionInfo: is this a Lidarr database?")?;
+    let migration_version = legacy.version;
+    let source = legacy.label();
     let mut report = ImportReport {
         migration_version,
         ..ImportReport::default()
     };
-    let has_music: bool = legacy.query_row(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ArtistMetadata')",
-        [],
-        |r| r.get(0),
-    )?;
     anyhow::ensure!(
-        has_music,
-        "{} has no ArtistMetadata table: it is not a Lidarr database",
-        legacy_db.display()
+        legacy.tables.contains("ArtistMetadata"),
+        "{source} has no ArtistMetadata table: it is not a Lidarr database"
     );
     tracing::info!(version = migration_version, "legacy database migration level");
     anyhow::ensure!(
         migration_version >= MIN_MIGRATION,
-        "lidarr.db is at migration {migration_version}, older than {MIN_MIGRATION} which this importer \
+        "Lidarr is at migration {migration_version}, older than {MIN_MIGRATION} which this importer \
          supports; upgrade Lidarr to 3.1 first"
     );
     if migration_version > MAX_KNOWN_MIGRATION {
         let note = format!(
-            "lidarr.db is at migration {migration_version}, newer than {MAX_KNOWN_MIGRATION} which this \
+            "Lidarr is at migration {migration_version}, newer than {MAX_KNOWN_MIGRATION} which this \
              importer knows; unknown columns are ignored"
         );
         tracing::warn!("{note}");
@@ -523,9 +523,7 @@ pub fn import(legacy_db: &Path, db: &Db) -> anyhow::Result<ImportReport> {
         tracing::warn!("{note}");
         report.notes.push(note);
     }
-    let commands: i64 = legacy
-        .query_row("SELECT count(*) FROM Commands", [], |r| r.get(0))
-        .unwrap_or(0);
+    let commands = legacy.count("Commands")?;
     if commands > 0 {
         // The originals' command history is a day's log of what ran; the
         // command runtime starts its own.
@@ -533,14 +531,8 @@ pub fn import(legacy_db: &Path, db: &Db) -> anyhow::Result<ImportReport> {
             "Commands: {commands} rows of the original's command log not imported"
         ));
     }
-    let sequence = |table: &str| -> Option<i64> {
-        legacy
-            .query_row("SELECT seq FROM sqlite_sequence WHERE name = ?1", [table], |r| {
-                r.get(0)
-            })
-            .ok()
-    };
-    let music_sequences: Vec<(&'static str, i64)> = music_copies()
+    let sequence = |table: &str| legacy.sequences.get(table).copied();
+    let music_sequences: Vec<(&'static str, i64)> = music_copies(&legacy.source)
         .iter()
         .filter_map(|(table, ours, _)| sequence(table).map(|seq| (*ours, seq)))
         .chain(
@@ -586,18 +578,20 @@ pub fn import(legacy_db: &Path, db: &Db) -> anyhow::Result<ImportReport> {
         small_counts.push((table, providers.iter().filter(|p| p.kind == kind).count()));
     }
     report.counts.extend(small_counts);
-    drop(legacy);
-
-    let uri = read_only_uri(legacy_db)?;
-    let source = legacy_db.display().to_string();
     let music_counts = db.call_blocking(move |conn| {
         anyhow::ensure!(
             conn.query_row("SELECT count(*) FROM artists", [], |r| r.get::<_, i64>(0))? == 0,
             "target database already holds data; import into an empty database"
         );
-        conn.execute("ATTACH DATABASE ?1 AS legacy", [&uri])
-            .context("attaching the original's database")?;
-        let copied = copy_all(conn, |tx| {
+        let attached = match &legacy.source {
+            Source::Sqlite(_, path) if !conn.is_postgres() => {
+                conn.execute("ATTACH DATABASE ?1 AS legacy", [read_only_uri(path)?])
+                    .context("attaching the original's database")?;
+                true
+            }
+            _ => false,
+        };
+        let copied = copy_all(conn, &legacy, attached, |tx| {
             shared.write(tx)?;
             for p in &quality_profiles {
                 write_row(tx, format_args!("QualityProfiles {}", p.id), |tx| {
@@ -646,9 +640,11 @@ pub fn import(legacy_db: &Path, db: &Db) -> anyhow::Result<ImportReport> {
             store::config::set_meta(tx, "imported_at", &time::format_utc(Utc::now()))?;
             Ok(())
         });
-        let detached = conn.execute("DETACH DATABASE legacy", []);
+        let detached = attached.then(|| conn.execute("DETACH DATABASE legacy", []));
         let copied = copied?;
-        detached.context("detaching the original's database")?;
+        detached
+            .transpose()
+            .context("detaching the original's database")?;
         Ok(copied)
     })?;
     report.counts.extend(music_counts);
@@ -660,42 +656,86 @@ pub fn import(legacy_db: &Path, db: &Db) -> anyhow::Result<ImportReport> {
     }
     tracing::info!(
         elapsed_ms = started.elapsed().as_millis() as u64,
-        "lidarr.db imported"
+        "Lidarr database imported"
     );
     Ok(report)
 }
 
-/// Copy the music tables from the attached `legacy` database, after
+/// Copy the music tables from the read-only `legacy` database, after
 /// `small` wrote the rest, in one transaction. The rows per table.
 fn copy_all(
     conn: &mut Connection,
-    small: impl FnOnce(&rusqlite::Transaction) -> anyhow::Result<()>,
+    legacy: &Legacy,
+    attached: bool,
+    small: impl FnOnce(&Transaction) -> anyhow::Result<()>,
 ) -> anyhow::Result<Vec<(&'static str, usize)>> {
     let tx = conn.transaction()?;
     small(&tx)?;
     let mut counts = Vec::new();
-    for (table, ours, columns) in music_copies() {
-        let exists: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM legacy.sqlite_master WHERE type = 'table' AND name = ?1)",
-            [table],
-            |r| r.get(0),
-        )?;
-        if !exists {
+    for (table, ours, columns) in music_copies(&legacy.source) {
+        if !legacy.tables.contains(table) {
             tracing::warn!(table, "legacy table missing, skipping");
             continue;
         }
         let names: Vec<&str> = columns.iter().map(|(name, _)| *name).collect();
         let reads: Vec<&str> = columns.iter().map(|(_, read)| read.as_str()).collect();
-        let sql = format!(
-            "INSERT INTO main.{ours} ({}) SELECT {} FROM legacy.\"{table}\" ORDER BY \"Id\"",
-            names.join(", "),
-            reads.join(", ")
-        );
-        let n = tx.execute(&sql, []).with_context(|| format!("copying {table}"))?;
+        let n = if attached {
+            let sql = format!(
+                "INSERT INTO main.{ours} ({}) SELECT {} FROM legacy.\"{table}\" ORDER BY \"Id\"",
+                names.join(", "),
+                reads.join(", ")
+            );
+            tx.execute(&sql, []).map_err(anyhow::Error::from)
+        } else {
+            copy_rows(&tx, legacy, table, ours, &names, &reads.join(", "))
+        }
+        .with_context(|| format!("copying {table}"))?;
         counts.push((table, n));
     }
     tx.commit()?;
     Ok(counts)
+}
+
+/// Keep peak memory independent of the size of the library and avoid a
+/// network round trip per track. Only fixed column and table names from
+/// `music_copies` enter SQL. Each value travels as a bound parameter.
+fn copy_rows(
+    tx: &Transaction,
+    legacy: &Legacy,
+    table: &'static str,
+    ours: &str,
+    names: &[&str],
+    reads: &str,
+) -> anyhow::Result<usize> {
+    const BATCH: usize = 128;
+    let width = names.len();
+    let row = format!("({})", vec!["?"; width].join(", "));
+    let insert = |n: usize| {
+        format!(
+            "INSERT INTO {ours} ({}) VALUES {}",
+            names.join(", "),
+            vec![row.as_str(); n].join(", ")
+        )
+    };
+    let batch = insert(BATCH);
+    let mut values = Vec::with_capacity(BATCH * width);
+    let mut copied = 0;
+    legacy.rows(table, reads, |r| {
+        for i in 0..width {
+            values.push(r.get::<rusqlite::types::Value>(i)?);
+        }
+        if values.len() == BATCH * width {
+            copied += tx
+                .prepare_cached(&batch)?
+                .execute(params_from_iter(values.iter()))?;
+            values.clear();
+        }
+        Ok(())
+    })?;
+    if !values.is_empty() {
+        copied += tx.execute(&insert(values.len() / width), params_from_iter(values.iter()))?;
+    }
+    Ok(copied)
 }
 
 /// Lidarr's `ImportListMonitorType`, in declaration order.
@@ -745,7 +785,7 @@ mod tests {
     /// (`tests/fixtures/lidarr/schema-81.sql`) and a small library.
     fn legacy(dir: &Path) -> std::path::PathBuf {
         let path = dir.join("lidarr.db");
-        let conn = Connection::open(&path).unwrap();
+        let conn = rusqlite::Connection::open(&path).unwrap();
         let schema = std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/lidarr/schema-81.sql"),
         )
@@ -851,10 +891,52 @@ mod tests {
     }
 
     #[test]
+    fn streaming_music_rolls_back_whole_batches_and_copies_the_tail() {
+        let path = legacy(&scratch("stream"));
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "WITH RECURSIVE new_ids(id) AS (
+                     VALUES (3) UNION ALL SELECT id + 1 FROM new_ids WHERE id < 259
+                 )
+                 INSERT INTO Tracks (Id, ForeignTrackId, Explicit, Duration, MediumNumber,
+                     AbsoluteTrackNumber, ForeignRecordingId, AlbumReleaseId, ArtistMetadataId)
+                 SELECT id, 't' || id, 0, 120000, 1, id, 'rec' || id, 1, 1 FROM new_ids",
+            )
+            .unwrap();
+        let source = Legacy::open(&path).unwrap();
+        let db = Db::open_in_memory_for(Personality::Lidarr).unwrap();
+        db.call_blocking(move |conn| {
+            // Force a conflict in the last partial batch. Even the first
+            // two full batches must roll back before a retry can succeed.
+            let result = copy_all(conn, &source, false, |tx| {
+                tx.execute(
+                    "INSERT INTO tracks (id, foreign_track_id, foreign_recording_id,
+                         album_release_id, artist_metadata_id) VALUES (259, 'duplicate', 'x', 1, 1)",
+                    [],
+                )?;
+                Ok(())
+            });
+            assert!(result.unwrap_err().to_string().contains("copying Tracks"));
+            let counts = copy_all(conn, &source, false, |_| Ok(()))?;
+            assert!(counts.contains(&("Tracks", 259)));
+            let tail: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM tracks WHERE foreign_track_id = 't259'
+                    AND title IS NULL AND track_file_id = 0",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(tail, 1);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn an_older_lidarr_is_refused() {
         let dir = scratch("older");
         let path = legacy(&dir);
-        Connection::open(&path)
+        rusqlite::Connection::open(&path)
             .unwrap()
             .execute("UPDATE VersionInfo SET Version = 70", [])
             .unwrap();

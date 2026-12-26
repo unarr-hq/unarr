@@ -4,8 +4,8 @@
 
 use std::path::Path;
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use super::aggregate;
 use super::approve;

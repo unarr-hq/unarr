@@ -20,6 +20,11 @@ use crate::Personality;
 /// Folder under the app data a restore waits in for the next start.
 pub const RESTORE_DIR: &str = "restore";
 
+/// Shown by the API and by any backup command already in the queue.
+pub const POSTGRES_BACKUP_GUIDANCE: &str =
+    "ZIP backup and restore are unavailable in PostgreSQL mode. Back up config.xml separately \
+     and use pg_dump -Fc for the database. Stop Unarr before restoring with pg_restore.";
+
 /// What a backup needs to know about the installation.
 #[derive(Debug, Clone)]
 pub struct BackupContext {
@@ -158,6 +163,7 @@ pub async fn create(
     kind: BackupType,
     now: DateTime<Utc>,
 ) -> anyhow::Result<PathBuf> {
+    anyhow::ensure!(db.postgres_version().is_none(), POSTGRES_BACKUP_GUIDANCE);
     let (folder, retention) = db
         .call(|conn| {
             Ok((
@@ -423,7 +429,9 @@ mod tests {
         assert_eq!(stage_restore(&ctx, &zip).unwrap(), RestoreSource::Unarr);
         let restored = dir.join(RESTORE_DIR);
         assert!(restored.join("config.xml").is_file());
-        let conn = rusqlite::Connection::open(restored.join("unarr-sonarr.db")).unwrap();
+        let conn = crate::sql::Connection::Sqlite(
+            rusqlite::Connection::open(restored.join("unarr-sonarr.db")).unwrap(),
+        );
         assert_eq!(
             crate::store::config::meta(&conn, "probe").unwrap().as_deref(),
             Some("kept")

@@ -11,8 +11,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::RwLock;
 
+use crate::sql::Connection;
 use chrono::{DateTime, Duration, Utc};
-use rusqlite::Connection;
 
 use crate::model::Episode;
 use crate::Personality;

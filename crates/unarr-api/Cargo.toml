@@ -12,6 +12,7 @@ publish.workspace = true
 # Routes that panic on purpose (`routes::panic_switch`). For
 # `make panic-test`; never part of a published binary.
 panic-switch = ["unarr-core/panic-switch"]
+postgres = ["unarr-core/postgres"]
 
 [dependencies]
 fancy-regex.workspace = true

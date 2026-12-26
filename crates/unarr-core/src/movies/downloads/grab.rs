@@ -210,7 +210,7 @@ async fn record_grab(
             // One transaction: the history row and its download history,
             // both or neither.
             let tx = conn.transaction()?;
-            let conn: &rusqlite::Connection = &tx;
+            let conn: &crate::sql::Connection = &tx;
             let movie = remote.movie.as_ref().expect("checked by the caller");
             let quality = remote
                 .parsed

@@ -1042,7 +1042,7 @@ async fn the_location_of_what_is_created() {
 async fn the_movies_of_a_list_that_is_not_in_use_are_not_shown() {
     let state = state(Radarr);
     assert_eq!(get(&state, "importlist/movie").await, json!([]));
-    let valid = |c: &mut rusqlite::Connection| {
+    let valid = |c: &mut unarr_core::sql::Connection| {
         use unarr_core::{model::ProviderKind, store::providers};
         let mut list = providers::get_provider(c, ProviderKind::ImportList, 1)?.unwrap();
         list.settings["listId"] = json!("top250");

@@ -231,7 +231,7 @@ fn date(d: DateTime<Utc>) -> String {
 
 /// The rows aimed at `listed()`'s releases, each by the artist and the
 /// album it was made for.
-fn aim_at_releases(tx: &rusqlite::Transaction) -> anyhow::Result<()> {
+fn aim_at_releases(tx: &unarr_core::sql::Transaction) -> anyhow::Result<()> {
     let mut pending = 0i64;
     for (n, (r, aim)) in listed().into_iter().enumerate() {
         let Some((artist, album)) = aim else { continue };
@@ -643,7 +643,7 @@ fn a_search_reads_the_library_a_bounded_number_of_times() {
     let statements = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counter = statements.clone();
     db.call_blocking(move |conn| {
-        conn.trace_v2(
+        conn.as_sqlite_mut().unwrap().trace_v2(
             rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
             Some(move |_: rusqlite::trace::TraceEvent<'_>| {
                 counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

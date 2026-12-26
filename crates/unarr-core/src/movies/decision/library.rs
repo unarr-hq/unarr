@@ -2,8 +2,8 @@
 //! and what is known of a movie (its file, its history, its blocklist, the
 //! releases waiting for it).
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use crate::movies::model::{Movie, MovieBlocklistEntry, MovieFile, MovieHistoryEntry};
 use crate::movies::store;

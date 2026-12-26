@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use axum::extract::{Path, State};
 use axum::http::Uri;
 use axum::Json;
-use rusqlite::Connection;
 use serde_json::{json, Value};
 use unarr_core::model::QualityProfile;
 use unarr_core::music::store::{self, Album, AlbumRelease, Artist, Statistics};
+use unarr_core::sql::Connection;
 use unarr_core::store::paging::Paging;
 
 use super::resources::{self as res, AlbumContext};
@@ -442,7 +442,7 @@ pub(crate) fn album_artists(
             "SELECT b.id, a.id, a.quality_profile_id FROM albums b
              JOIN artists a ON a.artist_metadata_id = b.artist_metadata_id WHERE b.id IN ({marks})"
         ))?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(chunk), |r| {
+        let rows = stmt.query_map(unarr_core::sql::params_from_iter(chunk), |r| {
             Ok((r.get::<_, i64>(0)?, (r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
         })?;
         for row in rows {
@@ -486,7 +486,7 @@ pub async fn tracks(State(state): State<AppState>, uri: Uri) -> ApiResult<Json<V
                 let found = store::tracks_where(
                     conn,
                     &format!("WHERE t.id IN ({marks}) ORDER BY t.id"),
-                    rusqlite::params_from_iter(&track_ids),
+                    unarr_core::sql::params_from_iter(&track_ids),
                 )?;
                 let mut wanted = track_ids.clone();
                 wanted.sort_unstable();
@@ -624,7 +624,7 @@ pub async fn track_files(State(state): State<AppState>, uri: Uri) -> ApiResult<J
                 let found = store::track_files_where(
                     conn,
                     &format!("WHERE f.id IN ({marks}) ORDER BY f.id"),
-                    rusqlite::params_from_iter(&file_ids),
+                    unarr_core::sql::params_from_iter(&file_ids),
                 )?;
                 let mut wanted = file_ids.clone();
                 wanted.sort_unstable();

@@ -3,8 +3,8 @@
 //! `RedownloadFailedDownloadService` and the rows their events leave in
 //! the history, the blocklist and the download history.
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use super::tracked::{download_event, history_by_download_id, DownloadHistoryRow, TrackedAlbumDownload};
@@ -131,7 +131,7 @@ struct HistoryItem {
 fn history_item(
     conn: &Connection,
     filter: &str,
-    params: impl rusqlite::Params,
+    params: impl crate::sql::Params,
 ) -> anyhow::Result<Option<HistoryItem>> {
     use rusqlite::OptionalExtension;
     Ok(conn

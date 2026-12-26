@@ -84,7 +84,7 @@ struct Owners {
 
 impl Owners {
     fn read(
-        conn: &rusqlite::Connection,
+        conn: &unarr_core::sql::Connection,
         reader: &ContextReader,
         movie_ids: impl IntoIterator<Item = i64>,
     ) -> anyhow::Result<Owners> {
@@ -109,7 +109,7 @@ impl Owners {
 async fn read_with_owners<R, T>(
     state: &AppState,
     movie_id: fn(&R) -> i64,
-    rows: impl FnOnce(&rusqlite::Connection) -> anyhow::Result<(Vec<R>, T)> + Send + 'static,
+    rows: impl FnOnce(&unarr_core::sql::Connection) -> anyhow::Result<(Vec<R>, T)> + Send + 'static,
 ) -> anyhow::Result<(Vec<R>, T, Owners)>
 where
     R: Send + 'static,

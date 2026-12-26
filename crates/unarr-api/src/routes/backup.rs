@@ -17,7 +17,7 @@ use unarr_core::backup::{self, BackupFile};
 use unarr_core::time;
 
 use crate::blocking;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{database_conflict, ApiError, ApiResult};
 use crate::state::AppState;
 
 /// The largest zip an upload may hold. The originals leave it to the web
@@ -78,14 +78,27 @@ async fn stage(state: &AppState, zip: PathBuf) -> ApiResult<Json<Value>> {
     Ok(Json(json!({ "restartRequired": true })))
 }
 
+// Keep existing archives available for download. A ZIP cannot back up or
+// restore PostgreSQL, and staging one could affect a later SQLite startup.
+pub(super) fn check_zip_support(state: &AppState) -> ApiResult<()> {
+    if state.db().postgres_version().is_some() {
+        return Err(database_conflict(backup::POSTGRES_BACKUP_GUIDANCE));
+    }
+    Ok(())
+}
+
 /// `POST /system/backup/restore/{id}`: stage one of the listed backups.
 pub async fn restore(State(state): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
+    check_zip_support(&state)?;
     let file = find(&state, id).await?;
     stage(&state, file.path).await
 }
 
 /// `POST /system/backup/restore/upload`: stage the zip the form carries.
 pub async fn restore_upload(State(state): State<AppState>, mut form: Multipart) -> Response {
+    if let Err(e) = check_zip_support(&state) {
+        return e.into_response();
+    }
     let bad = |message: &str| ApiError::BadRequest(message.to_string()).into_response();
     let mut field = loop {
         match form.next_field().await {

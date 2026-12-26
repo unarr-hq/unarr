@@ -128,6 +128,30 @@ jobs:
           sudo apt-get install -y qemu-user
           make armv7-smoke
 
+  postgres:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+      - uses: Swatinem/rust-cache@v2
+        with: { key: postgres }
+      - name: Locate the PostgreSQL server tools
+        run: |
+          test -x "$(pg_config --bindir)/initdb"
+          echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
+      - run: cargo clippy --locked --workspace --all-targets --features postgres -- -D warnings
+      - run: 'cargo test --locked -p unarr-core --features postgres --lib sql::'
+      - run: 'cargo test --locked -p unarr-core --features postgres --lib pg_connect::'
+      - run: cargo test --locked -p unarr-import --features postgres --lib
+      - run: 'cargo test --locked -p unarrd --features postgres postgres::'
+      - run: cargo build --locked -p unarrd --features postgres
+      - run: python3 scripts/test-postgres.py --fixtures
+      - run: python3 scripts/test-postgres.py --fixtures python3 scripts/test-postgres-daemon.py
+
   # Advisories, licences and sources of the dependencies (deny.toml): a
   # tag's images and release wait for it; an image of main does not, a new
   # advisory being no reason to stop the build of a fix.

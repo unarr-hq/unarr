@@ -571,7 +571,7 @@ pub fn merge(results: &mut Vec<HealthCheck>, run: Vec<HealthCheck>) -> bool {
 
 /// The folders of the library: every series', or every movie's.
 fn library_paths(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     personality: crate::Personality,
 ) -> anyhow::Result<Vec<String>> {
     Ok(match personality {
@@ -1452,7 +1452,7 @@ async fn naming_config(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> {
     ctx.db.call(|conn| naming_config_verdict(conn)).await
 }
 
-fn naming_config_verdict(conn: &rusqlite::Connection) -> anyhow::Result<HealthCheck> {
+fn naming_config_verdict(conn: &crate::sql::Connection) -> anyhow::Result<HealthCheck> {
     const SOURCE: &str = "NamingConfigCheck";
     let format = crate::movies::store::naming(conn)?.movie_folder_format;
     let tokens = crate::movies::naming::deprecated_folder_tokens(&format);
@@ -1603,7 +1603,7 @@ async fn script_import(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> {
     ctx.db.call(|conn| script_import_verdict(conn)).await
 }
 
-fn script_import_verdict(conn: &rusqlite::Connection) -> anyhow::Result<HealthCheck> {
+fn script_import_verdict(conn: &crate::sql::Connection) -> anyhow::Result<HealthCheck> {
     const SOURCE: &str = "ScriptImportCheck";
     let on = store::config::config(conn, "UseScriptImport")?
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
@@ -1744,7 +1744,7 @@ async fn import_mechanism(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> {
 }
 
 /// Radarr's and Lidarr's `ImportMechanismCheck`.
-fn setting_only_import_mechanism_verdict(conn: &rusqlite::Connection) -> anyhow::Result<HealthCheck> {
+fn setting_only_import_mechanism_verdict(conn: &crate::sql::Connection) -> anyhow::Result<HealthCheck> {
     const SOURCE: &str = "ImportMechanismCheck";
     let on = store::config::config(conn, "EnableCompletedDownloadHandling")?
         .is_none_or(|v| v.trim().eq_ignore_ascii_case("true"));
@@ -2053,7 +2053,7 @@ async fn import_list_status(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> {
 }
 
 fn import_list_status_verdict(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     personality: crate::Personality,
     now: DateTime<Utc>,
 ) -> anyhow::Result<HealthCheck> {
@@ -2091,7 +2091,7 @@ async fn notification_status(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> {
 }
 
 fn notification_status_verdict(
-    conn: &rusqlite::Connection,
+    conn: &crate::sql::Connection,
     personality: crate::Personality,
     now: DateTime<Utc>,
 ) -> anyhow::Result<HealthCheck> {
@@ -2696,7 +2696,7 @@ mod tests {
         }
     }
 
-    fn backed_off(conn: &rusqlite::Connection, kind: ProviderKind, id: i64, now: DateTime<Utc>, till: i64) {
+    fn backed_off(conn: &crate::sql::Connection, kind: ProviderKind, id: i64, now: DateTime<Utc>, till: i64) {
         store::provider_status::upsert_provider_status(
             conn,
             kind,

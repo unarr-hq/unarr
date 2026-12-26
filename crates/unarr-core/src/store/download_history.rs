@@ -1,8 +1,8 @@
 //! The originals' `DownloadHistory`: what happened to each download, by the
 //! id the client knows it by.
 
+use crate::sql::{named_params, Connection, Row};
 use chrono::{DateTime, Utc};
-use rusqlite::{named_params, Connection, Row};
 use serde_json::Value;
 
 use super::{from_json, parse_enum, parse_ts_required, to_json, ts};
@@ -104,7 +104,7 @@ pub fn latest_for_download_id(
     )?;
     let mut rows = stmt.query([download_id])?;
     match rows.next()? {
-        Some(row) => Ok(Some(from_row(row)?)),
+        Some(row) => Ok(Some(from_row(&row)?)),
         None => Ok(None),
     }
 }
@@ -117,7 +117,7 @@ pub fn latest_grab(conn: &Connection, download_id: &str) -> anyhow::Result<Optio
     )?;
     let mut rows = stmt.query([download_id])?;
     match rows.next()? {
-        Some(row) => Ok(Some(from_row(row)?)),
+        Some(row) => Ok(Some(from_row(&row)?)),
         None => Ok(None),
     }
 }
@@ -128,7 +128,7 @@ pub fn list(conn: &Connection) -> anyhow::Result<Vec<DownloadHistoryEntry>> {
     let mut rows = stmt.query([])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(from_row(row)?);
+        out.push(from_row(&row)?);
     }
     Ok(out)
 }

@@ -7,8 +7,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::sql::{params, Connection};
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection};
 use serde_json::json;
 
 use super::decide::DecisionEnv;
@@ -573,7 +573,7 @@ fn upgrade_track_file(
                 &format!(
                     "WHERE f.id IN (SELECT track_file_id FROM tracks WHERE id IN ({marks}) AND track_file_id > 0) ORDER BY f.id"
                 ),
-                rusqlite::params_from_iter(ids.iter()),
+                crate::sql::params_from_iter(ids.iter()),
             )?;
             existing.dedup_by_key(|f| f.id);
             // `MoveTrackFile(trackFile, localTrack)`: named after the local

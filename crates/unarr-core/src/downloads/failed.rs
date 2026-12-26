@@ -4,8 +4,8 @@
 //! (`HistoryService`, `BlocklistService`, `DownloadHistoryService`,
 //! `DownloadEventHub`).
 
+use crate::sql::Connection;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use super::tracked::{TrackedDownload, TrackedDownloadState};
@@ -186,7 +186,7 @@ pub async fn ignore_download(
         .db()
         .call(move |conn| {
             let tx = conn.transaction()?;
-            let conn: &rusqlite::Connection = &tx;
+            let conn: &crate::sql::Connection = &tx;
             let data = json!({
                 "downloadClient": item.client.kind.display_name(),
                 "downloadClientName": item.client.name,
@@ -294,7 +294,7 @@ async fn publish_failed(
             // History, blocklist and download history rows, all or none: a
             // crash between them would repeat the failure after a restart.
             let tx = conn.transaction()?;
-            let conn: &rusqlite::Connection = &tx;
+            let conn: &crate::sql::Connection = &tx;
             let e = &event_for_rows;
             let release_group = tracked
                 .as_ref()

@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
+use crate::sql::{named_params, params, Connection, Row};
 use chrono::{DateTime, Utc};
-use rusqlite::{named_params, params, Connection, Row};
 
 use super::model::*;
 use crate::model::Protocol;
@@ -104,7 +104,7 @@ struct Columns {
 }
 
 impl Columns {
-    fn of(stmt: &rusqlite::Statement<'_>) -> anyhow::Result<Columns> {
+    fn of(stmt: &crate::sql::Statement<'_>) -> anyhow::Result<Columns> {
         // A column a query does not select is never read by its decoder.
         let at = |name: &str| -> anyhow::Result<usize> { Ok(stmt.column_index(name).unwrap_or(usize::MAX)) };
         Ok(Columns {
@@ -200,7 +200,7 @@ fn query_metadata(
     let mut rows = stmt.query(params)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(metadata_from_row(row, &c)?);
+        out.push(metadata_from_row(&row, &c)?);
     }
     Ok(out)
 }
@@ -272,7 +272,7 @@ fn query_movies(
     let mut rows = stmt.query(params)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(movie_from_row(row, &c)?);
+        out.push(movie_from_row(&row, &c)?);
     }
     Ok(out)
 }
@@ -641,7 +641,7 @@ fn query_movie_files(
     let mut rows = stmt.query(params)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(movie_file_from_row(row)?);
+        out.push(movie_file_from_row(&row)?);
     }
     Ok(out)
 }
@@ -1180,7 +1180,7 @@ fn query_history(
     let mut rows = stmt.query(params)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(history_from_row(row)?);
+        out.push(history_from_row(&row)?);
     }
     Ok(out)
 }
@@ -1436,7 +1436,7 @@ pub fn blocklist_page(
     let mut rows = stmt.query([])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(blocklist_from_row(row)?);
+        out.push(blocklist_from_row(&row)?);
     }
     Ok((out, total))
 }
@@ -1447,7 +1447,7 @@ pub fn blocklist_of_movie(conn: &Connection, movie_id: i64) -> anyhow::Result<Ve
     let mut rows = stmt.query([movie_id])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        out.push(blocklist_from_row(row)?);
+        out.push(blocklist_from_row(&row)?);
     }
     Ok(out)
 }

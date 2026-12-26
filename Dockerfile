@@ -16,16 +16,18 @@
 ARG TARGETARCH
 
 FROM rust:1-alpine AS build-native
+ARG UNARR_FEATURES=""
 # make builds jemalloc, the allocator of the musl build (crates/unarrd/Cargo.toml).
 RUN apk add --no-cache musl-dev make
 WORKDIR /src
 COPY . .
-RUN cargo build --release --locked --bin unarrd \
+RUN cargo build --release --locked --bin unarrd --features "$UNARR_FEATURES" \
  && mkdir -p /out/config && cp target/release/unarrd /out/
 
 # Debian, not Alpine: cargo-zigbuild has no wheel for musl hosts. The
 # binary is the same static musl build all the same.
 FROM --platform=$BUILDPLATFORM rust:1-slim AS build-cross-armv7
+ARG UNARR_FEATURES=""
 RUN apt-get update && apt-get install -y --no-install-recommends make python3-venv \
  && rm -rf /var/lib/apt/lists/*
 COPY scripts/zigbuild-requirements.txt /tmp/
@@ -34,7 +36,7 @@ RUN python3 -m venv /zig && /zig/bin/pip install --no-cache-dir -q -r /tmp/zigbu
 ENV PATH=/zig/bin:$PATH
 WORKDIR /src
 COPY . .
-RUN cargo zigbuild --release --locked --bin unarrd --target armv7-unknown-linux-musleabihf \
+RUN cargo zigbuild --release --locked --bin unarrd --features "$UNARR_FEATURES" --target armv7-unknown-linux-musleabihf \
  && mkdir -p /out/config && cp target/armv7-unknown-linux-musleabihf/release/unarrd /out/
 
 # The stage of the target's architecture; BuildKit builds no other.

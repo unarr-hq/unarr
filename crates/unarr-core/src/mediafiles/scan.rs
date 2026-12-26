@@ -4,9 +4,9 @@
 
 use std::path::Path;
 
+use crate::sql::Connection;
 use anyhow::Context;
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use super::approve;
 use super::decide::{self, Environment, Probes};

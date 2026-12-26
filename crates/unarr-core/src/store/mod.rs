@@ -19,8 +19,8 @@ pub mod series;
 pub mod stats;
 pub mod update_history;
 
+use crate::sql::Row;
 use chrono::{DateTime, NaiveDate, Utc};
-use rusqlite::Row;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
