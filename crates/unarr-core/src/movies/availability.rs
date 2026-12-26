@@ -45,3 +45,16 @@ pub fn is_available(movie: &Movie, now: DateTime<Utc>, delay_days: i64) -> bool 
         },
     }
 }
+
+/// `Movie.IsAvailable` compares numbers: `Deleted` is none of those that are
+/// available at once.
+#[test]
+fn a_minimum_availability_of_deleted_waits_for_the_release() {
+    let now = Utc::now();
+    let mut movie = super::decision::testing::movie(1, "Movie", 2020);
+    movie.minimum_availability = MovieStatus::Deleted;
+    for (released, available) in [(None, false), (Some(1), false), (Some(-1), true)] {
+        movie.metadata.digital_release = released.map(|days| now + Duration::days(days));
+        assert_eq!(is_available(&movie, now, 0), available, "{released:?}");
+    }
+}

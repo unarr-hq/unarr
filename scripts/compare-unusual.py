@@ -664,8 +664,13 @@ def usual_difference(original: Answer, unarr: Answer) -> frozenset[str]:
     return frozenset(compared_headers(original, unarr)) | {without_index(k) for k in delta(original.body, unarr.body)}
 
 
+def is_for(entry: dict, app: str) -> bool:
+    """`app` is `*`, or the applications, between spaces."""
+    return entry["app"] == "*" or app in entry["app"].split()
+
+
 def matches(entry: dict, app: str, d: Difference) -> bool:
-    return entry["app"] in ("*", app) and all(
+    return is_for(entry, app) and all(
         fnmatch.fnmatchcase(value.replace("[", "("), entry.get(key, "*").replace("[", "("))
         for key, value in [("request", d.request), ("case", d.case.name), ("field", d.case.field), ("original", d.original), ("unarr", d.unarr)])
 
@@ -685,7 +690,7 @@ def apply_known(entries: list[dict], app: str, differences: list[Difference]) ->
             if matches(entry, app, d):
                 d.known = d.known or entry["reason"]
                 used.add(i)
-    return [e for i, e in enumerate(entries) if i not in used and e["app"] in ("*", app)]
+    return [e for i, e in enumerate(entries) if i not in used and is_for(e, app)]
 
 
 def grouped(differences: list[Difference]) -> list[dict]:

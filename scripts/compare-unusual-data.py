@@ -2520,7 +2520,7 @@ def compare(app: str, args, out: Path) -> dict:
     known = unusual.known_entries("data")
     found: list = []
     cases = requests = 0
-    unused = [e for e in known if e["app"] in ("*", app)]
+    unused = [e for e in known if unusual.is_for(e, app)]
 
     def ended(*_) -> None:
         servers.stop()

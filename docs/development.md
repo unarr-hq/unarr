@@ -60,7 +60,8 @@ It needs `make ui` and root, for the fixtures' folders. The report is
 lost data first, each with a request to repeat it (`report.json` has every
 case). The exit status is 1 when a difference is not in
 `scripts/compare-unusual-known.json`, the list of the wanted ones, each with
-its reason. A defect does not go there.
+its reason and its applications (`app`: `*`, or names between spaces). A
+defect does not go there.
 
 `make compare-unusual-data` keeps the requests usual and makes the data
 unusual. It takes the same arguments, writes the same report (under

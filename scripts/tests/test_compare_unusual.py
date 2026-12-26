@@ -252,7 +252,7 @@ class Known(unittest.TestCase):
         for entry in json.loads(cu.KNOWN.read_text(encoding="utf-8")):
             self.assertLessEqual(set(entry), {"app", "request", "case", "field", "original", "unarr", "reason", "of"})
             self.assertIn(entry.get("of", "data"), ("data",))
-            self.assertIn(entry["app"], ("*", *cu.APPS))
+            self.assertLessEqual(set(entry["app"].split()), {"*", *cu.APPS})
             self.assertTrue(entry["request"] and entry["reason"])
 
 

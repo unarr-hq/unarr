@@ -924,7 +924,7 @@ async fn a_query_value_that_cannot_be_read_is_refused() {
                 ),
                 (
                     "search?limit=zz",
-                    "Limit",
+                    "limit",
                     "The value 'zz' is not valid for Limit.",
                 ),
                 (
@@ -978,8 +978,8 @@ async fn the_id_of_a_resource() {
                 assert!(answer["errors"]["$.id"].is_array(), "{app} {url}: {answer}");
                 assert_eq!(get(&state, path).await, before, "{app} {url}");
             }
-            if ["indexer", "movie"].contains(path) {
-                continue; // a save tests the one, and needs the runtime for the other
+            if ["indexer", "movie", "artist"].contains(path) {
+                continue; // a save tests the first, and needs the runtime for the others
             }
             resource["id"] = json!(0);
             let (status, answer) = send(&state, "PUT", &url, &resource).await;
@@ -1045,7 +1045,7 @@ async fn the_movies_of_a_list_that_is_not_in_use_are_not_shown() {
     let valid = |c: &mut rusqlite::Connection| {
         use unarr_core::{model::ProviderKind, store::providers};
         let mut list = providers::get_provider(c, ProviderKind::ImportList, 1)?.unwrap();
-        list.settings["listId"] = json!("ls000000001");
+        list.settings["listId"] = json!("top250");
         providers::update_provider(c, &list)
     };
     state.db().call_blocking(valid).unwrap();
@@ -1063,6 +1063,7 @@ async fn a_folder_is_listed_as_the_originals_list_it() {
     std::fs::create_dir_all(dir.join(".hidden")).unwrap();
     std::fs::create_dir_all(dir.join("@eaDir")).unwrap();
     std::os::unix::fs::symlink(dir.join("etc"), dir.join("link")).unwrap();
+    std::os::unix::fs::symlink(dir.join("nothing"), dir.join("broken")).unwrap();
     let dir = dir.to_str().unwrap();
     let names = |shown: &Value| -> Vec<String> {
         let folders = shown["directories"].as_array().unwrap();
@@ -1073,6 +1074,8 @@ async fn a_folder_is_listed_as_the_originals_list_it() {
     };
     let shown = get(&state, &format!("filesystem?path={dir}/")).await;
     assert_eq!(names(&shown), [".hidden", "etc", "link"]);
+    let files = get(&state, &format!("filesystem?path={dir}/&includeFiles=true")).await;
+    assert_eq!(files["files"][0]["name"], "broken");
     // What is being typed: the folder it is in, there or not.
     assert_eq!(get(&state, &format!("filesystem?path={dir}/li")).await, shown);
     let typed = get(

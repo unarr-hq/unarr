@@ -288,7 +288,7 @@ pub fn get_media_files_for_movie(
         .iter()
         .map(|f| map_file(env, f, &movie, &folder_name))
         .collect();
-    if !Path::new(&movie.path).is_dir() {
+    if !Path::new(&*crate::mediafiles::resolve_dots(&movie.path)).is_dir() {
         let path = &movie.path;
         return Err(anyhow::anyhow!("Could not find a part of the path '{path}'.").into());
     }

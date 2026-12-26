@@ -248,7 +248,7 @@ pub fn get_media_files_for_series(
         .map(|f| map_file(env, f, &series, &folder_name, &episodes))
         .collect();
     if season.is_none() {
-        if !Path::new(&series.path).is_dir() {
+        if !Path::new(&*super::resolve_dots(&series.path)).is_dir() {
             let path = &series.path;
             return Err(anyhow::anyhow!("Could not find a part of the path '{path}'.").into());
         }

@@ -1699,7 +1699,10 @@ impl Runtime {
                 replace_existing_files,
             } => {
                 let env = self.music_decision_env(side).await?;
-                let missing = missing_source(files.iter().map(|f| &f.path));
+                // The original takes the size of a link that leads nowhere from
+                // the link itself.
+                let paths = files.iter().map(|f| &f.path);
+                let missing = missing_source(paths.filter(|p| !std::path::Path::new(p).is_symlink()));
                 let (downloads, files, mode, replace) = (
                     side.downloads.clone(),
                     files.clone(),

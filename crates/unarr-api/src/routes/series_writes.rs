@@ -860,11 +860,12 @@ fn listing(path: &str, include_files: bool, allow_without_slash: bool) -> Value 
     let mut directories = Vec::new();
     let mut files = Vec::new();
     for (name, path) in items {
-        // Through a link, to the folder it stands for.
-        // Its own date, and the size of what it leads to.
-        let (Ok(meta), Ok(own)) = (std::fs::metadata(&path), path.symlink_metadata()) else {
+        // A link has its own date, and is the folder or the file it leads to:
+        // a file when it leads nowhere.
+        let Ok(own) = path.symlink_metadata() else {
             continue;
         };
+        let meta = std::fs::metadata(&path).unwrap_or_else(|_| own.clone());
         if meta.is_dir() {
             if !HIDDEN_FOLDERS.contains(&name.to_lowercase().as_str()) {
                 directories.push(json!({
@@ -875,7 +876,7 @@ fn listing(path: &str, include_files: bool, allow_without_slash: bool) -> Value 
                     "lastModified": modified(&own),
                 }));
             }
-        } else if include_files && meta.is_file() {
+        } else if include_files && (meta.is_file() || meta.is_symlink()) {
             files.push(json!({
                 "type": "file",
                 "name": name,

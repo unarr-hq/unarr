@@ -96,7 +96,7 @@
   },
   {
     "of": "data",
-    "app": "*",
+    "app": "sonarr radarr",
     "request": "GET format matches",
     "case": "pattern: s",
     "original": "none of those",
@@ -105,7 +105,7 @@
   },
   {
     "of": "data",
-    "app": "*",
+    "app": "sonarr radarr",
     "request": "GET format matches",
     "case": "pattern: ASCII word",
     "original": "none of those",
@@ -114,7 +114,7 @@
   },
   {
     "of": "data",
-    "app": "*",
+    "app": "sonarr radarr",
     "request": "GET format matches",
     "case": "pattern: final sigma",
     "original": "none of those",
@@ -123,21 +123,21 @@
   },
   {
     "of": "data",
-    "app": "*",
+    "app": "sonarr radarr lidarr",
     "request": "GET format matches",
     "case": "pattern: *an emoji*",
     "reason": "A character is a whole one, an emoji included, not a half of UTF-16 (CHANGELOG)."
   },
   {
     "of": "data",
-    "app": "*",
+    "app": "sonarr radarr",
     "request": "GET format matches",
     "case": "pattern: lookbehind with a group",
     "reason": "A limit of the engine: a reference to a group of a lookbehind is read forwards (CHANGELOG)."
   },
   {
     "of": "data",
-    "app": "*",
+    "app": "sonarr radarr lidarr",
     "request": "GET format matches",
     "case": "pattern: balancing groups",
     "unarr": "none of those",
@@ -154,7 +154,7 @@
   },
   {
     "of": "data",
-    "app": "*",
+    "app": "sonarr radarr lidarr",
     "request": "GET *",
     "case": "status unknown",
     "original": "* = *",
@@ -163,7 +163,7 @@
   },
   {
     "of": "data",
-    "app": "*",
+    "app": "sonarr radarr lidarr",
     "request": "GET *",
     "case": "status negative",
     "original": "* = *",
@@ -172,7 +172,7 @@
   },
   {
     "of": "data",
-    "app": "*",
+    "app": "sonarr",
     "request": "GET *",
     "case": "SeriesType 9",
     "original": "* = *",
@@ -181,7 +181,7 @@
   },
   {
     "of": "data",
-    "app": "*",
+    "app": "sonarr",
     "request": "GET *",
     "case": "MonitorNewItems 9",
     "original": "* = *",
@@ -190,7 +190,7 @@
   },
   {
     "of": "data",
-    "app": "*",
+    "app": "radarr",
     "request": "GET *",
     "case": "available when 8: *",
     "original": "* = *",
@@ -199,7 +199,7 @@
   },
   {
     "of": "data",
-    "app": "*",
+    "app": "radarr",
     "request": "GET *",
     "case": "available when 9: *",
     "original": "* = *",
@@ -208,7 +208,7 @@
   },
   {
     "of": "data",
-    "app": "*",
+    "app": "prowlarr",
     "request": "GET *",
     "case": "application: level unknown",
     "original": "* = *",
