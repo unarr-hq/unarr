@@ -1699,6 +1699,7 @@ impl Runtime {
                 replace_existing_files,
             } => {
                 let env = self.music_decision_env(side).await?;
+                let missing = missing_source(files.iter().map(|f| &f.path));
                 let (downloads, files, mode, replace) = (
                     side.downloads.clone(),
                     files.clone(),
@@ -1731,6 +1732,7 @@ impl Runtime {
                 if let Some(failure) = failure {
                     anyhow::bail!(failure);
                 }
+                missing?;
                 progress(message);
                 return Ok(());
             }
@@ -2521,6 +2523,7 @@ impl Runtime {
             .db
             .call(move |conn| MovieEnvironment::load(conn, now))
             .await?;
+        let missing = missing_source(files.iter().map(|f| &f.path));
         let (db, downloads, files) = (self.db.clone(), side.downloads.clone(), files.to_vec());
         let (messages, outcome) = tokio::task::spawn_blocking(move || {
             let mut messages = Vec::new();
@@ -2549,7 +2552,7 @@ impl Runtime {
             completed::complete(&side.downloads, t, now).await;
         }
         self.emit(Event::QueueUpdated);
-        Ok(())
+        missing
     }
 
     /// What a movie import raised, handed on: the notifications first
@@ -2691,6 +2694,7 @@ impl Runtime {
     ) -> anyhow::Result<()> {
         let now = self.now();
         let env = self.db.call(move |conn| Environment::load(conn, now)).await?;
+        let missing = missing_source(files.iter().map(|f| &f.path));
         let (db, downloads, files) = (self.db.clone(), self.downloads.clone(), files.to_vec());
         let (messages, outcome) = tokio::task::spawn_blocking(move || {
             let mut messages = Vec::new();
@@ -2714,7 +2718,7 @@ impl Runtime {
             completed::complete(&self.downloads, t, now).await;
         }
         self.emit(Event::QueueUpdated);
-        Ok(())
+        missing
     }
 
     /// `Execute(RenameFilesCommand)`.
@@ -3689,4 +3693,22 @@ impl Runtime {
         );
         Ok(())
     }
+}
+
+/// A file to import that is not there fails the command, as in the
+/// originals. They stop at it; here the other files are imported first.
+fn missing_source<'a>(mut paths: impl Iterator<Item = &'a String>) -> anyhow::Result<()> {
+    match paths.find(|p| !std::path::Path::new(p).is_file()) {
+        Some(path) => anyhow::bail!("File doesn't exist: {path}"),
+        None => Ok(()),
+    }
+}
+
+#[test]
+fn a_file_to_import_that_is_not_there_is_named() {
+    let here = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    assert!(missing_source([&here].into_iter()).is_ok());
+    let error = missing_source([&here, &folder].into_iter()).unwrap_err();
+    assert_eq!(error.to_string(), format!("File doesn't exist: {folder}"));
 }

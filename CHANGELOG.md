@@ -127,6 +127,9 @@ an original (issue #9) is an entry of its own. How a version is cut:
   without an `id`, or with 0, is the one of the address.
 - Sonarr and Radarr: *Manual Import* of a series or a movie whose folder is
   missing answers an error, as the originals.
+- Sonarr, Radarr and Lidarr: a manual import of a file that is no longer there
+  ends as failed. It ended as completed. *Differs*: the other files are
+  imported, where the originals stop at the first one missing.
 - Radarr: *Discover* leaves out the movies of lists that failed recently or
   whose settings are not valid.
 - Sonarr, Radarr, Lidarr and Prowlarr: the folder browser shows hidden and
