@@ -17,6 +17,8 @@ name: compare-unusual
 on:
   schedule:
     - cron: "13 1 * * 4"
+  push:
+    branches: [core/compare-unusual-weekly]
   workflow_dispatch:
 
 permissions: {}
