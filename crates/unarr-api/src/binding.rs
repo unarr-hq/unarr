@@ -209,6 +209,7 @@ const QUERIES: &[(&str, Method, &str, &str)] = &[
     ("R", Method::GET, "/queue/details", "movieId:int? includeMovie:bool"),
     ("R", Method::GET, "/release", "movieId:int?"),
     ("R", Method::GET, "/rename", "movieId:int[]"),
+    ("L", Method::GET, "/history/artist", "artistId:int"),
     ("L", Method::GET, "/album", "artistId:int? albumIds:int[] includeAllArtistAlbums:bool"),
     ("L", Method::DELETE, "/album/{id}", "deleteFiles:bool addImportListExclusion:bool"),
     ("L", Method::PUT, "/artist/{id}", "moveFiles:bool"),

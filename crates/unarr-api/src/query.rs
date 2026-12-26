@@ -136,7 +136,9 @@ fn enum_value(value: &str, names: &[&str]) -> Result<Option<i64>, Unread> {
             None => part.parse::<i32>().map(i64::from).map_err(|_| Unread::NotValid)?,
         };
     }
-    Ok((0..names.len() as i64).contains(&flags).then_some(flags))
+    // A number no longer used stands among the names as itself.
+    let defined = usize::try_from(flags).ok().and_then(|n| names.get(n));
+    Ok(defined.filter(|n| n.parse::<i32>().is_err()).map(|_| flags))
 }
 
 impl<'a> Binder<'a> {

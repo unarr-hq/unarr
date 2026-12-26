@@ -635,11 +635,14 @@ async fn a_query_value_that_cannot_be_read_is_refused() {
         ),
         (
             Lidarr,
-            &[(
-                "filesystem?includeFiles=",
-                "includeFiles",
-                "The value '' is invalid.",
-            )][..],
+            &[
+                (
+                    "filesystem?includeFiles=",
+                    "includeFiles",
+                    "The value '' is invalid.",
+                ),
+                ("history/artist?artistId=", "artistId", "The value '' is invalid."),
+            ][..],
         ),
         (
             Prowlarr,
@@ -705,8 +708,8 @@ async fn the_id_of_a_resource() {
                 assert!(answer["errors"]["$.id"].is_array(), "{app} {url}: {answer}");
                 assert_eq!(get(&state, path).await, before, "{app} {url}");
             }
-            if *path == "indexer" {
-                continue; // a save tests it
+            if ["indexer", "movie"].contains(path) {
+                continue; // a save tests the one, and needs the runtime for the other
             }
             resource["id"] = json!(0);
             let (status, answer) = send(&state, "PUT", &url, &resource).await;
@@ -772,7 +775,7 @@ async fn the_movies_of_a_list_that_is_not_in_use_are_not_shown() {
     let valid = |c: &mut rusqlite::Connection| {
         use unarr_core::{model::ProviderKind, store::providers};
         let mut list = providers::get_provider(c, ProviderKind::ImportList, 1)?.unwrap();
-        list.settings["listId"] = json!("top");
+        list.settings["listId"] = json!("ls000000001");
         providers::update_provider(c, &list)
     };
     state.db().call_blocking(valid).unwrap();
