@@ -70,7 +70,7 @@ def did(text: str) -> str:
     that cannot be reached is a 400 one time and a 500 the next."""
     if unusual.PASSING.search(text):
         return "not reached"
-    found = re.match(r"\d{3}\b|no answer|<absent>", text)
+    found = re.match(r"\d{3}\b|no answer|<absent>|(yes|no)$", text)
     return found.group(0) if found else "an answer"
 
 
@@ -129,6 +129,11 @@ def write_baseline(root: Path) -> None:
 
 # ------------------------------------------------------------- what is new
 
+def shown(of: str, each: dict) -> str:
+    place = f"{each['request']}, {each['field'] or 'the body'}, " if of == "requests" else ""
+    return f"{place}{each['case']}: {each['original']} → {each['unarr']}"[:600]
+
+
 def compared(app: str, reports: dict[str, dict], baseline: dict) -> dict:
     """What the reports have beyond the baseline, and what of it they no longer have."""
     new, gone, cases = [], [], 0
@@ -140,7 +145,7 @@ def compared(app: str, reports: dict[str, dict], baseline: dict) -> dict:
             known = before.get((cause, where), 0)
             if len(found) > known:
                 new.append({"of": of, "cause": cause, "where": where, "count": len(found), "known": known,
-                            "examples": [f"{e.get('request') or e['look']}, {e['case']}{f', {f}' if (f := e['field']) else ''}: {e['original']} → {e['unarr']}"[:600] for e in found[:EXAMPLES]]})
+                            "examples": [shown(of, e) for e in found[:EXAMPLES]]})
         gone += [{"of": of, "cause": c, "where": r, "count": len(now.get((c, r), [])), "known": n}
                  for (c, r), n in sorted(before.items()) if len(now.get((c, r), [])) < n]
     return {"app": app, "cases": cases, "new": new, "gone": gone}
@@ -153,8 +158,7 @@ def unfinished(reports: dict[str, dict], result: dict) -> str:
     if missing:
         return f"{' and '.join(missing)} did not finish"
     for entry in result["new"]:
-        stopped = entry["cause"] == "the application starts" and any(": no → " in e for e in entry["examples"])
-        if stopped or "no answer → " in f"{entry['cause']} {entry['where']}":
+        if "no answer → " in f"{entry['cause']} {entry['where']}" or (entry["cause"], entry["where"]) == ("the application starts", "no → yes"):
             return f"the original did not answer ({entry['examples'][0][:300]})"
     return ""
 
@@ -188,10 +192,10 @@ def checked(result, app: str) -> dict:
         if not isinstance(e, dict) or e.get("of") not in COMPARISONS or not all(isinstance(e.get(k), str) for k in ("cause", "where")) \
                 or not all(type(e.get(k)) is int for k in ("count", "known")):
             die("the result: an entry not understood")
-        shown = e.get("examples") if examples else []
-        if not isinstance(shown, list) or not all(isinstance(x, str) for x in shown):
+        given = e.get("examples") if examples else []
+        if not isinstance(given, list) or not all(isinstance(x, str) for x in given):
             die("the result: examples not understood")
-        return {**{k: e[k] for k in ("of", "cause", "where", "count", "known")}, "examples": shown[:EXAMPLES]}
+        return {**{k: e[k] for k in ("of", "cause", "where", "count", "known")}, "examples": given[:EXAMPLES]}
 
     if not isinstance(result, dict) or result.get("app") != app or type(result.get("cases")) is not int \
             or not all(isinstance(result.get(k), list) for k in ("new", "gone")):
@@ -201,9 +205,9 @@ def checked(result, app: str) -> dict:
 
 def text(result: dict) -> str:
     """Plain lines: whoever puts them on GitHub fences them."""
-    lines = [f"{result['app']}: {result['cases']} cases, {len(result['new'])} new, {len(result['gone'])} entries of the baseline that can go or shrink"]
+    lines = [f"{result['app']}: {result['cases']} cases, {len(result['new'])} new" + (f", {len(result['gone'])} entries of the baseline that can go or shrink" if result["gone"] else "")]
     for e in result["new"]:
-        lines += ["", f"[{e['of']}] {e['cause']} | {e['where']}", f"  {e['count']} cases" + (f", {e['known']} of them known: these are among them" if e["known"] else "")]
+        lines += ["", f"[{e['of']}] {e['cause']} | {e['where']}", f"  {e['count']} cases" + (f", {e['known']} of them known. Some of the {e['count']}:" if e["known"] else ", such as:")]
         lines += [f"  - {x}" for x in e["examples"]]
     if result["gone"]:
         lines += ["", "In the baseline and no longer so:"] + [f"  [{e['of']}] {e['cause']} | {e['where']}: {e['known']} cases, now {e['count']}" for e in result["gone"]]
