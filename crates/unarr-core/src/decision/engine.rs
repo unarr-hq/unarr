@@ -1128,6 +1128,60 @@ mod tests {
         );
     }
 
+    fn rejected(catalog: &Catalog, lookup: &MemoryLookup) -> Vec<String> {
+        let releases = vec![release("The.Show.S01E01.720p.HDTV.x264-GRP")];
+        let decided = decide(catalog, lookup, now(), releases, DecisionInput::Rss).remove(0);
+        decided.rejections.into_iter().map(|r| r.message).collect()
+    }
+
+    /// The original's specification throws on a term it cannot read, which
+    /// refuses the release, whichever list the term is in.
+    #[test]
+    fn a_release_profile_that_cannot_be_read_refuses_every_release() {
+        let refused = |required: &[&str], ignored: &[&str]| {
+            let texts = |terms: &[&str]| terms.iter().map(|t| t.to_string()).collect();
+            let mut catalog = catalog();
+            catalog.release_profiles = vec![crate::model::ReleaseProfile {
+                id: 1,
+                name: None,
+                enabled: true,
+                required: texts(required),
+                ignored: texts(ignored),
+                indexer_id: 0,
+                tags: Vec::new(),
+            }];
+            rejected(&catalog, &library())
+        };
+        assert_eq!(refused(&["/x264$|GRP/i"], &["/NTb/"]), [""; 0]);
+        for (required, ignored) in [
+            (&["/x264(/i"][..], &[][..]),
+            (&[], &["/x264(/i"]),
+            (&["/x264/q"], &[]),
+            (&[], &[" "]),
+        ] {
+            let messages = refused(required, ignored);
+            assert_eq!(messages.len(), 1, "{required:?} {ignored:?}");
+            assert!(
+                messages[0].starts_with("ReleaseRestrictionsSpecification: "),
+                "{messages:?}"
+            );
+        }
+    }
+
+    /// An episode that names a file the library has no row of.
+    #[test]
+    fn a_file_row_that_is_missing_refuses_the_release() {
+        let mut lookup = library();
+        let mut catalog = catalog();
+        catalog.config.auto_unmonitor_previously_downloaded_episodes = true;
+        assert_eq!(rejected(&catalog, &lookup), [""; 0]);
+        lookup.episodes[0].episode_file_id = 99;
+        assert_eq!(
+            rejected(&catalog, &lookup),
+            ["ProperSpecification: Object reference not set to an instance of an object."]
+        );
+    }
+
     /// `compare` is a total order on the decisions of one series, on random
     /// batches of torrents and usenet releases, with no delay profile and
     /// with one preferring either protocol or neither (`Unknown`), with

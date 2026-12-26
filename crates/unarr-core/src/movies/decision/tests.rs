@@ -800,6 +800,27 @@ mod what_the_library_already_has {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A movie that names a file the library has no row of: the original's
+    /// specifications read it and throw.
+    #[test]
+    fn a_file_row_that_is_missing_refuses_the_release() {
+        let mut c = catalog();
+        c.auto_unmonitor_previously_downloaded_movies = true;
+        let mut lookup = library();
+        lookup.movies[0].movie.movie_file_id = 99;
+        let d = decide_one(&c, &lookup, wanted());
+        assert_eq!(reasons(&d), vec![R::DecisionError]);
+        assert_eq!(
+            d.rejections[0].message,
+            "DeletedMovieFileSpecification: Object reference not set to an instance of an object."
+        );
+        c.auto_unmonitor_previously_downloaded_movies = false;
+        assert!(
+            decide_one(&c, &lookup, wanted()).approved(),
+            "nothing reads the row"
+        );
+    }
+
     #[test]
     fn a_file_on_disk_that_is_as_good() {
         let lookup = with_file(file(BLURAY1080P, "GRP"));

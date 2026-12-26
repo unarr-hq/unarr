@@ -19,9 +19,8 @@ pub fn release_date(movie: &Movie) -> Option<DateTime<Utc>> {
             .into_iter()
             .flatten()
             .min(),
-        MovieStatus::Deleted => None,
         MovieStatus::InCinemas => md.in_cinemas.or_else(|| released_date(movie)),
-        MovieStatus::Released => released_date(movie),
+        MovieStatus::Deleted | MovieStatus::Released => released_date(movie),
     }
 }
 
@@ -39,8 +38,8 @@ fn released_date(movie: &Movie) -> Option<DateTime<Utc>> {
 /// days later when the settings ask for one.
 pub fn is_available(movie: &Movie, now: DateTime<Utc>, delay_days: i64) -> bool {
     match movie.minimum_availability {
-        MovieStatus::Tba | MovieStatus::Announced | MovieStatus::Deleted => true,
-        MovieStatus::InCinemas | MovieStatus::Released => match release_date(movie) {
+        MovieStatus::Tba | MovieStatus::Announced => true,
+        MovieStatus::InCinemas | MovieStatus::Deleted | MovieStatus::Released => match release_date(movie) {
             Some(date) => now >= date + Duration::days(delay_days),
             None => false,
         },

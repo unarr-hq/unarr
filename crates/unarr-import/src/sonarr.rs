@@ -453,26 +453,6 @@ pub fn import(legacy_db: &Path, db: &Db) -> anyhow::Result<ImportReport> {
         })
     })?;
 
-    // Tags referenced by a series but missing from Tags would break the
-    // foreign key; the originals tolerate that, so note and drop them.
-    let tag_ids: std::collections::HashSet<i64> = shared.tags.iter().map(|t| t.id).collect();
-    let series: Vec<Series> = series
-        .into_iter()
-        .map(|mut s| {
-            let before = s.tags.len();
-            s.tags.retain(|t| tag_ids.contains(t));
-            if s.tags.len() != before {
-                report.notes.push(format!(
-                    "series {} ({}): dropped {} unknown tag id(s)",
-                    s.id,
-                    s.title,
-                    before - s.tags.len()
-                ));
-            }
-            s
-        })
-        .collect();
-
     // The originals do not enforce the link between a series and its episodes
     // and files; Unarr's schema does. Rows left behind by a removed series
     // would stop the import, so note and drop them.
@@ -853,6 +833,25 @@ mod tests {
                 "dropped 1 episode file(s) whose series no longer exists".to_string(),
             ]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A tag that does not exist still keeps a series out of the profiles
+    /// without tags, as in the original: it is not dropped.
+    #[test]
+    fn a_series_keeps_a_tag_that_does_not_exist() {
+        let dir = std::env::temp_dir().join(format!("unarr-unknown-tag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("sonarr.db");
+        std::fs::copy(FIXTURE, &copy).unwrap();
+        rusqlite::Connection::open(&copy)
+            .unwrap()
+            .execute_batch("UPDATE Series SET Tags = '[999]' WHERE Id = 1;")
+            .unwrap();
+        let db = Db::open_in_memory().unwrap();
+        import(&copy, &db).unwrap();
+        let series = db.call_blocking(|c| store::series::get(c, 1)).unwrap().unwrap();
+        assert_eq!(series.tags, [999]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
