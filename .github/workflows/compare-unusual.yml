@@ -18,7 +18,6 @@ on:
   schedule:
     - cron: "13 1 * * 4"
   workflow_dispatch:
-  push: { branches: [core/compare-unusual-weekly] }
 
 permissions: {}
 
