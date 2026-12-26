@@ -438,12 +438,11 @@ fn accepted(body: Value) -> Response {
     (StatusCode::ACCEPTED, Json(body)).into_response()
 }
 
-/// `PUT /movie/{id}[?moveFiles=true]`: the id the body carries is the one
-/// that counts. With `moveFiles` the folder follows the new path, in a
+/// `PUT /movie/{id}[?moveFiles=true]`. With `moveFiles` the folder follows the new path, in a
 /// command of its own.
 pub async fn update(
     State(state): State<AppState>,
-    Path(_route_id): Path<i64>,
+    Path(route_id): Path<i64>,
     uri: Uri,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
@@ -454,7 +453,7 @@ pub async fn update(
     }
     let move_files = Params::from_uri(&uri).bool("moveFiles", false);
     let edit = MovieEdit {
-        id: body["id"].as_i64().unwrap_or(0),
+        id: crate::binding::resource_id(&body, route_id),
         path: text(&body, "path"),
         quality_profile_id: body["qualityProfileId"].as_i64().unwrap_or(0),
         monitored: body["monitored"].as_bool().unwrap_or(false),

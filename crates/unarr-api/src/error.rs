@@ -97,6 +97,15 @@ impl ApiError {
         )
     }
 
+    /// `Ensure.That(path, () => path).IsValidPath(…)`: a path that is not
+    /// absolute.
+    pub(crate) fn relative_path(path: &str) -> ApiError {
+        ApiError::exception(
+            "System.ArgumentException",
+            format!("value [{path}]  is not a valid *nix path. paths must start with / (Parameter 'path')"),
+        )
+    }
+
     /// A dictionary's indexer without the key: the custom formats and the
     /// auto tagging rules are read from a cached one.
     pub(crate) fn key_not_found(id: i64) -> ApiError {

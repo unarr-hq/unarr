@@ -88,6 +88,11 @@ fn movie_status(v: i64) -> MovieStatus {
     MovieStatus::from_number(v).unwrap_or(MovieStatus::Tba)
 }
 
+/// `Movie.IsAvailable` takes a number it does not know as `Released`.
+fn minimum_availability(v: i64) -> MovieStatus {
+    MovieStatus::from_number(v).unwrap_or(MovieStatus::Released)
+}
+
 /// Radarr's `MonitorTypes`, in declaration order.
 fn monitor_type(v: i64) -> &'static str {
     match v {
@@ -217,7 +222,7 @@ pub fn import(legacy_db: &std::path::Path, db: &Db) -> anyhow::Result<ImportRepo
             path: r.req("Path")?,
             monitored: r.flag("Monitored", true)?,
             quality_profile_id: r.req("QualityProfileId")?,
-            minimum_availability: movie_status(r.or("MinimumAvailability", 3)?),
+            minimum_availability: minimum_availability(r.or("MinimumAvailability", 3)?),
             movie_file_id: r.or("MovieFileId", 0)?,
             tags: r.json("Tags")?,
             added: r.timestamp("Added")?,
@@ -230,25 +235,7 @@ pub fn import(legacy_db: &std::path::Path, db: &Db) -> anyhow::Result<ImportRepo
             "dropped {orphans} movie(s) whose metadata row no longer exists"
         ));
     }
-    // Tags a movie names but `Tags` does not hold are dropped, with a note.
-    let tag_ids: std::collections::HashSet<i64> = shared.tags.iter().map(|t| t.id).collect();
-    let all_movies: Vec<Movie> = all_movies
-        .into_iter()
-        .flatten()
-        .map(|mut m| {
-            let before = m.tags.len();
-            m.tags.retain(|t| tag_ids.contains(t));
-            if m.tags.len() != before {
-                report.notes.push(format!(
-                    "movie {} ({}): dropped {} unknown tag id(s)",
-                    m.id,
-                    m.metadata.title,
-                    before - m.tags.len()
-                ));
-            }
-            m
-        })
-        .collect();
+    let all_movies: Vec<Movie> = all_movies.into_iter().flatten().collect();
     let movie_files = read_library(&legacy, "MovieFiles", |r| {
         Ok(MovieFile {
             id: r.req("Id")?,
@@ -321,7 +308,7 @@ pub fn import(legacy_db: &std::path::Path, db: &Db) -> anyhow::Result<ImportRepo
             monitored: r.flag("Monitored", false)?,
             quality_profile_id: r.or("QualityProfileId", 0)?,
             root_folder_path: r.opt::<String>("RootFolderPath")?,
-            minimum_availability: movie_status(r.or("MinimumAvailability", 3)?),
+            minimum_availability: minimum_availability(r.or("MinimumAvailability", 3)?),
             search_on_add: r.flag("SearchOnAdd", false)?,
             tags: r.json("Tags")?,
             added: r.timestamp("Added")?,
@@ -484,7 +471,7 @@ pub fn import(legacy_db: &std::path::Path, db: &Db) -> anyhow::Result<ImportRepo
             "rootFolderPath": r.opt::<String>("RootFolderPath")?,
             "qualityProfileId": r.or("QualityProfileId", 0)?,
             "searchOnAdd": r.flag("SearchOnAdd", false)?,
-            "minimumAvailability": movie_status(r.or("MinimumAvailability", 3)?).as_str(),
+            "minimumAvailability": minimum_availability(r.or("MinimumAvailability", 3)?).as_str(),
         });
         provider(r, ProviderKind::ImportList, attributes)
     })?);
@@ -859,6 +846,23 @@ mod tests {
              "bitrate": 448000, "channels": 6, "channelPositions": "5.1(side)"},
             {"language": "per"}
         ])
+    }
+
+    /// A tag that does not exist is kept, and a minimum availability the
+    /// original does not know waits for the release, as it does there.
+    #[test]
+    fn what_a_movie_names_and_nobody_knows() {
+        let path = fixture_at_243("unknown");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("UPDATE Movies SET Tags = '[999]', MinimumAvailability = 8 WHERE Id = 1;")
+            .unwrap();
+        let db = Db::open_in_memory_for(Personality::Radarr).unwrap();
+        import(&path, &db).unwrap();
+        let movie = db.call_blocking(|c| movies::get_movie(c, 1)).unwrap().unwrap();
+        assert_eq!(movie.tags, [999]);
+        assert_eq!(movie.minimum_availability, MovieStatus::Released);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     /// A database at 242 holds the flat media info: the import migrates it

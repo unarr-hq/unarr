@@ -19,9 +19,8 @@ pub fn release_date(movie: &Movie) -> Option<DateTime<Utc>> {
             .into_iter()
             .flatten()
             .min(),
-        MovieStatus::Deleted => None,
         MovieStatus::InCinemas => md.in_cinemas.or_else(|| released_date(movie)),
-        MovieStatus::Released => released_date(movie),
+        MovieStatus::Deleted | MovieStatus::Released => released_date(movie),
     }
 }
 
@@ -39,10 +38,23 @@ fn released_date(movie: &Movie) -> Option<DateTime<Utc>> {
 /// days later when the settings ask for one.
 pub fn is_available(movie: &Movie, now: DateTime<Utc>, delay_days: i64) -> bool {
     match movie.minimum_availability {
-        MovieStatus::Tba | MovieStatus::Announced | MovieStatus::Deleted => true,
-        MovieStatus::InCinemas | MovieStatus::Released => match release_date(movie) {
+        MovieStatus::Tba | MovieStatus::Announced => true,
+        MovieStatus::InCinemas | MovieStatus::Deleted | MovieStatus::Released => match release_date(movie) {
             Some(date) => now >= date + Duration::days(delay_days),
             None => false,
         },
+    }
+}
+
+/// `Movie.IsAvailable` compares numbers: `Deleted` is none of those that are
+/// available at once.
+#[test]
+fn a_minimum_availability_of_deleted_waits_for_the_release() {
+    let now = Utc::now();
+    let mut movie = super::decision::testing::movie(1, "Movie", 2020);
+    movie.minimum_availability = MovieStatus::Deleted;
+    for (released, available) in [(None, false), (Some(1), false), (Some(-1), true)] {
+        movie.metadata.digital_release = released.map(|days| now + Duration::days(days));
+        assert_eq!(is_available(&movie, now, 0), available, "{released:?}");
     }
 }

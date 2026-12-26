@@ -246,7 +246,13 @@ pub async fn app_profile_create(
         .await?;
     let resource = app_profile_resource(&profile);
     broadcast_app_profile(&state, "created", resource.clone());
-    Ok((axum::http::StatusCode::CREATED, Json(resource)).into_response())
+    let location = format!("{}/api/v1/appprofile/{}", state.settings().url_base, profile.id);
+    Ok((
+        axum::http::StatusCode::CREATED,
+        [(axum::http::header::LOCATION, location)],
+        Json(resource),
+    )
+        .into_response())
 }
 
 /// `PUT /appprofile/{id}`: 202 with the profile.

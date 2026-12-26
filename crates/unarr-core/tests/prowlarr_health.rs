@@ -81,6 +81,41 @@ async fn a_failing_indexer_is_reported_with_prowlarrs_wiki() {
     assert_eq!(status.message, "All indexers are unavailable due to failures");
 }
 
+/// One VIP date that cannot be read takes its own indexer out of the check,
+/// not the others.
+#[tokio::test]
+async fn a_vip_date_that_cannot_be_read_does_not_silence_the_others() {
+    let now = Utc.with_ymd_and_hms(2026, 12, 2, 18, 0, 0).unwrap();
+    let db = Db::open_in_memory_for(Personality::Prowlarr).unwrap();
+    db.call(|c| {
+        for (id, name, implementation, vip) in [
+            (1, "NZBgeek", "Newznab", "not a date"),
+            (2, "A torrent site", "Torznab", "not a date"),
+            (3, "NZBFinder", "Newznab", "2026-01-01"),
+        ] {
+            let mut p = indexer(id, name);
+            p.implementation = implementation.into();
+            p.config_contract = format!("{implementation}Settings");
+            p.settings["vipExpiration"] = json!(vip);
+            store::providers::insert_provider(c, &p)?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let clock: Clock = Arc::new(move || now);
+    let runtime = Runtime::new_prowlarr(db, None, None, clock, Default::default())
+        .await
+        .unwrap();
+    runtime.check_health(CheckSet::All).await;
+    let health = runtime.health();
+    let expired = health.iter().find(|h| h.source == "IndexerVIPExpiredCheck");
+    assert_eq!(
+        expired.map(|h| h.message.as_str()),
+        Some("Indexer VIP benefits have expired: NZBFinder")
+    );
+}
+
 #[test]
 fn the_history_clean_up_keeps_the_configured_days() {
     let now = Utc.with_ymd_and_hms(2026, 12, 2, 18, 0, 0).unwrap();

@@ -4,7 +4,7 @@
 
 use axum::body::{to_bytes, Body};
 use axum::extract::{Request, State};
-use axum::http::{header, Method, StatusCode};
+use axum::http::{header, Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
@@ -13,8 +13,166 @@ use unarr_core::Personality;
 use crate::bodies::{self, Refusal};
 use crate::error::ApiError;
 use crate::http::without_trailing_slash;
+use crate::query::{Binder, Params};
 use crate::routes::limits;
 use crate::state::AppState;
+
+/// The query parameters of the originals' actions that can fail to be read,
+/// for the handlers that do not refuse them themselves: the applications
+/// (by initial), the method, the path and `name:type` of each. A provider's
+/// `forceSave` and `forceTest` are apart ([`query_of`]).
+const QUERIES: &[(&str, Method, &str, &str)] = &[
+    ("S", Method::GET, "/calendar", "unmonitored:bool includeSeries:bool includeEpisodeFile:bool includeEpisodeImages:bool"),
+    ("S", Method::GET, "/config/naming/examples", "Id:int RenameEpisodes:bool ReplaceIllegalCharacters:bool ColonReplacementFormat:int MultiEpisodeStyle:int"),
+    ("S", Method::GET, "/episode", "seriesId:int? seasonNumber:int? episodeIds:int[] episodeFileId:int? includeSeries:bool includeEpisodeFile:bool includeImages:bool"),
+    ("S", Method::PUT, "/episode/monitor", "includeImages:bool"),
+    ("S", Method::GET, "/episodefile", "seriesId:int? episodeFileIds:int[]"),
+    ("S", Method::GET, "/history/series", "seriesId:int seasonNumber:int? eventType:event? includeSeries:bool includeEpisode:bool"),
+    ("S", Method::GET, "/history/since", "eventType:event? includeSeries:bool includeEpisode:bool"),
+    ("S", Method::GET, "/manualimport", "seriesId:int? seasonNumber:int? filterExistingFiles:bool"),
+    ("S", Method::GET, "/queue/details", "seriesId:int? episodeIds:int[] includeSeries:bool includeEpisode:bool"),
+    ("S", Method::GET, "/release", "seriesId:int? episodeId:int? seasonNumber:int?"),
+    ("S", Method::GET, "/rename", "seriesId:int seasonNumber:int?"),
+    ("S", Method::GET, "/series", "tvdbId:int? includeSeasonImages:bool"),
+    ("S", Method::GET, "/series/{id}", "includeSeasonImages:bool"),
+    ("S", Method::PUT, "/series/{id}", "moveFiles:bool"),
+    ("S", Method::DELETE, "/series/{id}", "deleteFiles:bool addImportListExclusion:bool"),
+    ("R", Method::GET, "/alttitle", "movieId:int? movieMetadataId:int?"),
+    ("R", Method::GET, "/blocklist/movie", "movieId:int"),
+    ("R", Method::GET, "/calendar", "unmonitored:bool"),
+    ("R", Method::GET, "/collection", "tmdbId:int?"),
+    ("R", Method::GET, "/config/naming/examples", "Id:int RenameMovies:bool ReplaceIllegalCharacters:bool"),
+    ("R", Method::GET, "/credit", "movieId:int? movieMetadataId:int?"),
+    ("R", Method::GET, "/extrafile", "movieId:int"),
+    ("R", Method::GET, "/history/movie", "movieId:int eventType:event? includeMovie:bool"),
+    ("R", Method::GET, "/history/since", "eventType:event? includeMovie:bool"),
+    ("R", Method::GET, "/importlist/movie", "includeRecommendations:bool includeTrending:bool includePopular:bool"),
+    ("R", Method::GET, "/manualimport", "movieId:int? filterExistingFiles:bool"),
+    ("R", Method::GET, "/movie", "tmdbId:int? excludeLocalCovers:bool languageId:int?"),
+    ("R", Method::PUT, "/movie/{id}", "moveFiles:bool"),
+    ("R", Method::DELETE, "/movie/{id}", "deleteFiles:bool addImportExclusion:bool"),
+    ("R", Method::GET, "/movie/lookup/tmdb", "tmdbId:int"),
+    ("R", Method::GET, "/moviefile", "movieId:int[] movieFileIds:int[]"),
+    ("R", Method::GET, "/queue/details", "movieId:int? includeMovie:bool"),
+    ("R", Method::GET, "/release", "movieId:int?"),
+    ("R", Method::GET, "/rename", "movieId:int[]"),
+    ("L", Method::GET, "/history/artist", "artistId:int"),
+    ("L", Method::GET, "/album", "artistId:int? albumIds:int[] includeAllArtistAlbums:bool"),
+    ("L", Method::DELETE, "/album/{id}", "deleteFiles:bool addImportListExclusion:bool"),
+    ("L", Method::PUT, "/artist/{id}", "moveFiles:bool"),
+    ("L", Method::DELETE, "/artist/{id}", "deleteFiles:bool addImportListExclusion:bool"),
+    ("L", Method::GET, "/calendar", "unmonitored:bool includeArtist:bool"),
+    ("L", Method::GET, "/config/naming/examples", "Id:int RenameTracks:bool ReplaceIllegalCharacters:bool ColonReplacementFormat:int IncludeArtistName:bool IncludeAlbumTitle:bool IncludeQuality:bool ReplaceSpaces:bool"),
+    ("L", Method::GET, "/manualimport", "artistId:int? filterExistingFiles:bool replaceExistingFiles:bool"),
+    ("L", Method::GET, "/queue/details", "artistId:int? albumIds:int[] includeArtist:bool includeAlbum:bool"),
+    ("L", Method::GET, "/release", "albumId:int? artistId:int?"),
+    ("L", Method::GET, "/rename", "artistId:int albumId:int?"),
+    ("L", Method::GET, "/retag", "artistId:int albumId:int?"),
+    ("L", Method::PUT, "/delayprofile/reorder/{id}", "afterId:int?"),
+    ("P", Method::GET, "/history/indexer", "indexerId:int eventType:event? limit:int?"),
+    ("P", Method::GET, "/history/since", "eventType:event?"),
+    ("P", Method::GET, "/indexerstats", "startDate:date? endDate:date?"),
+    ("P", Method::GET, "/search", "IndexerIds:int[] Categories:int[] Limit:int? Offset:int?"),
+    ("SR", Method::PUT, "/delayprofile/reorder/{id}", "after:int?"),
+    ("SRL", Method::DELETE, "/queue/{id}", "removeFromClient:bool blocklist:bool skipRedownload:bool changeCategory:bool"),
+    ("SRL", Method::DELETE, "/queue/bulk", "removeFromClient:bool blocklist:bool skipRedownload:bool changeCategory:bool"),
+    ("SRLP", Method::GET, "/filesystem", "includeFiles:bool allowFoldersWithoutTrailingSlashes:bool"),
+];
+
+/// `NewznabRequest`'s numbers.
+pub(crate) const NEWZNAB: &str = "tmdbid:int? limit:int? offset:int? minage:int? maxage:int? minsize:long? maxsize:long? rid:int? tvmazeid:int? traktid:int? tvdbid:int? doubanid:int? season:int? year:int?";
+
+const PROVIDERS: [&str; 7] = [
+    "applications",
+    "downloadclient",
+    "importlist",
+    "indexer",
+    "indexerproxy",
+    "metadata",
+    "notification",
+];
+
+/// The parameters to check for a request, if any.
+fn query_of(personality: Personality, method: &Method, path: &str) -> Option<&'static str> {
+    let app = match personality {
+        Personality::Sonarr => 'S',
+        Personality::Radarr => 'R',
+        Personality::Lidarr => 'L',
+        Personality::Prowlarr => 'P',
+    };
+    let path = match path.rsplit_once('/') {
+        Some((head, last)) if last.bytes().all(|b| b.is_ascii_digit()) => format!("{head}/{{id}}"),
+        _ => path.to_string(),
+    };
+    let row = QUERIES
+        .iter()
+        .find(|(apps, m, p, _)| apps.contains(app) && m == method && *p == path);
+    if let Some((.., parameters)) = row {
+        return Some(parameters);
+    }
+    let (provider, action) = path[1..].split_once('/').unwrap_or((&path[1..], ""));
+    match (method, action) {
+        _ if !PROVIDERS.contains(&provider) => None,
+        (&Method::POST, "") | (&Method::PUT, "{id}") => Some("forceSave:bool"),
+        (&Method::POST, "test") => Some("forceTest:bool"),
+        _ => None,
+    }
+}
+
+/// The names of the event of a history row, by number (`event?`).
+fn event_names(personality: Personality) -> &'static [&'static str] {
+    match personality {
+        Personality::Sonarr => &[
+            "unknown",
+            "grabbed",
+            "seriesFolderImported",
+            "downloadFolderImported",
+            "downloadFailed",
+            "episodeFileDeleted",
+            "episodeFileRenamed",
+            "downloadIgnored",
+        ],
+        // Two numbers are no longer used.
+        Personality::Radarr => &[
+            "unknown",
+            "grabbed",
+            "2",
+            "downloadFolderImported",
+            "downloadFailed",
+            "5",
+            "movieFileDeleted",
+            "movieFolderImported",
+            "movieFileRenamed",
+            "downloadIgnored",
+        ],
+        Personality::Lidarr => crate::routes::lidarr::activity::EVENT_TYPES,
+        Personality::Prowlarr => crate::routes::prowlarr::activity::EVENT_TYPES,
+    }
+}
+
+fn refused_query(personality: Personality, method: &Method, path: &str, uri: &Uri) -> Option<Response> {
+    uri.query()?;
+    let parameters = query_of(personality, method, path)?;
+    let params = Params::from_uri(uri);
+    let mut binder = Binder::new(&params, personality);
+    let naming = path == "/config/naming/examples";
+    binder.check(parameters, event_names(personality), naming || path == "/search");
+    let read = if naming {
+        binder.finish_as("application/problem+json; charset=utf-8")
+    } else {
+        binder.finish()
+    };
+    read.err().map(IntoResponse::into_response)
+}
+
+/// `RestController`: the id of a resource that is saved is the one its body
+/// carries, and the path's when that is missing or 0.
+pub(crate) fn resource_id(body: &Value, route_id: i64) -> i64 {
+    match body["id"].as_i64() {
+        Some(id) if id != 0 => id,
+        _ => route_id,
+    }
+}
 
 /// Whether the action reads no body, so that none is looked at.
 fn bodiless(method: &Method, path: &str) -> bool {
@@ -34,7 +192,9 @@ pub(crate) async fn read_body(State(state): State<AppState>, request: Request, n
     let method = request.method().clone();
     let path = request.uri().path();
     let path = without_trailing_slash(path.trim_start_matches(personality.api_prefix())).to_ascii_lowercase();
-    if let Some(answer) = refused_id(&method, &path) {
+    let refused =
+        refused_id(&method, &path).or_else(|| refused_query(personality, &method, &path, request.uri()));
+    if let Some(answer) = refused {
         return answer;
     }
     let json = request
@@ -148,6 +308,13 @@ fn refused_id(method: &Method, path: &str) -> Option<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resource_without_an_id_takes_the_paths() {
+        assert_eq!(resource_id(&json!({}), 7), 7);
+        assert_eq!(resource_id(&json!({"id": 0}), 7), 7);
+        assert_eq!(resource_id(&json!({"id": 3}), 7), 3);
+    }
 
     #[test]
     fn an_id_no_action_takes_is_refused() {

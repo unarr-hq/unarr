@@ -34,7 +34,7 @@ fn movies(state: &AppState) -> bool {
 }
 
 /// The settings' own rules, for the lists of this personality.
-fn validate_settings(state: &AppState, p: &Provider) -> Vec<ValidationFailure> {
+pub(crate) fn validate_settings(state: &AppState, p: &Provider) -> Vec<ValidationFailure> {
     if movies(state) {
         MovieImportLists::validate_settings(p)
     } else {

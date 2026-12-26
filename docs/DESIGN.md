@@ -942,7 +942,7 @@ been 20 MB since 20 November 2026 (section 21.11).
     daemon stops on SIGTERM, a missing `/dev/urandom` is an error rather than
     a weak key, and request spans log the path without the query string.
   - Rows whose series no longer exists are dropped by the importer with a
-    note, as unknown tags already were.
+    note. Tags that do not exist are kept: they decide which profiles apply.
   - Lists of ids travel to SQLite as one JSON array (`json_each`), not one
     parameter each, so long histories stay under the 32,766-parameter limit.
   - Resources are rendered on a blocking worker, not on the database thread:

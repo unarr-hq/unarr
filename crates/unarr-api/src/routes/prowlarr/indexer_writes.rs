@@ -361,7 +361,13 @@ pub async fn create(State(state): State<AppState>, request: Request) -> ApiResul
     state
         .applications()
         .spawn(move |a| async move { a.indexer_added(id, now).await });
-    Ok((StatusCode::CREATED, Json(resource)).into_response())
+    let location = format!("{}/api/v1/indexer/{id}", state.settings().url_base);
+    Ok((
+        StatusCode::CREATED,
+        [(axum::http::header::LOCATION, location)],
+        Json(resource),
+    )
+        .into_response())
 }
 
 /// `PUT /indexer/{id}`: 202 with the resource.

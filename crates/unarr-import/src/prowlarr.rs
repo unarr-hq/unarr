@@ -62,12 +62,13 @@ const HANDLED_TABLES: &[&str] = &[
     "sqlite_sequence",
 ];
 
-/// `ApplicationSyncLevel`, as the API spells it.
+/// `ApplicationSyncLevel`, as the API spells it. `ApplicationDefinition.Enable`
+/// takes a number it does not know as disabled.
 fn sync_level(v: i64) -> &'static str {
     match v {
-        0 => "disabled",
         1 => "addOnly",
-        _ => "fullSync",
+        2 => "fullSync",
+        _ => "disabled",
     }
 }
 
@@ -88,7 +89,7 @@ fn read_providers(legacy: &rusqlite::Connection) -> anyhow::Result<Vec<Provider>
         // `ApplicationDefinition.Enable`: an application syncs unless its
         // level is Disabled.
         let level = r.or("SyncLevel", 2)?;
-        let attributes = json!({ "syncLevel": sync_level(level), "enable": level != 0 });
+        let attributes = json!({ "syncLevel": sync_level(level), "enable": matches!(level, 1 | 2) });
         provider(r, ProviderKind::Application, attributes)
     })?);
     providers.extend(read_table(legacy, "IndexerProxies", |r| {
@@ -470,6 +471,16 @@ mod tests {
         assert!(history.0[0].date.starts_with("2026-12-01T19:22:25."));
         // A second import into the same database is refused.
         assert!(import(&fixture(), &db).is_err());
+    }
+
+    /// `ApplicationDefinition.Enable`: an application is synced at the two
+    /// levels that say so, not at a number nobody knows.
+    #[test]
+    fn an_unknown_sync_level_is_disabled() {
+        assert_eq!(
+            [0, 1, 2, 9].map(sync_level),
+            ["disabled", "addOnly", "fullSync", "disabled"]
+        );
     }
 
     #[test]

@@ -854,12 +854,15 @@ async fn file_resources_by_ids(state: &AppState, ids: Vec<i64>) -> ApiResult<Vec
     Ok(file_resources(&ctx, &files))
 }
 
-/// `PUT /moviefile/{id}`: the file the body names (not the path's id, as
-/// in the original) gets the body's quality, languages, edition and
+/// `PUT /moviefile/{id}`: the file gets the body's quality, languages, edition and
 /// flags outright, its release group and scene name when given.
-pub async fn file_update(State(state): State<AppState>, Json(body): Json<Value>) -> ApiResult<Response> {
+pub async fn file_update(
+    State(state): State<AppState>,
+    Path(route_id): Path<i64>,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
     check_files(std::slice::from_ref(&body))?;
-    let id = body["id"].as_i64().unwrap_or(0);
+    let id = crate::binding::resource_id(&body, route_id);
     let body2 = body.clone();
     let found = state
         .db()

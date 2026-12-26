@@ -4,12 +4,13 @@
 //! specification may fail.
 
 use crate::sync::Recover;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::Value;
 
 use crate::model::{CustomFormat, QualityModel, ReleaseType};
+use crate::parser::dotnet::{translate, Options, Unread};
 use crate::quality::{Quality, QualitySource};
 
 /// What a specification can look at.
@@ -285,20 +286,33 @@ pub fn release_idle(max_idle: std::time::Duration) -> usize {
     released
 }
 
-/// A specification's pattern, written for .NET. The error is what a client
-/// gets that saves one it cannot compile.
+/// What .NET says of a specification's pattern when it refuses it: a client
+/// that saves one gets an error.
+pub fn refusal(pattern: &str) -> Option<String> {
+    match translate(pattern, Options::IGNORE_CASE) {
+        Err(Unread::Refused(message)) => Some(message),
+        _ => None,
+    }
+}
+
+/// A specification's pattern, written for .NET.
 pub fn compile(pattern: &str) -> Result<fancy_regex::Regex, String> {
+    let pattern = translate(pattern, Options::IGNORE_CASE).map_err(|e| e.to_string())?;
     // Seek, as for the parser's patterns (`parser::netregex`): the
     // conditions with lookarounds, a tenth of a library's, took two thirds
     // of the matching time, mostly to reject titles they cannot match.
-    fancy_regex::RegexBuilder::new(&crate::parser::netregex::from_dotnet(pattern))
-        .case_insensitive(true)
+    fancy_regex::RegexBuilder::new(&pattern)
         .seek(true)
+        // .NET has no limit; this is that of the parser's patterns.
+        .backtrack_limit(10_000_000)
         .build()
         .map_err(|e| e.to_string())
 }
 
+/// The regex of a stored pattern; `None`, said once, when .NET refuses it or
+/// the engine cannot do what it asks: it then matches nothing.
 fn compiled(pattern: &str) -> Option<Arc<fancy_regex::Regex>> {
+    static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
     let cache = pattern_cache();
     *last_used().lock().recover() = Some(std::time::Instant::now());
     if let Some(hit) = cache.lock().recover().get(pattern) {
@@ -307,7 +321,9 @@ fn compiled(pattern: &str) -> Option<Arc<fancy_regex::Regex>> {
     let built = match compile(pattern) {
         Ok(re) => Some(Arc::new(re)),
         Err(e) => {
-            tracing::warn!(pattern, error = %e, "custom format regex rejected");
+            if SAID.lock().recover().insert(pattern.to_string()) {
+                tracing::warn!(pattern, error = %e, "a custom format's regular expression matches nothing");
+            }
             None
         }
     };
@@ -450,6 +466,18 @@ mod tests {
             include_when_renaming: false,
             specifications: specs.into(),
         }
+    }
+
+    #[test]
+    fn a_stored_pattern_that_cannot_be_read_matches_nothing() {
+        for pattern in ["a++b", r"(?<-o>a)", "(?:a{1000}){1000}"] {
+            assert!(compiled(pattern).is_none(), "{pattern}");
+        }
+        assert!(refusal("a++b").is_some());
+        assert!(refusal("(?:a{1000}){1000}").is_none());
+        // 2^20 ways to read the run before the second alternative.
+        let slow = compiled("^(?:.*?(?=a)(?:(?=a)a|a)+c|.*end)").unwrap();
+        assert!(slow.is_match(&format!("{}.end.", "a".repeat(20))).unwrap());
     }
 
     #[test]

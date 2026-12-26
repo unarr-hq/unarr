@@ -381,11 +381,10 @@ pub async fn add(State(state): State<AppState>, Json(body): Json<Value>) -> ApiR
         .into_response())
 }
 
-/// `PUT /series/{id}[?moveFiles=true]`: the id the body carries is the
-/// one updated, as the originals read it.
+/// `PUT /series/{id}[?moveFiles=true]`.
 pub async fn update(
     State(state): State<AppState>,
-    Path(_route_id): Path<i64>,
+    Path(route_id): Path<i64>,
     uri: Uri,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
@@ -395,7 +394,7 @@ pub async fn update(
         ));
     }
     let move_files = Params::from_uri(&uri).bool("moveFiles", false);
-    let id = body.get("id").and_then(Value::as_i64).unwrap_or(0);
+    let id = crate::binding::resource_id(&body, route_id);
     let edit = SeriesEdit {
         id,
         tvdb_id: body.get("tvdbId").and_then(Value::as_i64).unwrap_or(0),
@@ -685,7 +684,7 @@ pub async fn episode_update(
     Path(id): Path<i64>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
-    let id = body.get("id").and_then(Value::as_i64).unwrap_or(id);
+    let id = crate::binding::resource_id(&body, id);
     let monitored = body.get("monitored").and_then(Value::as_bool).unwrap_or(false);
     let out = state
         .db()
@@ -816,7 +815,7 @@ pub async fn filesystem(State(_state): State<AppState>, uri: Uri) -> ApiResult<J
     let path = p.get("path").map(str::to_string).unwrap_or_default();
     let include_files = p.bool("includeFiles", false);
     let allow_without_slash = p.bool("allowFoldersWithoutTrailingSlashes", false);
-    let out = crate::blocking::run(move || listing(&path, include_files, allow_without_slash)).await??;
+    let out = crate::blocking::run(move || listing(&path, include_files, allow_without_slash)).await?;
     Ok(Json(out))
 }
 
@@ -831,94 +830,91 @@ fn modified(meta: &std::fs::Metadata) -> String {
         .unwrap_or_default()
 }
 
-fn listing(path: &str, include_files: bool, allow_without_slash: bool) -> anyhow::Result<Value> {
-    if path.trim().is_empty() || path == "/" {
-        return Ok(entries("/", Some("/"), None, include_files));
-    }
-    let folder = if path.ends_with('/') || allow_without_slash {
-        path.to_string()
+/// `FileSystemLookupService.LookupContents`: a folder with its trailing
+/// slash, or the folder of what is being typed.
+fn listing(path: &str, include_files: bool, allow_without_slash: bool) -> Value {
+    let path = if path.trim().is_empty() { "/" } else { path };
+    let whole = allow_without_slash && path.starts_with('/') && std::path::Path::new(path).is_dir();
+    let folder = if whole {
+        path
     } else {
-        // Not a folder until the trailing slash: the folder it is in.
-        match path.rfind('/') {
-            Some(i) => path[..=i].to_string(),
-            None => "/".to_string(),
-        }
+        &path[..path.rfind('/').map_or(0, |i| i + 1)]
     };
+    let mut out = json!({ "directories": [], "files": [] });
+    if !folder.starts_with('/') {
+        return out;
+    }
     let trimmed = folder.trim_end_matches('/');
-    let parent = match trimmed.rfind('/') {
-        Some(0) | None => "/".to_string(),
-        Some(i) => format!("{}/", &trimmed[..i]),
-    };
-    if !std::path::Path::new(&folder).is_dir() {
-        return Ok(json!({ "parent": parent, "directories": [], "files": [] }));
+    // The root has no parent, and the originals leave a null out.
+    if let Some(i) = trimmed.rfind('/') {
+        out["parent"] = json!(format!("{}/", trimmed[..i].trim_end_matches('/')));
     }
-    Ok(entries(&folder, None, Some(parent), include_files))
-}
-
-fn entries(folder: &str, root: Option<&str>, parent: Option<String>, include_files: bool) -> Value {
-    let base = if folder.ends_with('/') {
-        folder.to_string()
-    } else {
-        format!("{folder}/")
+    let Ok(read) = std::fs::read_dir(folder) else {
+        return out;
     };
+    let mut items: Vec<_> = read
+        .flatten()
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .collect();
+    items.sort_by(|a, b| unarr_core::collation::compare(&a.0, &b.0));
     let mut directories = Vec::new();
     let mut files = Vec::new();
-    if let Ok(read) = std::fs::read_dir(&base) {
-        let mut items: Vec<_> = read.flatten().collect();
-        items.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
-        for e in items {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let Ok(meta) = e.metadata() else { continue };
-            if meta.is_dir() {
-                if name.starts_with('.') || (root.is_some() && is_system_folder(&name)) {
-                    continue;
-                }
+    for (name, path) in items {
+        // A link has its own date, and is the folder or the file it leads to:
+        // a file when it leads nowhere.
+        let Ok(own) = path.symlink_metadata() else {
+            continue;
+        };
+        let meta = std::fs::metadata(&path).unwrap_or_else(|_| own.clone());
+        if meta.is_dir() {
+            if !HIDDEN_FOLDERS.contains(&name.to_lowercase().as_str()) {
                 directories.push(json!({
                     "type": "folder",
                     "name": name,
-                    "path": format!("{base}{name}/"),
+                    "path": format!("{trimmed}/{name}/"),
                     "size": 0,
-                    "lastModified": modified(&meta),
-                }));
-            } else if include_files && meta.is_file() {
-                files.push(json!({
-                    "type": "file",
-                    "name": name,
-                    "path": format!("{base}{name}"),
-                    "extension": unarr_core::mediafiles::extension(&name),
-                    "size": meta.len(),
-                    "lastModified": modified(&meta),
+                    "lastModified": modified(&own),
                 }));
             }
+        } else if include_files && (meta.is_file() || meta.is_symlink()) {
+            files.push(json!({
+                "type": "file",
+                "name": name,
+                "path": format!("{trimmed}/{name}"),
+                "extension": unarr_core::mediafiles::extension(&name),
+                "size": meta.len(),
+                "lastModified": modified(&own),
+            }));
         }
     }
-    let mut out = json!({ "directories": directories, "files": files });
-    // The root has no parent, and the originals leave a null out.
-    if let Some(parent) = parent {
-        out["parent"] = json!(parent);
-    }
+    out["directories"] = json!(directories);
+    out["files"] = json!(files);
     out
 }
 
-/// The root folders the originals hide in the browser on Linux.
-fn is_system_folder(name: &str) -> bool {
-    matches!(
-        name,
-        "proc"
-            | "sys"
-            | "dev"
-            | "run"
-            | "boot"
-            | "lost+found"
-            | "snap"
-            | "etc"
-            | "bin"
-            | "sbin"
-            | "lib"
-            | "lib64"
-            | "usr"
-    )
-}
+/// The folders the originals leave out of the browser, wherever they are.
+const HIDDEN_FOLDERS: [&str; 20] = [
+    "boot",
+    "bootmgr",
+    "cache",
+    "msocache",
+    "recovery",
+    "$recycle.bin",
+    "recycler",
+    "system volume information",
+    "temporary internet files",
+    "windows",
+    ".fseventd",
+    ".spotlight",
+    ".trashes",
+    ".vol",
+    "cachedmessages",
+    "caches",
+    "trash",
+    ".@__thumb",
+    "@eadir",
+    "#recycle",
+];
 
 /// `GET /filesystem/type?path=`.
 pub async fn filesystem_type(uri: Uri) -> ApiResult<Json<Value>> {

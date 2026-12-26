@@ -692,6 +692,18 @@ fn html_entity(name: &str) -> Option<char> {
     })
 }
 
+/// `int.Parse` of an attribute: blank is none, and what is no whole number
+/// loses the item.
+fn whole(item: Node<'_, '_>, ns: &str, name: &str) -> Result<Option<i64>, IndexerError> {
+    let Some(text) = attr(item, ns, name).filter(|v| !v.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let number = text.trim().parse::<i32>();
+    number
+        .map(|n| Some(n.into()))
+        .map_err(|e| IndexerError::Feed(format!("{name} '{text}': {e}")))
+}
+
 fn parse_item(
     item: Node<'_, '_>,
     kind: IndexerKind,
@@ -734,7 +746,7 @@ fn parse_item(
     let info_url = parse_url(comments.map(|c| c.trim_end_matches("#comments")), request_url);
     let comment_url = parse_url(comments, request_url);
     let size = attr(item, ns, "size")
-        .and_then(|s| s.parse::<i64>().ok())
+        .and_then(|s| s.trim().parse::<i64>().ok())
         .unwrap_or_else(|| enclosure.as_ref().map(|e| e.length).unwrap_or(0));
     let languages = parse_languages(item, kind, ns, personality);
     let tvdb_id = attr(item, ns, "tvdbid").and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -806,12 +818,14 @@ fn parse_item(
                     release.info_hash = Some(hash);
                 }
             }
-            release.seeders = attr(item, ns, "seeders").and_then(|v| v.parse().ok());
-            release.peers = attr(item, ns, "peers").and_then(|v| v.parse().ok()).or_else(|| {
-                let s: Option<i64> = attr(item, ns, "seeders").and_then(|v| v.parse().ok());
-                let l: Option<i64> = attr(item, ns, "leechers").and_then(|v| v.parse().ok());
-                Some(s? + l?)
-            });
+            release.seeders = whole(item, ns, "seeders")?;
+            release.peers = match whole(item, ns, "peers")? {
+                Some(peers) => Some(peers),
+                None => release
+                    .seeders
+                    .zip(whole(item, ns, "leechers")?)
+                    .map(|(s, l)| s + l),
+            };
             let factor =
                 |name: &str| -> f64 { attr(item, ns, name).and_then(|v| v.parse().ok()).unwrap_or(1.0) };
             let down = factor("downloadvolumefactor");
@@ -903,6 +917,38 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         ))
         .unwrap()
+    }
+
+    /// `int.Parse` throws on a number it cannot read, which loses the item;
+    /// the size is trimmed.
+    #[test]
+    fn an_item_whose_seeders_or_peers_are_no_number_is_left_out() {
+        let read = |attributes: &str| {
+            let feed = format!(
+                r#"<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><item>
+                <title>The.Pitt.S01E01.1080p.WEB-DL-GRP</title><guid>g</guid><pubDate>Fri, 10 Jan 2025 03:12:00 +0000</pubDate>
+                <enclosure url="http://127.0.0.1/a.torrent" length="1" type="application/x-bittorrent"/>
+                <torznab:attr name="size" value=" 1234567 "/>{attributes}</item></channel></rss>"#
+            );
+            parse_feed(
+                &feed,
+                IndexerKind::Torznab,
+                "http://127.0.0.1/api",
+                Personality::Sonarr,
+            )
+            .unwrap()
+        };
+        let good = read(
+            r#"<torznab:attr name="seeders" value=" 4 "/><torznab:attr name="leechers" value="3"/><torznab:attr name="peers" value=""/>"#,
+        );
+        assert_eq!(good[0].size, 1_234_567);
+        assert_eq!((good[0].seeders, good[0].peers), (Some(4), Some(7)));
+        for bad in ["many", "1.5", "99999999999"] {
+            for name in ["seeders", "peers"] {
+                let releases = read(&format!(r#"<torznab:attr name="{name}" value="{bad}"/>"#));
+                assert!(releases.is_empty(), "{name} {bad}");
+            }
+        }
     }
 
     #[test]

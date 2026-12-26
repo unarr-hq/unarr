@@ -17,9 +17,10 @@ use unarr_core::prowlarr::release::{self, Protocol, Release};
 use unarr_core::prowlarr::search::{parse_source, Criteria, NewznabRequest};
 use unarr_core::prowlarr::service::{DownloadError, Downloaded, NabIndexer};
 use unarr_core::prowlarr::xml;
-use unarr_core::store;
+use unarr_core::{store, Personality};
 
 use crate::error::{ApiError, ApiResult};
+use crate::query::{Binder, Params};
 use crate::routes::prowlarr::indexers::not_found;
 use crate::state::AppState;
 
@@ -78,7 +79,7 @@ fn with_retry_after(mut response: Response, seconds: i64) -> Response {
 
 /// The request's pairs, decoded, in order.
 fn pairs(uri: &axum::http::Uri) -> Vec<(String, String)> {
-    crate::query::Params::from_uri(uri).pairs().to_vec()
+    Params::from_uri(uri).pairs().to_vec()
 }
 
 /// What `GetSource`, `GetHostName` and `GetServerUrl` read of a request.
@@ -312,7 +313,11 @@ pub async fn served(
         return Err(ApiError::NotFound);
     };
     let caller = Caller::from_request(&state, &request);
-    let mut nz = NewznabRequest::from_pairs(&pairs(request.uri()));
+    let params = Params::from_uri(request.uri());
+    let mut binder = Binder::new(&params, Personality::Prowlarr);
+    binder.check(crate::binding::NEWZNAB, &[], true);
+    binder.finish_as("application/problem+json; charset=utf-8")?;
+    let mut nz = NewznabRequest::from_pairs(params.pairs());
     nz.source = caller.source.clone();
     nz.server = caller.server.clone();
     let Some(t) = nz.t.clone().filter(|t| !t.trim().is_empty()) else {

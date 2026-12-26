@@ -2,6 +2,7 @@
 //! and `LanguageParser`, checked against their test vectors
 //! (`tests/vectors/parser/`, extracted by `scripts/port-vectors.py`).
 
+pub mod dotnet;
 pub mod language;
 pub mod media_extensions;
 pub mod netregex;

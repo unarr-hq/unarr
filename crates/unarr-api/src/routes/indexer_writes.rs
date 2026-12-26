@@ -245,7 +245,12 @@ pub async fn create(State(state): State<AppState>, uri: Uri, Json(body): Json<Va
         .await?;
     let resource = provider_resource(state.personality(), &stored);
     broadcast(&state, "created", resource.clone());
-    let location = format!("{}/api/v3/indexer/{}", state.settings().url_base, stored.id);
+    let location = format!(
+        "{}{}/indexer/{}",
+        state.settings().url_base,
+        state.personality().api_prefix(),
+        stored.id
+    );
     Ok((
         StatusCode::CREATED,
         [(header::LOCATION, location)],

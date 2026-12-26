@@ -10,6 +10,7 @@ use axum::extract::State;
 use axum::http::Uri;
 use axum::Json;
 use serde_json::{json, Map, Value};
+use unarr_core::model::ProviderKind;
 use unarr_core::movies::model::MovieMetadata;
 use unarr_core::movies::naming as movie_naming;
 use unarr_core::movies::store as movies;
@@ -17,6 +18,7 @@ use unarr_core::store;
 
 use crate::error::ApiResult;
 use crate::query::Params;
+use crate::routes::importlist_writes::validate_settings;
 use crate::state::AppState;
 
 use super::catalog::language_resource;
@@ -39,15 +41,28 @@ pub async fn list(State(state): State<AppState>, uri: Uri) -> ApiResult<Json<Vec
             tracing::debug!("{flag} is not served: Unarr asks the metadata server for no such list");
         }
     }
-    let (rows, lists, excluded, in_library, naming, translations) = state
+    // `ImportListFactory.Enabled`: in use, with settings that validate and
+    // not left alone after failures.
+    let now = state.now();
+    let (all, statuses) = state
         .db()
         .call(|conn| {
-            let lists: Vec<i64> =
-                store::providers::list_providers(conn, unarr_core::model::ProviderKind::ImportList)?
-                    .iter()
-                    .filter(|p| p.attributes["enabled"].as_bool().unwrap_or(false))
-                    .map(|p| p.id)
-                    .collect();
+            Ok((
+                store::providers::list_providers(conn, ProviderKind::ImportList)?,
+                store::provider_status::provider_statuses(conn, ProviderKind::ImportList)?,
+            ))
+        })
+        .await?;
+    let lists: Vec<i64> = all
+        .iter()
+        .filter(|p| p.attributes["enabled"].as_bool().unwrap_or(false))
+        .filter(|p| validate_settings(&state, p).iter().all(|f| f.is_warning))
+        .filter(|p| !statuses.iter().any(|(id, s)| *id == p.id && s.is_disabled(now)))
+        .map(|p| p.id)
+        .collect();
+    let (rows, excluded, in_library, naming, translations) = state
+        .db()
+        .call(move |conn| {
             let rows = movies::list_movies_for(conn, &lists)?;
             let excluded: Vec<i64> = movies::list_import_exclusions(conn)?
                 .iter()
@@ -59,10 +74,9 @@ pub async fn list(State(state): State<AppState>, uri: Uri) -> ApiResult<Json<Vec
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(1);
             let translations = movies::translations_in(conn, language)?;
-            Ok((rows, lists, excluded, in_library, naming, translations))
+            Ok((rows, excluded, in_library, naming, translations))
         })
         .await?;
-    let _ = lists;
     let mut out: Vec<Value> = Vec::new();
     let mut seen: Vec<i64> = Vec::new();
     for row in &rows {
