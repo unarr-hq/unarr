@@ -417,6 +417,7 @@ started on request from the Actions tab with the PR's number
 `PORTING.md`, section 10. Inputs: `recordings` (`recyclarr`, or `none`;
 `transmission` and `sabnzbd` are named but left to a session),
 `http_audit`, `compare` (`none`, `real`, `scaled`, `both`), `replays`,
+`unusual` (`make compare-unusual-new`, docs/development.md; on by default),
 `old_pin_request` and `old_pin_wait` (a golden that differs by timing).
 
 | Job | Permissions | What it does |

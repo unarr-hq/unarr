@@ -16,12 +16,13 @@
 //!   iterations are kept, which covers any release name seen in the wild.
 //!
 //! What .NET reads otherwise than the engine is written out before either
-//! ([`from_dotnet`]): a `[` within a class is a character, for one.
+//! ([`super::dotnet`]): a `[` within a class is a character, for one.
 //!
-//! `\uXXXX` escapes are converted and numbered groups follow the .NET rule
+//! Numbered groups follow the .NET rule
 //! (unnamed groups first, then named), so `$1` in a replacement means what
 //! it meant.
 
+use super::dotnet::{with_names, Options};
 use crate::sync::Recover;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -598,215 +599,6 @@ fn render(nodes: &[Node], out: &mut String) {
     }
 }
 
-/// The .NET named blocks (`\p{IsCyrillic}`), which fancy-regex does not
-/// know, as ranges.
-const BLOCKS: &[(&str, &str)] = &[
-    ("IsBasicLatin", "\\x{0000}-\\x{007F}"),
-    ("IsLatin-1Supplement", "\\x{0080}-\\x{00FF}"),
-    ("IsLatinExtended-A", "\\x{0100}-\\x{017F}"),
-    ("IsLatinExtended-B", "\\x{0180}-\\x{024F}"),
-    ("IsGreek", "\\x{0370}-\\x{03FF}"),
-    ("IsGreekandCoptic", "\\x{0370}-\\x{03FF}"),
-    ("IsCyrillic", "\\x{0400}-\\x{04FF}"),
-    ("IsCyrillicSupplement", "\\x{0500}-\\x{052F}"),
-    ("IsArmenian", "\\x{0530}-\\x{058F}"),
-    ("IsHebrew", "\\x{0590}-\\x{05FF}"),
-    ("IsArabic", "\\x{0600}-\\x{06FF}"),
-    ("IsThai", "\\x{0E00}-\\x{0E7F}"),
-    ("IsHangulJamo", "\\x{1100}-\\x{11FF}"),
-    ("IsHiragana", "\\x{3040}-\\x{309F}"),
-    ("IsKatakana", "\\x{30A0}-\\x{30FF}"),
-    ("IsCJKSymbolsandPunctuation", "\\x{3000}-\\x{303F}"),
-    ("IsCJKUnifiedIdeographsExtensionA", "\\x{3400}-\\x{4DBF}"),
-    ("IsCJKUnifiedIdeographs", "\\x{4E00}-\\x{9FFF}"),
-    ("IsHangulSyllables", "\\x{AC00}-\\x{D7AF}"),
-    ("IsCJKCompatibilityIdeographs", "\\x{F900}-\\x{FAFF}"),
-    ("IsHalfwidthandFullwidthForms", "\\x{FF00}-\\x{FFEF}"),
-];
-
-/// The class of a named block whose `\p` or `\P` is before `i`, and where its
-/// name ends; `None` for any other category.
-fn block(chars: &[char], i: usize) -> Option<(String, usize)> {
-    let name = chars[i..].strip_prefix(&['{'])?;
-    let end = name.iter().position(|&c| c == '}')?;
-    let name: String = name[..end].iter().collect();
-    let (_, range) = BLOCKS.iter().find(|(block, _)| *block == name)?;
-    let negate = if chars[i - 1] == 'P' { "^" } else { "" };
-    Some((format!("[{negate}{range}]"), i + end + 2))
-}
-
-/// `pattern` with what .NET reads otherwise than the engine spelled so that
-/// both read the same: the character classes (see [`class_from_dotnet`]),
-/// the named blocks, `\<` and `\>`, which are the characters and not the
-/// edges of a word, and `{,3}`, which is text and not a quantifier.
-///
-/// Every pattern a user writes for the originals needs this: a custom
-/// format's `[([]dual[])]` is refused by the engine as it stands.
-pub fn from_dotnet(pattern: &str) -> String {
-    let chars: Vec<char> = pattern.chars().collect();
-    let mut out = String::with_capacity(pattern.len() + 8);
-    let mut i = 0;
-    while let Some(&c) = chars.get(i) {
-        match (c, chars.get(i + 1)) {
-            ('\\', Some(edge @ ('<' | '>'))) => {
-                out.push(*edge);
-                i += 2;
-            }
-            ('\\', Some(escaped)) => {
-                let named = matches!(escaped, 'p' | 'P').then(|| block(&chars, i + 2));
-                if let Some((class, end)) = named.flatten() {
-                    out.push_str(&class);
-                    i = end;
-                    continue;
-                }
-                out.push(c);
-                out.push(*escaped);
-                i += 2;
-            }
-            ('{', Some(',')) => {
-                out.push_str("\\{");
-                i += 1;
-            }
-            ('[', _) => match class_from_dotnet(&chars, i) {
-                Some((class, end)) => {
-                    out.push_str(&class);
-                    i = end;
-                }
-                // Without its closing bracket: both refuse the pattern.
-                None => {
-                    out.extend(&chars[i..]);
-                    break;
-                }
-            },
-            _ => {
-                out.push(c);
-                i += 1;
-            }
-        }
-    }
-    out
-}
-
-/// The class that opens at `start`, for the engine, and where it ends, as
-/// .NET scans one (`RegexParser.ScanCharClass`): `[`, `&&`, `~~` and a `-`
-/// that makes no range are characters, where the engine sees a nested class
-/// or a set operation, and `[a-z-[aeiou]]` takes the inner class away.
-/// `None` when the class does not close.
-fn class_from_dotnet(chars: &[char], start: usize) -> Option<(String, usize)> {
-    let mut i = start + 1;
-    let mut class = String::from("[");
-    if chars.get(i) == Some(&'^') {
-        class.push('^');
-        i += 1;
-    }
-    let mut taken_away = None;
-    let mut first = true;
-    loop {
-        match (*chars.get(i)?, chars.get(i + 1)) {
-            (']', _) if !first => {
-                class.push(']');
-                let class = match taken_away {
-                    Some(inner) => format!("[{class}--{inner}]"),
-                    None => class,
-                };
-                return Some((class, i + 1));
-            }
-            ('-', Some('[')) if !first => {
-                let (inner, end) = class_from_dotnet(chars, i + 1)?;
-                taken_away = Some(inner);
-                i = end;
-            }
-            _ => {
-                let starts_a_range = class_item(chars, &mut i, &mut class)?;
-                let range = chars.get(i) == Some(&'-') && !matches!(chars.get(i + 1), Some(']' | '['));
-                if starts_a_range && range {
-                    class.push('-');
-                    i += 1;
-                    class_item(chars, &mut i, &mut class)?;
-                }
-            }
-        }
-        first = false;
-    }
-}
-
-/// One character or escape of a class, from `i` on, for the engine; whether
-/// a range can start with it, which `\w` and, in .NET, `\-` cannot.
-fn class_item(chars: &[char], i: &mut usize, class: &mut String) -> Option<bool> {
-    let c = *chars.get(*i)?;
-    *i += 1;
-    if c != '\\' {
-        if matches!(c, '[' | ']' | '&' | '~' | '-') {
-            class.push('\\');
-        }
-        class.push(c);
-        return Some(true);
-    }
-    let escaped = *chars.get(*i)?;
-    *i += 1;
-    if matches!(escaped, 'p' | 'P') {
-        if let Some((block, end)) = block(chars, *i) {
-            class.push_str(&block);
-            *i = end;
-            return Some(false);
-        }
-    }
-    if !matches!(escaped, '<' | '>') {
-        class.push('\\');
-    }
-    class.push(escaped);
-    if matches!(escaped, 'p' | 'P') {
-        while let Some(&c) = chars.get(*i) {
-            class.push(c);
-            *i += 1;
-            if c == '}' {
-                break;
-            }
-        }
-    }
-    // The digits of `\x41` and `\u0041` belong to the character.
-    let digits = match escaped {
-        'x' => 2,
-        'u' => 4,
-        _ => 0,
-    };
-    for _ in 0..digits {
-        class.push(*chars.get(*i)?);
-        *i += 1;
-    }
-    Some(!matches!(
-        escaped,
-        'w' | 'W' | 'd' | 'D' | 's' | 'S' | 'p' | 'P' | '-'
-    ))
-}
-
-/// `\uXXXX` to `\x{XXXX}`.
-fn convert_unicode_escapes(pattern: &str) -> String {
-    let mut out = String::with_capacity(pattern.len());
-    let chars: Vec<char> = pattern.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '\\'
-            && i + 6 <= chars.len()
-            && chars[i + 1] == 'u'
-            && chars[i + 2..i + 6].iter().all(|c| c.is_ascii_hexdigit())
-        {
-            out.push_str("\\x{");
-            out.extend(&chars[i + 2..i + 6]);
-            out.push('}');
-            i += 6;
-        } else if chars[i] == '\\' && i + 1 < chars.len() {
-            out.push(chars[i]);
-            out.push(chars[i + 1]);
-            i += 2;
-        } else {
-            out.push(chars[i]);
-            i += 1;
-        }
-    }
-    out
-}
-
 /// Rename duplicate group names and record .NET numbering.
 fn rename_groups(pattern: &str) -> (String, HashMap<String, Vec<usize>>, Vec<usize>) {
     let chars: Vec<char> = pattern.chars().collect();
@@ -956,7 +748,7 @@ impl NetRegex {
     /// on a group `(?(o)...)`): no duplicate names and no repeated
     /// captures, groups still numbered the .NET way.
     pub fn verbatim(pattern: &str) -> Result<NetRegex, String> {
-        let full = convert_unicode_escapes(&from_dotnet(pattern));
+        let full = with_names(pattern, Options::default()).map_err(|e| e.to_string())?;
         let re = compile(&full)?;
         let mut names: HashMap<String, Vec<usize>> = HashMap::new();
         let mut unnamed = Vec::new();
@@ -991,7 +783,11 @@ impl NetRegex {
         pattern: &str,
         ignore_case: bool,
     ) -> Result<(String, HashMap<String, Vec<usize>>, Vec<usize>), String> {
-        let converted = convert_unicode_escapes(&from_dotnet(pattern));
+        let options = Options {
+            ignore_case,
+            ..Options::default()
+        };
+        let converted = with_names(pattern, options).map_err(|e| e.to_string())?;
         let mut scanner = Scanner {
             chars: converted.chars().collect(),
             pos: 0,
@@ -1000,13 +796,7 @@ impl NetRegex {
         let nodes = scanner.parse(0)?;
         let mut unrolled = String::new();
         render(&nodes, &mut unrolled);
-        let (renamed, names, numbered) = rename_groups(&unrolled);
-        let full = if ignore_case {
-            format!("(?i){renamed}")
-        } else {
-            renamed
-        };
-        Ok((full, names, numbered))
+        Ok(rename_groups(&unrolled))
     }
 
     /// The automaton that matches `text`: the twin for a text the twin
@@ -1360,7 +1150,12 @@ mod tests {
             r"^(?<title>.+?)[-_. ]S(\d{2,4})\p{L}{1,3}\\",
             r"(?i:a|b)[^\W_]+[a-z0-9]{2}",
         ] {
-            assert_eq!(from_dotnet(pattern).replace(r"\-", "-"), pattern);
+            assert_eq!(
+                with_names(pattern, Options::default())
+                    .unwrap()
+                    .replace(r"\-", "-"),
+                pattern
+            );
         }
     }
 

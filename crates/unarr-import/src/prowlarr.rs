@@ -24,7 +24,8 @@ use unarr_core::store::prowlarr::{
 use unarr_core::{time, Db};
 
 use crate::legacy::{
-    provider_row as provider, read_statuses, read_table, skipped_tables, ImportReport, Legacy,
+    provider_row as provider, read_library, read_statuses, read_table, skipped_tables, write_row,
+    ImportReport, Legacy,
 };
 use crate::shared::SharedTables;
 
@@ -61,12 +62,13 @@ pub(crate) const HANDLED_TABLES: &[&str] = &[
     "sqlite_sequence",
 ];
 
-/// `ApplicationSyncLevel`, as the API spells it.
+/// `ApplicationSyncLevel`, as the API spells it. `ApplicationDefinition.Enable`
+/// takes a number it does not know as disabled.
 fn sync_level(v: i64) -> &'static str {
     match v {
-        0 => "disabled",
         1 => "addOnly",
-        _ => "fullSync",
+        2 => "fullSync",
+        _ => "disabled",
     }
 }
 
@@ -87,7 +89,7 @@ fn read_providers(legacy: &Legacy) -> anyhow::Result<Vec<Provider>> {
         // `ApplicationDefinition.Enable`: an application syncs unless its
         // level is Disabled.
         let level = r.or("SyncLevel", 2)?;
-        let attributes = json!({ "syncLevel": sync_level(level), "enable": level != 0 });
+        let attributes = json!({ "syncLevel": sync_level(level), "enable": matches!(level, 1 | 2) });
         provider(r, ProviderKind::Application, attributes)
     })?);
     providers.extend(read_table(legacy, "IndexerProxies", |r| {
@@ -214,7 +216,7 @@ pub(crate) fn import_from(legacy: Legacy, db: &Db) -> anyhow::Result<ImportRepor
             last_updated: r.timestamp("LastUpdated")?,
         })
     })?;
-    let history = read_table(&legacy, "History", |r| {
+    let history = read_library(&legacy, "History", |r| {
         let id: i64 = r.req("Id")?;
         let date: String = r.req("Date")?;
         let data: BTreeMap<String, String> = match r.json_opt("Data")? {
@@ -289,11 +291,14 @@ pub(crate) fn import_from(legacy: Legacy, db: &Db) -> anyhow::Result<ImportRepor
         // take its place.
         tx.execute("DELETE FROM app_sync_profiles", [])?;
         for p in &app_sync_profiles {
-            store::prowlarr::insert_app_sync_profile(&tx, p)?;
+            write_row(&tx, format_args!("AppSyncProfiles {}", p.id), |tx| {
+                store::prowlarr::insert_app_sync_profile(tx, p)
+            })?;
         }
         for p in &providers {
-            store::providers::insert_provider(&tx, p)
-                .with_context(|| format!("{} {} ({})", p.kind, p.id, p.name))?;
+            write_row(&tx, format_args!("{} {} ({})", p.kind, p.id, p.name), |tx| {
+                store::providers::insert_provider(tx, p)
+            })?;
         }
         for (id, status, cookies, expiration) in &indexer_statuses {
             store::provider_status::upsert_provider_status(&tx, ProviderKind::Indexer, *id, status)?;
@@ -304,13 +309,19 @@ pub(crate) fn import_from(legacy: Legacy, db: &Db) -> anyhow::Result<ImportRepor
             store::provider_status::upsert_provider_status(&tx, *kind, *id, status)?;
         }
         for m in &mappings {
-            store::prowlarr::insert_indexer_mapping(&tx, m)?;
+            write_row(&tx, format_args!("ApplicationIndexerMapping {}", m.id), |tx| {
+                store::prowlarr::insert_indexer_mapping(tx, m)
+            })?;
         }
         for v in &definition_versions {
-            store::prowlarr::insert_definition_version(&tx, v)?;
+            write_row(&tx, format_args!("IndexerDefinitionVersions {}", v.id), |tx| {
+                store::prowlarr::insert_definition_version(tx, v)
+            })?;
         }
         for h in &history {
-            store::prowlarr::insert_history(&tx, h).with_context(|| format!("history {}", h.id))?;
+            write_row(&tx, format_args!("History {}", h.id), |tx| {
+                store::prowlarr::insert_history(tx, h)
+            })?;
         }
         // The originals never reuse an id once its row is deleted; the
         // counters continue where theirs stopped.
@@ -453,6 +464,16 @@ mod tests {
         assert!(history.0[0].date.starts_with("2026-12-01T19:22:25."));
         // A second import into the same database is refused.
         assert!(import(&fixture(), &db).is_err());
+    }
+
+    /// `ApplicationDefinition.Enable`: an application is synced at the two
+    /// levels that say so, not at a number nobody knows.
+    #[test]
+    fn an_unknown_sync_level_is_disabled() {
+        assert_eq!(
+            [0, 1, 2, 9].map(sync_level),
+            ["disabled", "addOnly", "fullSync", "disabled"]
+        );
     }
 
     #[test]

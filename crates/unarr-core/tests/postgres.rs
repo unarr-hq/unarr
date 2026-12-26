@@ -76,9 +76,15 @@ fn exercise(p: Personality, check: fn(&Connection) -> Result<()>) -> Result<()> 
             label: "uncommitted".into(),
         };
         catalog::insert_tag(&tx, &tag)?;
+        tx.execute_batch("SAVEPOINT import_row")?;
         let error = catalog::insert_tag(&tx, &tag).unwrap_err();
+        assert!(unarr_core::sql::is_constraint(error.downcast_ref().unwrap()));
         assert!(!format!("{error:#}").contains(&tag.label));
+        tx.execute_batch("ROLLBACK TO import_row; RELEASE import_row")?;
+        assert!(!tx.is_autocommit());
+        assert_eq!(catalog::list_tags(&tx)?.len(), 1);
         // PostgreSQL silently rolls back COMMIT after a statement error.
+        assert!(catalog::insert_tag(&tx, &tag).is_err());
         assert!(tx.commit().is_err());
         assert!(catalog::list_tags(c)?.is_empty());
         check(c)

@@ -1,0 +1,337 @@
+//! What MVC refuses before an action runs, whatever the resource: an id in
+//! the path that no action takes, a body that is not of the action's type,
+//! and an integer its field cannot hold.
+
+use axum::body::{to_bytes, Body};
+use axum::extract::{Request, State};
+use axum::http::{header, Method, StatusCode, Uri};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use serde_json::{json, Value};
+use unarr_core::Personality;
+
+use crate::bodies::{self, Refusal};
+use crate::error::ApiError;
+use crate::http::without_trailing_slash;
+use crate::query::{Binder, Params};
+use crate::routes::limits;
+use crate::state::AppState;
+
+/// The query parameters of the originals' actions that can fail to be read,
+/// for the handlers that do not refuse them themselves: the applications
+/// (by initial), the method, the path and `name:type` of each. A provider's
+/// `forceSave` and `forceTest` are apart ([`query_of`]).
+const QUERIES: &[(&str, Method, &str, &str)] = &[
+    ("S", Method::GET, "/calendar", "unmonitored:bool includeSeries:bool includeEpisodeFile:bool includeEpisodeImages:bool"),
+    ("S", Method::GET, "/config/naming/examples", "Id:int RenameEpisodes:bool ReplaceIllegalCharacters:bool ColonReplacementFormat:int MultiEpisodeStyle:int"),
+    ("S", Method::GET, "/episode", "seriesId:int? seasonNumber:int? episodeIds:int[] episodeFileId:int? includeSeries:bool includeEpisodeFile:bool includeImages:bool"),
+    ("S", Method::PUT, "/episode/monitor", "includeImages:bool"),
+    ("S", Method::GET, "/episodefile", "seriesId:int? episodeFileIds:int[]"),
+    ("S", Method::GET, "/history/series", "seriesId:int seasonNumber:int? eventType:event? includeSeries:bool includeEpisode:bool"),
+    ("S", Method::GET, "/history/since", "eventType:event? includeSeries:bool includeEpisode:bool"),
+    ("S", Method::GET, "/manualimport", "seriesId:int? seasonNumber:int? filterExistingFiles:bool"),
+    ("S", Method::GET, "/queue/details", "seriesId:int? episodeIds:int[] includeSeries:bool includeEpisode:bool"),
+    ("S", Method::GET, "/release", "seriesId:int? episodeId:int? seasonNumber:int?"),
+    ("S", Method::GET, "/rename", "seriesId:int seasonNumber:int?"),
+    ("S", Method::GET, "/series", "tvdbId:int? includeSeasonImages:bool"),
+    ("S", Method::GET, "/series/{id}", "includeSeasonImages:bool"),
+    ("S", Method::PUT, "/series/{id}", "moveFiles:bool"),
+    ("S", Method::DELETE, "/series/{id}", "deleteFiles:bool addImportListExclusion:bool"),
+    ("R", Method::GET, "/alttitle", "movieId:int? movieMetadataId:int?"),
+    ("R", Method::GET, "/blocklist/movie", "movieId:int"),
+    ("R", Method::GET, "/calendar", "unmonitored:bool"),
+    ("R", Method::GET, "/collection", "tmdbId:int?"),
+    ("R", Method::GET, "/config/naming/examples", "Id:int RenameMovies:bool ReplaceIllegalCharacters:bool"),
+    ("R", Method::GET, "/credit", "movieId:int? movieMetadataId:int?"),
+    ("R", Method::GET, "/extrafile", "movieId:int"),
+    ("R", Method::GET, "/history/movie", "movieId:int eventType:event? includeMovie:bool"),
+    ("R", Method::GET, "/history/since", "eventType:event? includeMovie:bool"),
+    ("R", Method::GET, "/importlist/movie", "includeRecommendations:bool includeTrending:bool includePopular:bool"),
+    ("R", Method::GET, "/manualimport", "movieId:int? filterExistingFiles:bool"),
+    ("R", Method::GET, "/movie", "tmdbId:int? excludeLocalCovers:bool languageId:int?"),
+    ("R", Method::PUT, "/movie/{id}", "moveFiles:bool"),
+    ("R", Method::DELETE, "/movie/{id}", "deleteFiles:bool addImportExclusion:bool"),
+    ("R", Method::GET, "/movie/lookup/tmdb", "tmdbId:int"),
+    ("R", Method::GET, "/moviefile", "movieId:int[] movieFileIds:int[]"),
+    ("R", Method::GET, "/queue/details", "movieId:int? includeMovie:bool"),
+    ("R", Method::GET, "/release", "movieId:int?"),
+    ("R", Method::GET, "/rename", "movieId:int[]"),
+    ("L", Method::GET, "/history/artist", "artistId:int"),
+    ("L", Method::GET, "/album", "artistId:int? albumIds:int[] includeAllArtistAlbums:bool"),
+    ("L", Method::DELETE, "/album/{id}", "deleteFiles:bool addImportListExclusion:bool"),
+    ("L", Method::PUT, "/artist/{id}", "moveFiles:bool"),
+    ("L", Method::DELETE, "/artist/{id}", "deleteFiles:bool addImportListExclusion:bool"),
+    ("L", Method::GET, "/calendar", "unmonitored:bool includeArtist:bool"),
+    ("L", Method::GET, "/config/naming/examples", "Id:int RenameTracks:bool ReplaceIllegalCharacters:bool ColonReplacementFormat:int IncludeArtistName:bool IncludeAlbumTitle:bool IncludeQuality:bool ReplaceSpaces:bool"),
+    ("L", Method::GET, "/manualimport", "artistId:int? filterExistingFiles:bool replaceExistingFiles:bool"),
+    ("L", Method::GET, "/queue/details", "artistId:int? albumIds:int[] includeArtist:bool includeAlbum:bool"),
+    ("L", Method::GET, "/release", "albumId:int? artistId:int?"),
+    ("L", Method::GET, "/rename", "artistId:int albumId:int?"),
+    ("L", Method::GET, "/retag", "artistId:int albumId:int?"),
+    ("L", Method::PUT, "/delayprofile/reorder/{id}", "afterId:int?"),
+    ("P", Method::GET, "/history/indexer", "indexerId:int eventType:event? limit:int?"),
+    ("P", Method::GET, "/history/since", "eventType:event?"),
+    ("P", Method::GET, "/indexerstats", "startDate:date? endDate:date?"),
+    ("P", Method::GET, "/search", "IndexerIds:int[] Categories:int[] Limit:int? Offset:int?"),
+    ("SR", Method::PUT, "/delayprofile/reorder/{id}", "after:int?"),
+    ("SRL", Method::DELETE, "/queue/{id}", "removeFromClient:bool blocklist:bool skipRedownload:bool changeCategory:bool"),
+    ("SRL", Method::DELETE, "/queue/bulk", "removeFromClient:bool blocklist:bool skipRedownload:bool changeCategory:bool"),
+    ("SRLP", Method::GET, "/filesystem", "includeFiles:bool allowFoldersWithoutTrailingSlashes:bool"),
+];
+
+/// `NewznabRequest`'s numbers.
+pub(crate) const NEWZNAB: &str = "tmdbid:int? limit:int? offset:int? minage:int? maxage:int? minsize:long? maxsize:long? rid:int? tvmazeid:int? traktid:int? tvdbid:int? doubanid:int? season:int? year:int?";
+
+const PROVIDERS: [&str; 7] = [
+    "applications",
+    "downloadclient",
+    "importlist",
+    "indexer",
+    "indexerproxy",
+    "metadata",
+    "notification",
+];
+
+/// The parameters to check for a request, if any.
+fn query_of(personality: Personality, method: &Method, path: &str) -> Option<&'static str> {
+    let app = match personality {
+        Personality::Sonarr => 'S',
+        Personality::Radarr => 'R',
+        Personality::Lidarr => 'L',
+        Personality::Prowlarr => 'P',
+    };
+    let path = match path.rsplit_once('/') {
+        Some((head, last)) if last.bytes().all(|b| b.is_ascii_digit()) => format!("{head}/{{id}}"),
+        _ => path.to_string(),
+    };
+    let row = QUERIES
+        .iter()
+        .find(|(apps, m, p, _)| apps.contains(app) && m == method && *p == path);
+    if let Some((.., parameters)) = row {
+        return Some(parameters);
+    }
+    let (provider, action) = path[1..].split_once('/').unwrap_or((&path[1..], ""));
+    match (method, action) {
+        _ if !PROVIDERS.contains(&provider) => None,
+        (&Method::POST, "") | (&Method::PUT, "{id}") => Some("forceSave:bool"),
+        (&Method::POST, "test") => Some("forceTest:bool"),
+        _ => None,
+    }
+}
+
+/// The names of the event of a history row, by number (`event?`).
+fn event_names(personality: Personality) -> &'static [&'static str] {
+    match personality {
+        Personality::Sonarr => &[
+            "unknown",
+            "grabbed",
+            "seriesFolderImported",
+            "downloadFolderImported",
+            "downloadFailed",
+            "episodeFileDeleted",
+            "episodeFileRenamed",
+            "downloadIgnored",
+        ],
+        // Two numbers are no longer used.
+        Personality::Radarr => &[
+            "unknown",
+            "grabbed",
+            "2",
+            "downloadFolderImported",
+            "downloadFailed",
+            "5",
+            "movieFileDeleted",
+            "movieFolderImported",
+            "movieFileRenamed",
+            "downloadIgnored",
+        ],
+        Personality::Lidarr => crate::routes::lidarr::activity::EVENT_TYPES,
+        Personality::Prowlarr => crate::routes::prowlarr::activity::EVENT_TYPES,
+    }
+}
+
+fn refused_query(personality: Personality, method: &Method, path: &str, uri: &Uri) -> Option<Response> {
+    uri.query()?;
+    let parameters = query_of(personality, method, path)?;
+    let params = Params::from_uri(uri);
+    let mut binder = Binder::new(&params, personality);
+    let naming = path == "/config/naming/examples";
+    binder.check(parameters, event_names(personality), naming || path == "/search");
+    let read = if naming {
+        binder.finish_as("application/problem+json; charset=utf-8")
+    } else {
+        binder.finish()
+    };
+    read.err().map(IntoResponse::into_response)
+}
+
+/// `RestController`: the id of a resource that is saved is the one its body
+/// carries, and the path's when that is missing or 0.
+pub(crate) fn resource_id(body: &Value, route_id: i64) -> i64 {
+    match body["id"].as_i64() {
+        Some(id) if id != 0 => id,
+        _ => route_id,
+    }
+}
+
+/// Whether the action reads no body, so that none is looked at.
+fn bodiless(method: &Method, path: &str) -> bool {
+    match *method {
+        Method::POST | Method::PUT => {
+            path.ends_with("/testall")
+                || path.starts_with("/system/")
+                || (path.starts_with("/queue/grab/") && path != "/queue/grab/bulk")
+        }
+        Method::DELETE => !path.ends_with("/bulk"),
+        _ => true,
+    }
+}
+
+pub(crate) async fn read_body(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let personality = state.personality();
+    let method = request.method().clone();
+    let path = request.uri().path();
+    let path = without_trailing_slash(path.trim_start_matches(personality.api_prefix())).to_ascii_lowercase();
+    let refused =
+        refused_id(&method, &path).or_else(|| refused_query(personality, &method, &path, request.uri()));
+    if let Some(answer) = refused {
+        return answer;
+    }
+    let json = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.to_ascii_lowercase().contains("json"));
+    if !json || bodiless(&method, &path) {
+        return next.run(request).await;
+    }
+    let (mut parts, body) = request.into_parts();
+    let bytes = match to_bytes(body, crate::API_BODY_LIMIT).await {
+        Ok(bytes) => bytes,
+        Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+    };
+    let read = match bytes.trim_ascii() {
+        b"" => return next.run(Request::from_parts(parts, Body::from(bytes))).await,
+        b"null" => Err(Refusal::Member(
+            String::new(),
+            "A non-empty request body is required.".into(),
+        )),
+        text => bodies::of(personality)
+            .read(method.as_str(), &path, text)
+            .unwrap_or_else(|| object(text)),
+    };
+    let (member, message) = match read {
+        // What is not JSON is left to the action, which refuses it.
+        Err(Refusal::NotJson) => return next.run(Request::from_parts(parts, Body::from(bytes))).await,
+        Err(Refusal::Member(member, message)) => (member, message),
+        Ok(value) => {
+            if let Some(refusal) = limits::missing_column(personality, &path, &value) {
+                return refusal.into_response();
+            }
+            parts.headers.remove(header::CONTENT_LENGTH);
+            return next
+                .run(Request::from_parts(parts, Body::from(value.to_string())))
+                .await;
+        }
+    };
+    let document = match personality {
+        Personality::Sonarr => crate::error::BAD_REQUEST_TYPE_RFC7231,
+        _ => crate::error::BAD_REQUEST_TYPE_RFC9110,
+    };
+    let content_type = if bodies::of(personality).plain(method.as_str(), &path) {
+        "application/json; charset=utf-8"
+    } else {
+        "application/problem+json; charset=utf-8"
+    };
+    crate::error::validation_problem(document, content_type, json!({ member: [message] }))
+}
+
+/// The body of an action the table does not have, `POST /command`, which
+/// reads the rest of it as the command's own class: an object, whose ids
+/// and numbers an `int` can hold.
+fn object(text: &[u8]) -> Result<Value, Refusal> {
+    let value = serde_json::from_slice(text).map_err(|_| Refusal::NotJson)?;
+    if text[0] != b'{' {
+        let message = "The JSON value could not be converted to an object. Path: $ | LineNumber: 0 | BytePositionInLine: 1.";
+        return Err(Refusal::Member("$".into(), message.into()));
+    }
+    match too_large(&value, false, "$".into()) {
+        Some(path) => {
+            let message = format!("The JSON value could not be converted to System.Int32. Path: {path}.");
+            Err(Refusal::Member(path, message))
+        }
+        None => Ok(value),
+    }
+}
+
+/// The path of the first number that is too large for the `int` it is by
+/// its name.
+fn too_large(value: &Value, int: bool, path: String) -> Option<String> {
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .find_map(|(i, v)| too_large(v, int, format!("{path}[{i}]"))),
+        Value::Object(members) => members.iter().find_map(|(name, v)| {
+            let lower = name.to_ascii_lowercase();
+            let int = ["id", "ids", "number", "flags"]
+                .iter()
+                .any(|end| lower.ends_with(end));
+            too_large(v, int, format!("{path}.{name}"))
+        }),
+        // A number above 64 bits is read as a float.
+        Value::Number(n) if int => n
+            .as_f64()
+            .is_some_and(|n| n > f64::from(i32::MAX) || n < f64::from(i32::MIN))
+            .then_some(path),
+        _ => None,
+    }
+}
+
+/// `{id:int}` matches no larger number, and `[RestDeleteById]` refuses an
+/// id that no row has. The blocklist's and the backups' controllers are not
+/// `RestController`s: they do not check it.
+fn refused_id(method: &Method, path: &str) -> Option<Response> {
+    let (_, last) = path.rsplit_once('/')?;
+    let digits = last.strip_prefix('-').unwrap_or(last);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let Ok(id) = last.parse::<i32>() else {
+        return Some(StatusCode::NOT_FOUND.into_response());
+    };
+    let checked =
+        *method == Method::DELETE && !path.starts_with("/blocklist/") && !path.starts_with("/system/backup/");
+    (checked && id <= 0).then(|| ApiError::BadRequest(format!("{id} is not a valid ID")).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resource_without_an_id_takes_the_paths() {
+        assert_eq!(resource_id(&json!({}), 7), 7);
+        assert_eq!(resource_id(&json!({"id": 0}), 7), 7);
+        assert_eq!(resource_id(&json!({"id": 3}), 7), 3);
+    }
+
+    #[test]
+    fn an_id_no_action_takes_is_refused() {
+        for (method, path, status) in [
+            (Method::DELETE, "/tag/0", Some(400)),
+            (Method::DELETE, "/tag/-1", Some(400)),
+            (Method::DELETE, "/tag/2147483648", Some(404)),
+            (Method::DELETE, "/tag/99999999999999999999999", Some(404)),
+            (Method::DELETE, "/tag/2147483647", None),
+            (Method::DELETE, "/tag/bulk", None),
+            (Method::DELETE, "/blocklist/0", None),
+            (Method::DELETE, "/system/backup/0", None),
+            (Method::GET, "/tag/0", None),
+            (Method::GET, "/tag/2147483648", Some(404)),
+        ] {
+            let answer = refused_id(&method, path).map(|r| r.status().as_u16());
+            assert_eq!(answer, status, "{method} {path}");
+        }
+    }
+}

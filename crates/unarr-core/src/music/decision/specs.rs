@@ -5,6 +5,7 @@
 //! before its subfolders' (`RssSync`, then `Search`).
 
 use crate::decision::lookup::ProperDownloadTypes;
+use crate::decision::specs::{restricted, Restricted};
 use crate::decision::{megabytes, size_suffix};
 use crate::model::{Protocol, QualityModel, QualityProfile};
 use crate::music::decision::engine::MusicCatalog;
@@ -603,32 +604,11 @@ fn release_restrictions(cx: &Context) -> anyhow::Result<Option<MusicRejection>> 
         .catalog
         .base
         .release_profiles_for(&artist.tags, release.indexer_id);
-    for p in profiles.iter().filter(|p| !p.required.is_empty()) {
-        if !p
-            .required
-            .iter()
-            .any(|t| crate::decision::specs::term_matches(t, &release.title))
-        {
-            return reject(format!(
-                "Does not contain one of the required terms: {}",
-                p.required.join(", ")
-            ));
-        }
+    match restricted(profiles.into_iter(), &release.title) {
+        Ok(None) => accept(),
+        Ok(Some(Restricted::Missing(message) | Restricted::Present(message))) => reject(message),
+        Err(e) => reject(format!("ReleaseRestrictionsSpecification: {e}")),
     }
-    for p in profiles.iter().filter(|p| !p.ignored.is_empty()) {
-        let found: Vec<&String> = p
-            .ignored
-            .iter()
-            .filter(|t| crate::decision::specs::term_matches(t, &release.title))
-            .collect();
-        if !found.is_empty() {
-            return reject(format!(
-                "Contains these ignored terms: {}",
-                found.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
-            ));
-        }
-    }
-    accept()
 }
 
 fn repack(cx: &Context) -> anyhow::Result<Option<MusicRejection>> {

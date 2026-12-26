@@ -21,6 +21,7 @@ use unarr_core::Personality;
 
 use crate::error::{ApiError, ApiResult};
 use crate::query::Params;
+use crate::routes::limits;
 use crate::routes::providers::provider_resource;
 use crate::schemas::{self, SchemaKind};
 use crate::state::AppState;
@@ -33,7 +34,7 @@ fn movies(state: &AppState) -> bool {
 }
 
 /// The settings' own rules, for the lists of this personality.
-fn validate_settings(state: &AppState, p: &Provider) -> Vec<ValidationFailure> {
+pub(crate) fn validate_settings(state: &AppState, p: &Provider) -> Vec<ValidationFailure> {
     if movies(state) {
         MovieImportLists::validate_settings(p)
     } else {
@@ -210,7 +211,12 @@ fn to_model(
             "Unknown implementation {implementation:?}"
         )));
     };
-    let settings = schemas::read_fields(schema, &body["fields"], existing.map(|e| &e.settings));
+    let settings = schemas::read_fields(
+        personality,
+        schema,
+        schemas::sent_fields(body)?,
+        existing.map(|e| &e.settings),
+    )?;
     let movies = personality == Personality::Radarr;
     let mut attributes = Map::new();
     if personality == Personality::Lidarr {
@@ -243,10 +249,7 @@ fn to_model(
             implementation,
             config_contract: body["configContract"].as_str().unwrap_or("").to_string(),
             settings,
-            tags: body["tags"]
-                .as_array()
-                .map(|a| a.iter().filter_map(Value::as_i64).collect())
-                .unwrap_or_default(),
+            tags: limits::tags_of(&body["tags"]),
             attributes: Value::Object(attributes),
         });
     }
@@ -281,10 +284,7 @@ fn to_model(
         "qualityProfileId".into(),
         json!(body["qualityProfileId"].as_i64().unwrap_or(0)),
     );
-    let tags: Vec<i64> = body["tags"]
-        .as_array()
-        .map(|a| a.iter().filter_map(Value::as_i64).collect())
-        .unwrap_or_default();
+    let tags: Vec<i64> = limits::tags_of(&body["tags"]);
     Ok(Provider {
         kind: KIND,
         id,
@@ -298,7 +298,7 @@ fn to_model(
 }
 
 /// The API spells enum names with a lower first letter and reads any case.
-fn lower_first(s: &str) -> String {
+pub(crate) fn lower_first(s: &str) -> String {
     let mut chars = s.chars();
     match chars.next() {
         Some(c) => c.to_lowercase().chain(chars).collect(),

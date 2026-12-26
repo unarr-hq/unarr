@@ -146,6 +146,7 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets --features postgres -- -D warnings
       - run: 'cargo test --locked -p unarr-core --features postgres --lib sql::'
       - run: 'cargo test --locked -p unarr-core --features postgres --lib pg_connect::'
+      - run: cargo test --locked -p unarr-import --features postgres --lib
       - run: 'cargo test --locked -p unarrd --features postgres postgres::'
       - run: cargo build --locked -p unarrd --features postgres
       - run: python3 scripts/test-postgres.py --fixtures

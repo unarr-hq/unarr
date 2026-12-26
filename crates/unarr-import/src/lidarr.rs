@@ -23,8 +23,8 @@ use unarr_core::store::provider_status::ProviderStatus;
 use unarr_core::{time, Db};
 
 use crate::legacy::{
-    provider_row as provider, read_only_uri, read_statuses, read_table, skipped_tables, ImportReport, Legacy,
-    Source,
+    provider_row as provider, read_library, read_only_uri, read_statuses, read_table, skipped_tables,
+    write_row, ImportReport, Legacy, Source,
 };
 use crate::shared::{provider_sequences, SharedTables};
 
@@ -81,20 +81,22 @@ pub(crate) const HANDLED_TABLES: &[&str] = &[
     "sqlite_sequence",
 ];
 
-/// The original's timestamp spelling (`2026-03-28 09:00:00Z`, with up to
-/// seven decimals) as Unarr's (`2026-03-28T09:00:00Z`, the decimals kept).
-fn ts(column: &str) -> String {
-    format!("replace(\"{column}\", ' ', 'T')")
-}
-
 /// The music tables, each copied whole: Unarr's table, its columns, and the
 /// expressions that read them from the original's table.
 /// A table copied: the original's name, Unarr's, and each column with the
 /// expression that reads it.
 type TableCopy = (&'static str, &'static str, Vec<(&'static str, String)>);
 
-fn music_copies() -> Vec<TableCopy> {
-    let c = |s: &str| format!("\"{s}\"");
+fn music_copies(source: &Source) -> Vec<TableCopy> {
+    // A missing column must fail the copy. SQLite can read double quotes
+    // as a string literal, while PostgreSQL requires them to preserve case.
+    let c = |s: &str| match source {
+        Source::Sqlite(..) => format!("[{s}]"),
+        #[cfg(feature = "postgres")]
+        Source::Postgres(_) => format!("\"{s}\""),
+    };
+    // Keep the original's fractional seconds when changing its space to T.
+    let ts = |column: &str| format!("replace({}, ' ', 'T')", c(column));
     vec![
         (
             "MetadataProfiles",
@@ -106,7 +108,7 @@ fn music_copies() -> Vec<TableCopy> {
                 ("secondary_album_types", c("SecondaryAlbumTypes")),
                 (
                     "release_statuses",
-                    "coalesce(nullif(\"ReleaseStatuses\", ''), '[]')".into(),
+                    format!("coalesce(nullif({}, ''), '[]')", c("ReleaseStatuses")),
                 ),
             ],
         ),
@@ -141,9 +143,12 @@ fn music_copies() -> Vec<TableCopy> {
                 ("path", c("Path")),
                 ("monitored", c("Monitored")),
                 ("monitor_new_items", c("MonitorNewItems")),
-                ("quality_profile_id", "coalesce(\"QualityProfileId\", 0)".into()),
+                (
+                    "quality_profile_id",
+                    format!("coalesce({}, 0)", c("QualityProfileId")),
+                ),
                 ("metadata_profile_id", c("MetadataProfileId")),
-                ("tags", "coalesce(\"Tags\", '[]')".into()),
+                ("tags", format!("coalesce({}, '[]')", c("Tags"))),
                 ("added", ts("Added")),
                 ("add_options", c("AddOptions")),
                 ("last_info_sync", ts("LastInfoSync")),
@@ -208,7 +213,7 @@ fn music_copies() -> Vec<TableCopy> {
                 ("artist_metadata_id", c("ArtistMetadataId")),
                 ("title", c("Title")),
                 ("explicit", c("Explicit")),
-                ("track_file_id", "coalesce(\"TrackFileId\", 0)".into()),
+                ("track_file_id", format!("coalesce({}, 0)", c("TrackFileId"))),
                 ("ratings", c("Ratings")),
                 ("duration", c("Duration")),
                 ("medium_number", c("MediumNumber")),
@@ -415,7 +420,7 @@ pub(crate) fn import_from(legacy: Legacy, db: &Db) -> anyhow::Result<ImportRepor
             r.json_opt("Items")?.unwrap_or(json!([])),
         ))
     })?;
-    let root_folder_extras = read_table(&legacy, "RootFolders", |r| {
+    let root_folder_extras = read_library(&legacy, "RootFolders", |r| {
         Ok((
             r.req::<i64>("Id")?,
             r.opt::<String>("Name")?,
@@ -426,7 +431,7 @@ pub(crate) fn import_from(legacy: Legacy, db: &Db) -> anyhow::Result<ImportRepor
             r.json_opt("DefaultTags")?.unwrap_or(json!([])),
         ))
     })?;
-    let naming = read_table(&legacy, "NamingConfig", |r| {
+    let naming = read_library(&legacy, "NamingConfig", |r| {
         Ok((
             r.flag("RenameTracks", false)?,
             r.flag("ReplaceIllegalCharacters", true)?,
@@ -527,7 +532,7 @@ pub(crate) fn import_from(legacy: Legacy, db: &Db) -> anyhow::Result<ImportRepor
         ));
     }
     let sequence = |table: &str| legacy.sequences.get(table).copied();
-    let music_sequences: Vec<(&'static str, i64)> = music_copies()
+    let music_sequences: Vec<(&'static str, i64)> = music_copies(&legacy.source)
         .iter()
         .filter_map(|(table, ours, _)| sequence(table).map(|seq| (*ours, seq)))
         .chain(
@@ -589,7 +594,9 @@ pub(crate) fn import_from(legacy: Legacy, db: &Db) -> anyhow::Result<ImportRepor
         let copied = copy_all(conn, &legacy, attached, |tx| {
             shared.write(tx)?;
             for p in &quality_profiles {
-                store::catalog::insert_quality_profile(tx, p)?;
+                write_row(tx, format_args!("QualityProfiles {}", p.id), |tx| {
+                    store::catalog::insert_quality_profile(tx, p)
+                })?;
             }
             for (id, name, items) in &delay_profile_extras {
                 tx.execute(
@@ -614,7 +621,9 @@ pub(crate) fn import_from(legacy: Legacy, db: &Db) -> anyhow::Result<ImportRepor
                 )?;
             }
             for p in &providers {
-                store::providers::insert_provider(tx, p)?;
+                write_row(tx, format_args!("{} {}", p.kind, p.id), |tx| {
+                    store::providers::insert_provider(tx, p)
+                })?;
             }
             for (kind, id, status) in &statuses {
                 store::provider_status::upsert_provider_status(tx, *kind, *id, status)?;
@@ -663,7 +672,7 @@ fn copy_all(
     let tx = conn.transaction()?;
     small(&tx)?;
     let mut counts = Vec::new();
-    for (table, ours, columns) in music_copies() {
+    for (table, ours, columns) in music_copies(&legacy.source) {
         if !legacy.tables.contains(table) {
             tracing::warn!(table, "legacy table missing, skipping");
             continue;

@@ -5,7 +5,7 @@
 use chrono::{DateTime, Duration, Utc};
 
 use crate::decision::lookup::ProperDownloadTypes;
-use crate::decision::specs::term_matches;
+use crate::decision::specs::{no_row_message, restricted, Restricted};
 use crate::decision::upgradable::{self, UpgradeRejectReason};
 use crate::decision::{megabytes, revision_string, size_suffix, ReleaseSource};
 use crate::indexers::rss::ReleaseInfo;
@@ -683,37 +683,16 @@ pub fn raw_disk(_ctx: &Context<'_>, s: &Subject<'_>) -> Option<MovieRejection> {
 }
 
 pub fn release_restrictions(ctx: &Context<'_>, s: &Subject<'_>) -> Option<MovieRejection> {
-    let title = &s.release().title;
     let profiles = ctx
         .catalog
         .base
         .release_profiles_for(&s.movie.tags, s.release().indexer_id);
-    for r in profiles.iter().filter(|r| !r.required.is_empty()) {
-        if !r.required.iter().any(|t| term_matches(t, title)) {
-            return permanent(
-                R::MustContainMissing,
-                format!(
-                    "Does not contain one of the required terms: {}",
-                    r.required.join(", ")
-                ),
-            );
-        }
+    match restricted(profiles.into_iter(), &s.release().title) {
+        Ok(None) => None,
+        Ok(Some(Restricted::Missing(message))) => permanent(R::MustContainMissing, message),
+        Ok(Some(Restricted::Present(message))) => permanent(R::MustNotContainPresent, message),
+        Err(e) => permanent(R::DecisionError, format!("ReleaseRestrictionsSpecification: {e}")),
     }
-    for r in profiles.iter().filter(|r| !r.ignored.is_empty()) {
-        let found: Vec<&str> = r
-            .ignored
-            .iter()
-            .filter(|t| term_matches(t, title))
-            .map(String::as_str)
-            .collect();
-        if !found.is_empty() {
-            return permanent(
-                R::MustNotContainPresent,
-                format!("Contains these ignored terms: {}", found.join(", ")),
-            );
-        }
-    }
-    None
 }
 
 pub fn repack(ctx: &Context<'_>, s: &Subject<'_>) -> Option<MovieRejection> {
@@ -721,7 +700,13 @@ pub fn repack(ctx: &Context<'_>, s: &Subject<'_>) -> Option<MovieRejection> {
     if !s.quality().is_repack || propers == ProperDownloadTypes::DoNotPrefer {
         return None;
     }
-    let file = s.file(ctx)?;
+    if s.movie.movie_file_id == 0 {
+        return None;
+    }
+    let Some(file) = s.file(ctx) else {
+        // The original reads a row that is not there, and throws.
+        return permanent(R::DecisionError, no_row_message("Repack"));
+    };
     if !upgradable::is_revision_upgrade(&file.quality, s.quality()) {
         return None;
     }
@@ -995,7 +980,13 @@ pub fn deleted_movie_file(ctx: &Context<'_>, s: &Subject<'_>) -> Option<MovieRej
         tracing::debug!("Skipping deleted movie file check during search");
         return None;
     }
-    let file = s.file(ctx)?;
+    if s.movie.movie_file_id == 0 {
+        return None;
+    }
+    let Some(file) = s.file(ctx) else {
+        // The original reads a row that is not there, and throws.
+        return permanent(R::DecisionError, no_row_message("DeletedMovieFile"));
+    };
     let full_path = std::path::Path::new(&s.movie.path).join(&file.relative_path);
     if full_path.is_file() {
         return None;

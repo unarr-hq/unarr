@@ -17,6 +17,7 @@ use unarr_core::validation::{self, ValidationFailure};
 
 use crate::error::{ApiError, ApiResult};
 use crate::query::Params;
+use crate::routes::limits;
 use crate::routes::providers::provider_resource;
 use crate::schemas::{self, SchemaKind};
 use crate::state::AppState;
@@ -94,24 +95,8 @@ async fn validate_resource(
             body["configContract"].clone(),
         ));
     }
-    let download_client_id = body["downloadClientId"].as_i64().unwrap_or(0);
-    if download_client_id > 0 {
-        let exists = state
-            .db()
-            .call(move |conn| {
-                store::providers::get_provider(conn, ProviderKind::DownloadClient, download_client_id)
-            })
-            .await?
-            .is_some();
-        if !exists {
-            failures.push(ValidationFailure::rule(
-                "DownloadClientId",
-                "DownloadClientExistsValidator",
-                "Download Client does not exist",
-                body["downloadClientId"].clone(),
-            ));
-        }
-    }
+    failures.extend(limits::priority_failure(state.personality(), body));
+    failures.extend(limits::download_client_failure(state, body).await?);
     if method == "POST" && !test && !body["fields"].is_array() {
         failures.push(ValidationFailure::not_null("Fields"));
     }
@@ -138,7 +123,12 @@ fn to_model(
             "Unknown implementation {implementation:?}"
         )));
     };
-    let settings = schemas::read_fields(schema, &body["fields"], existing.map(|e| &e.settings));
+    let settings = schemas::read_fields(
+        personality,
+        schema,
+        schemas::sent_fields(body)?,
+        existing.map(|e| &e.settings),
+    )?;
     let mut attributes = Map::new();
     for (name, default) in ATTRIBUTES {
         // Sonarr's alone: Radarr's indexers have no such attribute.
@@ -153,10 +143,7 @@ fn to_model(
         };
         attributes.insert((*name).to_string(), value);
     }
-    let tags: Vec<i64> = body["tags"]
-        .as_array()
-        .map(|a| a.iter().filter_map(Value::as_i64).collect())
-        .unwrap_or_default();
+    let tags: Vec<i64> = limits::tags_of(&body["tags"]);
     Ok(Provider {
         kind: KIND,
         id,
@@ -258,7 +245,12 @@ pub async fn create(State(state): State<AppState>, uri: Uri, Json(body): Json<Va
         .await?;
     let resource = provider_resource(state.personality(), &stored);
     broadcast(&state, "created", resource.clone());
-    let location = format!("{}/api/v3/indexer/{}", state.settings().url_base, stored.id);
+    let location = format!(
+        "{}{}/indexer/{}",
+        state.settings().url_base,
+        state.personality().api_prefix(),
+        stored.id
+    );
     Ok((
         StatusCode::CREATED,
         [(header::LOCATION, location)],

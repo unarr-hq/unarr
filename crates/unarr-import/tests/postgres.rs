@@ -111,6 +111,21 @@ fn compare(p: Personality, reference: &Db, imported: &Db) -> Result<()> {
     Ok(())
 }
 
+fn fresh_target(destination: &str, p: Personality) -> Result<Db> {
+    let mut check = pg_connect::connect(destination)?;
+    let schema = format!("unarr_{}", p.app_name().to_ascii_lowercase());
+    ensure!(
+        !check
+            .query_one(
+                "SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname = $1)",
+                &[&schema]
+            )?
+            .get::<_, bool>(0),
+        "use scripts/test-postgres.py --fixtures with an empty target"
+    );
+    Db::open_postgres(destination, p)
+}
+
 fn parity(p: Personality) -> Result<()> {
     let app = p.app_name();
     let source = std::env::var(format!("UNARR_TEST_{}_POSTGRES", app.to_ascii_uppercase()))?;
@@ -122,18 +137,7 @@ fn parity(p: Personality) -> Result<()> {
             .get::<_, &str>(0),
         "on"
     );
-    let mut check = pg_connect::connect(&destination)?;
-    let schema = format!("unarr_{}", app.to_ascii_lowercase());
-    ensure!(
-        !check
-            .query_one(
-                "SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname = $1)",
-                &[&schema]
-            )?
-            .get::<_, bool>(0),
-        "use scripts/test-postgres.py --fixtures with an empty target"
-    );
-    let imported = Db::open_postgres(&destination, p)?;
+    let imported = fresh_target(&destination, p)?;
     if p == Personality::Sonarr {
         assert!(postgres::import(Personality::Radarr, &source, &imported).is_err());
         assert!(postgres::import(p, &source, &Db::open_in_memory()?).is_err());
@@ -180,6 +184,42 @@ fn parity(p: Personality) -> Result<()> {
 #[ignore = "requires scripts/test-postgres.py --fixtures"]
 fn sonarr() -> Result<()> {
     parity(Personality::Sonarr)
+}
+
+#[test]
+#[ignore = "requires scripts/test-postgres.py --fixtures"]
+fn sonarr_distinguishes_bad_rows_from_an_unreadable_library() -> Result<()> {
+    use unarr_core::store::{catalog, episodes, series};
+
+    let p = Personality::Sonarr;
+    let db = fresh_target(&std::env::var("UNARR_TEST_BAD_ROWS_POSTGRES_BACKEND")?, p)?;
+    let missing = std::env::var("UNARR_TEST_MISSING_COLUMN_POSTGRES")?;
+    let err = postgres::import(p, &missing, &db).unwrap_err();
+    assert!(format!("{err:#}").contains("Added"), "{err:#}");
+    let unreadable = std::env::var("UNARR_TEST_UNREADABLE_POSTGRES")?;
+    assert!(postgres::import(p, &unreadable, &db).is_err());
+    db.call_blocking(|c| {
+        assert!(config::meta(c, "source.app")?.is_none());
+        assert_eq!(series::count(c)?, 0);
+        Ok(())
+    })?;
+
+    // Retry on the same target. A duplicate tag label violates a unique
+    // constraint, but its savepoint must leave the transaction usable.
+    let source = std::env::var("UNARR_TEST_BAD_ROWS_POSTGRES")?;
+    let report = postgres::import(p, &source, &db)?;
+    assert_eq!(report.counts["EpisodeFiles"], 345);
+    db.call_blocking(|c| {
+        assert_eq!(catalog::list_tags(c)?.len(), 2);
+        assert_eq!(series::count(c)?, 38);
+        let first = series::get(c, 1)?.unwrap();
+        assert_eq!(time::format_utc(first.added), "0001-01-01T00:00:00Z");
+        assert_eq!(first.actors, serde_json::json!([]));
+        assert_eq!(first.tags, [1, 999]);
+        assert!(episodes::get_file(c, 361)?.is_none());
+        assert!(episodes::get_file(c, 362)?.is_some());
+        Ok(())
+    })
 }
 
 #[test]

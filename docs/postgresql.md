@@ -89,8 +89,11 @@ users, clients, indexers and supported settings. Coverage varies by app.
 Unarr does not copy media files, the log database or unknown tables.
 Some provider settings have no effect in Unarr. Check the import report.
 
-Each personality imports in its own transaction. An error rolls back its
-data changes so you can correct the problem and retry. An existing
+Each personality imports in its own transaction. As with file imports,
+Unarr can use defaults for malformed optional fields and skip individual
+rows that violate a constraint. Check the warnings before switching over.
+A missing required column or another fatal error rolls back the import
+so you can correct the problem and retry. An existing
 nonempty Unarr schema without a completed import is refused. A successful
 import leaves a marker in the schema, so restarting with the flag still
 set skips the import. Later changes stay in Unarr. To go back, stop

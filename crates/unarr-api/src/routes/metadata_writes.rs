@@ -87,7 +87,12 @@ fn to_model(state: &AppState, body: &Value, id: i64, existing: Option<&Provider>
             exception: "System.ArgumentNullException".into(),
         });
     };
-    let settings = schemas::read_fields(schema, &body["fields"], existing.map(|e| &e.settings));
+    let settings = schemas::read_fields(
+        state.personality(),
+        schema,
+        schemas::sent_fields(body)?,
+        existing.map(|e| &e.settings),
+    )?;
     let mut attributes = Map::new();
     attributes.insert("enable".into(), json!(body["enable"].as_bool().unwrap_or(false)));
     Ok(Provider {
@@ -97,10 +102,8 @@ fn to_model(state: &AppState, body: &Value, id: i64, existing: Option<&Provider>
         implementation,
         config_contract: body["configContract"].as_str().unwrap_or("").to_string(),
         settings,
-        tags: body["tags"]
-            .as_array()
-            .map(|a| a.iter().filter_map(Value::as_i64).collect())
-            .unwrap_or_default(),
+        // The originals' table has no column for them.
+        tags: Vec::new(),
         attributes: Value::Object(attributes),
     })
 }
@@ -133,7 +136,12 @@ pub async fn create(State(state): State<AppState>, Json(body): Json<Value>) -> A
         .await?;
     let resource = provider_resource(state.personality(), &stored);
     broadcast(&state, "created", resource.clone());
-    let location = format!("{}/api/v3/metadata/{}", state.settings().url_base, stored.id);
+    let location = format!(
+        "{}{}/metadata/{}",
+        state.settings().url_base,
+        state.personality().api_prefix(),
+        stored.id
+    );
     Ok((
         StatusCode::CREATED,
         [(header::LOCATION, location)],
@@ -231,7 +239,7 @@ pub fn insert_missing_consumers(
                 .to_string(),
             implementation: implementation.to_string(),
             config_contract: schema["configContract"].as_str().unwrap_or("").to_string(),
-            settings: schemas::read_fields(schema, &Value::Null, None),
+            settings: schemas::default_settings(schema).into(),
             tags: Vec::new(),
             attributes: json!({"enable": false}),
         };

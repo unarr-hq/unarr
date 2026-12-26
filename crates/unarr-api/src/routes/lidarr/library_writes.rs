@@ -18,6 +18,7 @@ use unarr_core::validation::ValidationFailure;
 use super::resources::{self as res, AlbumContext};
 use crate::error::{ApiError, ApiResult};
 use crate::query::Params;
+use crate::routes::limits;
 use crate::routes::settings_writes::{accepted, rule};
 use crate::state::AppState;
 
@@ -66,32 +67,7 @@ fn mbid_query(term: &str) -> Option<Option<String>> {
     if slug.is_empty() || slug.chars().any(char::is_whitespace) {
         return Some(None);
     }
-    Some(uuid_text(&slug))
-}
-
-/// `Guid.TryParse` then `ToString()`.
-fn uuid_text(s: &str) -> Option<String> {
-    let t = s.trim_matches(['{', '}', '(', ')']);
-    let hex: String = t.chars().filter(|c| *c != '-').collect();
-    if hex.len() != 32 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    if t.contains('-')
-        && ![8, 13, 18, 23]
-            .iter()
-            .all(|&i| t.as_bytes().get(i) == Some(&b'-'))
-    {
-        return None;
-    }
-    let h = hex.to_lowercase();
-    Some(format!(
-        "{}-{}-{}-{}-{}",
-        &h[..8],
-        &h[8..12],
-        &h[12..16],
-        &h[16..20],
-        &h[20..]
-    ))
+    Some(unarr_core::music::metadata::uuid_text(&slug))
 }
 
 fn metadata_row(m: &RemoteMetadata) -> ArtistMetadata {
@@ -795,7 +771,7 @@ async fn add_artist(state: &AppState, body: &Value, do_refresh: bool) -> ApiResu
         monitor_new_items: manage::new_item_monitor(body["monitorNewItems"].as_str().unwrap_or("all")),
         quality_profile_id: body["qualityProfileId"].as_i64().unwrap_or(0),
         metadata_profile_id: metadata_profile,
-        tags: ints(&body["tags"]),
+        tags: limits::tags_of(&body["tags"]),
         add_options: options,
     };
     let root = body["rootFolderPath"].as_str().unwrap_or("").to_string();
@@ -912,7 +888,7 @@ pub async fn artist_update(
                     manage::new_item_monitor(b["monitorNewItems"].as_str().unwrap_or("all")),
                     b["qualityProfileId"].as_i64().unwrap_or(0),
                     b["metadataProfileId"].as_i64().unwrap_or(0),
-                    json!(ints(&b["tags"])).to_string(),
+                    json!(limits::tags_of(&b["tags"])).to_string(),
                 ],
             )?;
             Ok(())
@@ -1135,7 +1111,7 @@ pub async fn artist_editor(State(state): State<AppState>, Json(body): Json<Value
                     moves.push((*id, a.path.clone()));
                 }
                 if b["tags"].is_array() {
-                    let sent = ints(&b["tags"]);
+                    let sent = limits::tags_of(&b["tags"]);
                     let mut tags = a.tags.clone();
                     match b["applyTags"]
                         .as_str()
@@ -1254,8 +1230,8 @@ pub async fn album_create(State(state): State<AppState>, Json(body): Json<Value>
     let (album, metadata_id) = (info.album, artist.metadata.id);
     let monitored = body["monitored"].as_bool().unwrap_or(false);
     let any_release_ok = body["anyReleaseOk"].as_bool().unwrap_or(true);
-    // `AlbumResource.ToModel`: the profile the resource carries.
-    let profile = body["profileId"].as_i64().unwrap_or(0);
+    // `AlbumResource.ToModel` does not read the profile of the resource.
+    let profile = 0;
     let now = state.now();
     let id = state
         .db()
@@ -1351,13 +1327,11 @@ fn save_album_edit(
             r.get(0)
         })?;
     conn.execute(
-        "UPDATE albums SET monitored = ?2, any_release_ok = ?3, profile_id = coalesce(?4, profile_id)
-          WHERE id = ?1",
+        "UPDATE albums SET monitored = ?2, any_release_ok = ?3 WHERE id = ?1",
         rusqlite::params![
             id,
             b["monitored"].as_bool().unwrap_or(false),
             b["anyReleaseOk"].as_bool().unwrap_or(false),
-            b["profileId"].as_i64(),
         ],
     )?;
     // `AlbumService.UpdateAlbum`: the release the resource marks
@@ -1667,6 +1641,7 @@ pub async fn track_file_update(
     Path(id): Path<i64>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
+    limits::check_file_qualities(state.personality(), std::slice::from_ref(&body))?;
     let quality = body.get("quality").and_then(stored_quality);
     let group = body
         .get("releaseGroup")
@@ -1705,6 +1680,7 @@ pub async fn track_file_editor(
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_i64).collect())
         .unwrap_or_default();
+    limits::check_file_qualities(state.personality(), std::slice::from_ref(&body))?;
     let quality = body.get("quality").and_then(stored_quality);
     let group = body
         .get("releaseGroup")

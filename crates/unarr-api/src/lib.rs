@@ -7,7 +7,9 @@
 //! application against this router.
 
 pub mod auth;
+pub(crate) mod binding;
 mod blocking;
+mod bodies;
 #[cfg(test)]
 #[path = "../../unarr-core/tests/common/callsites.rs"]
 mod callsites;
@@ -575,8 +577,9 @@ async fn reject_put_without_id(
 }
 
 /// `Accepted(id)` of the originals' `RestController`: the 202 of a resource
-/// that was saved names it in `Location`, as a 201 does. An episode and the
-/// deprecated language profile are answered without it, and so is an edit
+/// that was saved names it in `Location`, as a 201 does. An episode, a
+/// remote path mapping (Radarr's apart) and the deprecated language profile
+/// are answered without it, and so is an edit
 /// of several resources. [`http::finish`] makes the path a whole URL.
 async fn saved_at(
     axum::extract::State(state): axum::extract::State<AppState>,
@@ -591,6 +594,9 @@ async fn saved_at(
                 .trim_start_matches(state.personality().api_prefix())
         })
         .filter(|path| !path.starts_with("/episode/") && !path.starts_with("/languageprofile/"))
+        .filter(|path| {
+            !path.starts_with("/remotepathmapping/") || state.personality() == unarr_core::Personality::Radarr
+        })
         .filter(|path| {
             path.rsplit('/')
                 .next()
@@ -646,6 +652,10 @@ pub fn router(state: AppState) -> Router {
         // A route with a limit of its own (the backup upload) keeps it.
         .layer(axum::extract::DefaultBodyLimit::max(API_BODY_LIMIT))
         .route_layer(axum::middleware::from_fn(reject_put_without_id))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            binding::read_body,
+        ))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), saved_at))
         // A panic in an action is the exception handler's 500, which
         // `finish` then sends as the originals send theirs.

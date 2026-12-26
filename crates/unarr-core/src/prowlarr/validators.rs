@@ -308,7 +308,8 @@ fn nab(settings: &Value, torznab: bool, now: chrono::DateTime<Utc>, out: &mut Ve
     }
     let vip = text(settings, "vipExpiration");
     if !torznab && !vip.trim().is_empty() {
-        let date = parse_date(vip);
+        // `IsValidDate` takes the first day, .NET's default, for no date.
+        let date = parse_date(vip).filter(|d| *d != NaiveDate::from_ymd_opt(1, 1, 1).unwrap());
         if date.is_none() {
             out.push(ValidationFailure::setting(
                 "VipExpiration",
@@ -480,6 +481,20 @@ mod tests {
             ]
         );
         assert!(!settings_valid(&p));
+    }
+
+    /// `IsValidDate` takes .NET's first day for no date: the indexer is then
+    /// left out of the searches.
+    #[test]
+    fn an_account_that_ended_on_the_first_day_is_not_valid() {
+        let valid = |vip: &str| {
+            settings_valid(&indexer(
+                "Newznab",
+                json!({"baseUrl": "http://newznab.invalid", "apiPath": "/api", "apiKey": "key", "vipExpiration": vip}),
+            ))
+        };
+        assert!(valid("0001-01-02") && valid("2030-01-01") && valid(""));
+        assert!(!valid("0001-01-01"));
     }
 
     #[test]

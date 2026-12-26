@@ -18,6 +18,18 @@ use rusqlite::types::FromSql;
 pub use rusqlite::{named_params, params, OptionalExtension};
 use rusqlite::{Error, Result};
 
+/// A row violated a constraint. Other failures must abort the import.
+pub fn is_constraint(error: &Error) -> bool {
+    match error {
+        Error::SqliteFailure(e, _) => e.code == rusqlite::ErrorCode::ConstraintViolation,
+        #[cfg(feature = "postgres")]
+        Error::ToSqlConversionFailure(e) => e
+            .downcast_ref::<pg::PgError>()
+            .is_some_and(|e| e.code.starts_with("23")),
+        _ => false,
+    }
+}
+
 pub enum Connection {
     Sqlite(rusqlite::Connection),
     #[cfg(feature = "postgres")]

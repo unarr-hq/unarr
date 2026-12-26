@@ -124,6 +124,9 @@ class Alterations(unittest.TestCase):
             lines = "one GET /artist/{id:artist}\ntwo GET /artist/{id:none}\nplain GET /artist\nadd POST /artist/{id:artist} x.json"
             self.assertEqual(cu.resolved(lines, Path(tmp)), ["/artist/7"])
 
+    def test_the_name_filled_in_on_the_way_out_is_not_stored(self):
+        self.assertEqual(cu.read_back({"name": "a", "implementationName": "X"}, {"name": "b", "implementationName": ""}), {"name": "b"})
+
     def test_a_difference_counts_when_it_repeats(self):
         case = cu.Case("empty", "GET", "/a", "/a", "x")
         one = cu.Difference(case, "200", "400", 2, ("an empty value", "accepted", "refused"))
@@ -250,8 +253,9 @@ class Known(unittest.TestCase):
 
     def test_the_list_is_well_formed(self):
         for entry in json.loads(cu.KNOWN.read_text(encoding="utf-8")):
-            self.assertLessEqual(set(entry), {"app", "request", "case", "field", "original", "unarr", "reason"})
-            self.assertIn(entry["app"], ("*", *cu.APPS))
+            self.assertLessEqual(set(entry), {"app", "request", "case", "field", "original", "unarr", "reason", "of"})
+            self.assertIn(entry.get("of", "data"), ("data",))
+            self.assertLessEqual(set(entry["app"].split()), {"*", *cu.APPS})
             self.assertTrue(entry["request"] and entry["reason"])
 
 

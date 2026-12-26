@@ -13,6 +13,13 @@ use rusqlite::{Error, Result};
 use super::{dialect, schema, Index, Params};
 use crate::Personality;
 
+#[derive(Debug, thiserror::Error)]
+#[error("PostgreSQL {code}{position}")]
+pub(super) struct PgError {
+    pub(super) code: String,
+    position: String,
+}
+
 /// PostgreSQL errors may contain private rows or literal parameter values.
 /// Keep the SQLSTATE and the position, never the statement or server detail.
 pub(super) fn pg_error(err: postgres::Error) -> Error {
@@ -24,7 +31,10 @@ pub(super) fn pg_error(err: postgres::Error) -> Error {
         Some(postgres::error::ErrorPosition::Original(p)) => format!(" at position {p}"),
         _ => String::new(),
     };
-    Error::ToSqlConversionFailure(format!("PostgreSQL {code}{position}").into())
+    Error::ToSqlConversionFailure(Box::new(PgError {
+        code: code.to_owned(),
+        position,
+    }))
 }
 
 pub struct Session {
@@ -69,7 +79,8 @@ impl Session {
         } else {
             sql
         };
-        let command = sql.trim().split([';', ' ', '\n']).next().unwrap_or("");
+        let mut words = sql.split(';').next().unwrap_or_default().split_ascii_whitespace();
+        let command = words.next().unwrap_or_default();
         match command {
             // PostgreSQL handles vacuuming on its own. A database-wide
             // VACUUM could touch unrelated applications sharing the server.
@@ -90,6 +101,8 @@ impl Session {
             .map_err(|e| self.error(e))?;
         match command {
             "BEGIN" => self.in_transaction.set(true),
+            // A savepoint recovers a failed row inside the same transaction.
+            "ROLLBACK" if words.next() == Some("TO") => self.aborted.set(false),
             "COMMIT" | "ROLLBACK" => {
                 self.in_transaction.set(false);
                 self.aborted.set(false);

@@ -119,6 +119,9 @@ pub enum CheckSet {
     Notifications,
     /// `SeriesDeletedEvent` and `SeriesMovedEvent`.
     SeriesGone,
+    /// `SeriesRefreshCompleteEvent`, and a `SeriesDeletedEvent` about a series
+    /// TheTVDB no longer has.
+    SeriesRefreshed,
     /// Radarr's `MovieRefreshCompleteEvent`, and a `MovieUpdatedEvent` or
     /// `MoviesDeletedEvent` about a movie TMDB no longer has.
     MoviesRefreshed,
@@ -296,6 +299,7 @@ fn checks(set: CheckSet) -> Vec<(&'static str, Condition, Check)> {
                     ("NamingConfigCheck", Always, check!(naming_config)),
                     ("ProxyCheck", Always, check!(proxy)),
                     ("RemovedMovieCheck", Always, check!(removed_movie)),
+                    ("RemovedSeriesCheck", Always, check!(removed_series)),
                     ("ApiKeyValidationCheck", Always, check!(api_key_validation)),
                     ("AllowedHostsCheck", Always, check!(allowed_hosts)),
                     // Prowlarr's, tied to no event: the schedule and the
@@ -406,6 +410,7 @@ fn checks(set: CheckSet) -> Vec<(&'static str, Condition, Check)> {
             ),
             ("RootFolderCheck", Always, check!(root_folder)),
         ],
+        CheckSet::SeriesRefreshed => vec![("RemovedSeriesCheck", Always, check!(removed_series))],
         CheckSet::MoviesRefreshed => vec![("RemovedMovieCheck", Always, check!(removed_movie))],
         CheckSet::MoviesGone => vec![
             ("RootFolderCheck", Always, check!(root_folder)),
@@ -525,6 +530,8 @@ fn runs_for(personality: crate::Personality, source: &str) -> bool {
         _ if source == "FpcalcCheck" => personality == crate::Personality::Lidarr,
         // The definitions are Prowlarr's alone.
         _ if matches!(source, "IndexerNoDefinitionCheck" | "OutdatedDefinitionCheck") => false,
+        // Series TheTVDB dropped are Sonarr's alone.
+        _ if source == "RemovedSeriesCheck" => personality == crate::Personality::Sonarr,
         crate::Personality::Radarr => true,
         // Collections, movies TMDB dropped and the movie folder format
         // are Radarr's alone.
@@ -888,8 +895,9 @@ async fn indexer_proxy_status(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> 
 }
 
 /// The enabled Newznab and Torznab indexers (the settings that have a
-/// `VipExpiration`) whose VIP expiry matches, by name. A date the
-/// original's `DateTime.Parse` cannot read fails the check.
+/// `VipExpiration`) whose VIP expiry matches, by name. One whose settings do
+/// not validate is not in use (`ProviderFactory.Active`); of a Torznab
+/// indexer a date that cannot be read is allowed, and passed over.
 async fn vip_indexers(
     ctx: &Context<'_>,
     matches: impl Fn(chrono::NaiveDateTime) -> bool,
@@ -902,6 +910,7 @@ async fn vip_indexers(
     for p in &all {
         if !p.attributes["enable"].as_bool().unwrap_or(false)
             || !matches!(p.implementation.as_str(), "Newznab" | "Torznab")
+            || !crate::prowlarr::validators::settings_valid(p)
         {
             continue;
         }
@@ -911,8 +920,10 @@ async fn vip_indexers(
         else {
             continue;
         };
-        let date = crate::prowlarr::validators::parse_date(text)
-            .ok_or_else(|| anyhow::anyhow!("{}: VIP expiration {text:?} is not a date", p.name))?;
+        let Some(date) = crate::prowlarr::validators::parse_date(text) else {
+            tracing::warn!("{}: VIP expiration {text:?} is not a date", p.name);
+            continue;
+        };
         if matches(date.and_time(chrono::NaiveTime::MIN)) {
             out.push(p.name.clone());
         }
@@ -1394,6 +1405,32 @@ async fn removed_movie(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> {
         HealthType::Error,
         message,
         "#movie-was-removed-from-tmdb",
+    ))
+}
+
+/// Sonarr's `RemovedSeriesCheck`: the series TheTVDB no longer has, which a
+/// refresh marked as deleted.
+async fn removed_series(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> {
+    const SOURCE: &str = "RemovedSeriesCheck";
+    let deleted: Vec<String> = ctx
+        .db
+        .call(|conn| {
+            Ok(store::series::list(conn)?
+                .into_iter()
+                .filter(|s| s.status == crate::model::SeriesStatus::Deleted)
+                .map(|s| format!("{} (tvdbid {})", s.title, s.tvdb_id))
+                .collect())
+        })
+        .await?;
+    if deleted.is_empty() {
+        return Ok(HealthCheck::ok(SOURCE));
+    }
+    let were = if deleted.len() == 1 { "was" } else { "were" };
+    Ok(HealthCheck::new(
+        SOURCE,
+        HealthType::Error,
+        format!("Series {} {were} removed from TheTVDB", deleted.join(", ")),
+        "#series-removed-from-thetvdb",
     ))
 }
 
@@ -2198,6 +2235,56 @@ mod tests {
             assert!(runs_for(crate::Personality::Prowlarr, source));
             assert!(!runs_for(crate::Personality::Sonarr, source));
             assert!(!runs_for(crate::Personality::Radarr, source));
+        }
+    }
+
+    #[tokio::test]
+    async fn series_thetvdb_dropped_are_an_error() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let source = "RemovedSeriesCheck";
+        assert!(runs_for(crate::Personality::Sonarr, source));
+        assert!(!runs_for(crate::Personality::Radarr, source));
+        let runtime = crate::commands::Runtime::new(
+            db.clone(),
+            std::sync::Arc::new(crate::downloads::Downloads::new(
+                db.clone(),
+                crate::downloadclients::DownloadClientService::new(db.clone()),
+            )),
+            std::sync::Arc::new(Utc::now),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        let said = |runtime: &crate::commands::Runtime| {
+            let health = runtime.health();
+            health.into_iter().find(|h| h.source == source)
+        };
+        for (id, status, message) in [
+            (1, crate::model::SeriesStatus::Ended, None),
+            (
+                2,
+                crate::model::SeriesStatus::Deleted,
+                Some("Series Two (tvdbid 2) was removed from TheTVDB"),
+            ),
+            (
+                3,
+                crate::model::SeriesStatus::Deleted,
+                Some("Series Two (tvdbid 2), Three (tvdbid 3) were removed from TheTVDB"),
+            ),
+        ] {
+            db.call(move |c| {
+                let title = ["", "One", "Two", "Three"][id as usize];
+                let mut s = crate::decision::testing::series(id, title, 1);
+                s.tvdb_id = id;
+                s.status = status;
+                store::series::insert(c, &s)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            runtime.check_health(CheckSet::SeriesRefreshed).await;
+            let found = said(&runtime);
+            assert_eq!(found.as_ref().map(|h| h.message.as_str()), message);
         }
     }
 

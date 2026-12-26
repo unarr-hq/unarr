@@ -106,6 +106,25 @@ def create(psql, dsn, env):
         psql(app, fixture_sql(app))
         env[f"UNARR_TEST_{app.upper()}_POSTGRES"] = f"{dsn} user=reader dbname={app}"
         env[f"UNARR_TEST_{app.upper()}_POSTGRES_BACKEND"] = f"{dsn} user=unarr_runtime dbname={app}"
-    psql("postgres", "CREATE DATABASE future TEMPLATE sonarr;")
-    psql("future", 'UPDATE "VersionInfo" SET "Version"=99999 WHERE "Version"=(SELECT max("Version") FROM "VersionInfo");')
-    env["UNARR_TEST_FUTURE_POSTGRES"] = f"{dsn} user=reader dbname=future"
+    # Keep the reference library untouched. A renamed column and a NULL in
+    # that same column exercise different paths in the importer.
+    variants = {
+        "future": """
+            UPDATE "VersionInfo" SET "Version" = 99999
+            WHERE "Version" = (SELECT max("Version") FROM "VersionInfo");
+        """,
+        "missing_column": 'ALTER TABLE "Series" RENAME COLUMN "Added" TO "Renamed";',
+        "unreadable": 'UPDATE "Series" SET "Path" = NULL;',
+        "bad_rows": """
+            ALTER TABLE "Series" ADD COLUMN "Unused" double precision DEFAULT 'NaN';
+            UPDATE "Series" SET "Added" = NULL, "Actors" = '{', "Tags" = '[1, 1, 999]' WHERE "Id" = 1;
+            UPDATE "EpisodeFiles" SET "Quality" = '{' WHERE "Id" = 361;
+            INSERT INTO "Tags" ("Id", "Label") SELECT 900, "Label" FROM "Tags" WHERE "Id" = 1;
+            GRANT CREATE ON DATABASE bad_rows TO unarr_runtime;
+        """,
+    }
+    for name, sql in variants.items():
+        psql("postgres", f"CREATE DATABASE {name} TEMPLATE sonarr;")
+        psql(name, sql)
+        env[f"UNARR_TEST_{name.upper()}_POSTGRES"] = f"{dsn} user=reader dbname={name}"
+    env["UNARR_TEST_BAD_ROWS_POSTGRES_BACKEND"] = f"{dsn} user=unarr_runtime dbname=bad_rows"

@@ -207,6 +207,11 @@ pub async fn list(State(state): State<AppState>, uri: Uri) -> ApiResult<Json<Val
     {
         return Err(ApiError::blank_path());
     }
+    if movie_id.is_none() && download_id.as_deref().is_none_or(|v| v.trim().is_empty()) {
+        if let Some(relative) = folder.as_deref().filter(|f| !f.starts_with('/')) {
+            return Err(ApiError::relative_path(relative));
+        }
+    }
     let (db, downloads, env2) = (state.db().clone(), state.movie_downloads().clone(), env.clone());
     let items = blocking::run(move || match movie_id {
         Some(id) if download_id.as_deref().is_none_or(|d| d.trim().is_empty()) => {

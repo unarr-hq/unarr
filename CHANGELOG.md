@@ -17,8 +17,52 @@ an original (issue #9) is an entry of its own. How a version is cut:
   Lidarr and Prowlarr. Each personality can import an existing library
   once and run directly from its own PostgreSQL schema.
 
+## 0.5.0 — 2026-12-26
+
+**Before you upgrade**
+
+- Sonarr, Radarr and Lidarr: a release profile with an invalid pattern now
+  refuses every release it applies to, as in the originals. If nothing is
+  grabbed any more, check your release profiles.
+- Scripts that use the API: a request with a value of the wrong type is now
+  refused, as in the originals.
+
 **Fixed**
 
+- Sonarr, Radarr, Lidarr and Prowlarr: a row of the original's database that
+  cannot be read no longer stops the start (a series without the date it was
+  added, a tag twice on a series, a pending release that is no JSON). Its bad
+  value is read as empty or, if it cannot do without, the row is left out; the
+  log names it.
+- Sonarr, Radarr, Lidarr and Prowlarr: an original's database that lacks a
+  column Unarr needs, as a later version's may, stops the import with the
+  reason. In Lidarr the column's name was taken as the value of every row.
+  So does a library in which no series or movie can be read.
+- Sonarr, Radarr and Lidarr: when the root folder cannot be read, a rescan
+  fails and keeps the files in the library. It forgot them.
+- Sonarr, Radarr and Lidarr: moving an item to another disk moves its links
+  and leaves alone what they lead to. The files of a linked folder were moved
+  too. *Differs* from the originals, where the move fails on some links.
+- Sonarr and Radarr: a path with a step up (`/tv/x/../Show`) no longer loses
+  its files at a rescan.
+- Sonarr and Radarr: *Clean Library* does nothing after an answer of an import
+  list (Simkl, TMDb) that is not the one expected. It took it for an empty
+  list. *Differs* from Radarr's original when `sync/activities` of Simkl is
+  the one that cannot be read: nothing is cleaned even if other lists worked.
+- Sonarr: a manual import that finds another file in its place has the series
+  rescanned, so that this file enters the library.
+- Radarr: `.mk3d` files are movies in a scan too. A rescan forgot them.
+- Lidarr: an artist's path with two slashes, a dot step or a slash at the end
+  no longer loses its files at a rescan. *Differs* from the original, which
+  adds the same file twice.
+- Lidarr: a rescan of all keeps the files of an artist whose folder is there
+  but holds no music, and any rescan those in a folder that cannot be read.
+  *Differs* from the original, which forgets the first unless it fails.
+- Lidarr: a rescan of a folder with `_` or `%` in its name leaves the files of
+  similar names alone. *Differs* from the original.
+- Lidarr: *Manual Import* gives one file to all the tracks chosen, not to the
+  first alone.
+- Lidarr: *Unmapped Files, Add missing* and the scheduled scan add the artists and albums the library does not have.
 - Prowlarr: a tag can be deleted. Every delete answered that the tag did not
   exist and kept it. A tag still used by an indexer, a notification, an
   indexer proxy or an application is refused, as in the original.
@@ -29,6 +73,95 @@ an original (issue #9) is an entry of its own. How a version is cut:
   original, whose whole list fails when a stored indexer names no definition.
 - Sonarr, Radarr, Lidarr and Prowlarr: when the database cannot be read,
   deleting a tag reports the error, not that the tag does not exist.
+- Sonarr, Radarr, Lidarr and Prowlarr: a save the original refuses is refused
+  and changes nothing: a request that is not the resource it should be, a
+  provider, a custom format or an auto tagging condition of an unknown kind,
+  and a number too large. A value stored before is still read. *Differs*
+  from the originals where they save what they then cannot read and answer
+  500: here it is a 400 and nothing is saved.
+- Sonarr, Radarr, Lidarr and Prowlarr: the limits of the originals are checked
+  when saving, with their messages: priorities, download clients, quality
+  profiles and sizes, metadata profiles, the language of the UI, conditions,
+  remote paths, ports and trusted networks. Radarr, Lidarr and Prowlarr no
+  longer take *Basic* as the authentication method, as the originals.
+- Sonarr, Radarr, Lidarr and Prowlarr: the *Log Size Limit* is saved and
+  followed. It was always 1 MB.
+- Sonarr, Radarr, Lidarr and Prowlarr: a tag sent twice is saved once. A Sonarr
+  series with a repeated or an unknown tag no longer fails with an error 500.
+- Sonarr and Lidarr: the order sent with a delay profile is saved.
+- Sonarr, Radarr, Lidarr and Prowlarr: deleting an id that cannot exist (0, a
+  negative one, one too large) answers an error, as the originals.
+- Sonarr, Radarr, Lidarr and Prowlarr: what a request sends is read as the
+  originals read it, everywhere ([#244](https://github.com/unarr-hq/unarr/issues/244)).
+  A value of another type (a text for a number, a fraction, an unknown name)
+  is refused with the original's message and nothing is saved: it was saved as
+  0, *off* or empty. A name in another case, a number written as a text, an
+  option by its number and a comma after the last value are accepted: they
+  were lost or refused.
+- Sonarr, Radarr, Lidarr and Prowlarr: saving an indexer, a download client, a
+  notification, an import list, a metadata consumer or a condition without its
+  settings is refused. It was saved with the defaults, its address and its
+  password gone. *Differs* from the originals, which answer 500.
+- Sonarr, Radarr, Lidarr and Prowlarr: a text sent as null to a settings page
+  keeps the setting. It was emptied.
+- Sonarr, Radarr, Lidarr and Prowlarr: a custom filter without a name or a
+  type, a quality without a title and a file without a quality are refused, as
+  the originals. A tag without a label is too. *Differs* from Sonarr and
+  Prowlarr, which answer 500.
+- Sonarr: deleting a quality profile that does not exist answers 200, as in
+  the original, not 404.
+- Sonarr and Radarr: the terms of a release profile can be one text with
+  commas, as in the originals. They were lost.
+- Lidarr: the `profileId` sent with an album is not saved, as in the original.
+- Sonarr, Radarr and Lidarr: the patterns of custom formats are read as .NET
+  reads them. What the originals refuse is refused when saving, what they
+  accept works. A stored pattern that cannot be read matches nothing and is
+  named once in the log. *Differs*: a few letters that change length or
+  shape with their case (`ſ`, `ς`) match in either case, an emoji counts as
+  one character, and balancing groups, very large repeats and a reference to
+  a group inside a lookbehind are saved but match nothing.
+- Sonarr, Radarr and Lidarr: a release profile with an invalid pattern refuses
+  every release it applies to, as the originals. It was ignored.
+- Sonarr and Radarr: a release for an episode or a movie whose file is missing
+  from the database is refused where the originals refuse it.
+- Sonarr and Radarr: an imported series or movie keeps a tag that does not
+  exist, which decides its delay and release profiles.
+- Radarr and Prowlarr: a number the original does not know, in an imported
+  database, no longer makes a movie available before its release nor an
+  application synced.
+- Sonarr, Radarr and Lidarr: a torrent whose seeders or peers are no whole
+  number is left out, as in the originals. *Differs*: a feed that starts with
+  a byte order mark is read.
+- Prowlarr: an indexer whose account ended on 0001-01-01 is not searched. One
+  VIP date that cannot be read no longer hides the warnings about the others.
+  The average response time leaves out times that are no number.
+- Sonarr: *System > Status* reports the series removed from TheTVDB.
+- Sonarr, Radarr and Prowlarr: a query value that cannot be read is an error
+  400 that names it. It was ignored. *Differs* in Prowlarr where the original
+  answers 500 (`cat`, `ep`, `indexers`): those are still ignored.
+- Sonarr and Radarr: a series, an episode, a movie or a movie file saved
+  without an `id`, or with 0, is the one of the address.
+- Sonarr and Radarr: *Manual Import* of a series or a movie whose folder is
+  missing answers an error, as the originals.
+- Sonarr, Radarr and Lidarr: a manual import of a file that is no longer there
+  ends as failed. It ended as completed. *Differs*: the other files are
+  imported, where the originals stop at the first one missing.
+- Radarr: *Discover* leaves out the movies of lists that failed recently or
+  whose settings are not valid.
+- Sonarr, Radarr, Lidarr and Prowlarr: the folder browser shows hidden and
+  linked folders and leaves out the ones the originals leave out.
+- Lidarr and Prowlarr: `Location` names what was created, under `/api/v1`.
+- Lidarr: the message of a finished NZBGet download gives the script's status.
+  It said `{scriptStatus}`.
+- Sonarr, Radarr, Lidarr and Prowlarr: the settings of an indexer, a download
+  client, a notification, an import list, a metadata consumer, an application
+  and a condition are read by their types too. A number for a host or a text
+  for a switch is refused and nothing is saved: it was saved as it was sent.
+  A number that cannot be read is 0, and a setting sent as null has its
+  default, as in the originals. *Differs* from the originals in the refusal:
+  400 with the setting's name, not 500.
+- Prowlarr: an indexer saved with some of its settings has the defaults of the
+  others, and a setting the indexer does not have is not saved.
 
 ## 0.4.0 — 2026-12-25
 

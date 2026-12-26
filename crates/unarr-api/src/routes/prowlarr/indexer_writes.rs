@@ -7,19 +7,22 @@ use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use unarr_core::model::{Provider, ProviderKind};
+use unarr_core::prowlarr::indexers::settings_fields;
 use unarr_core::prowlarr::service::NabIndexer;
 use unarr_core::store;
 use unarr_core::validation::{self, ValidationFailure};
+use unarr_core::Personality;
 
 use super::indexers::not_found;
 use crate::error::{ApiError, ApiResult};
 use crate::query::Params;
+use crate::routes::limits;
+use crate::schemas;
 use crate::state::AppState;
 
 const KIND: ProviderKind = ProviderKind::Indexer;
-const PRIVATE_VALUE: &str = "********";
 
 async fn body_of(request: Request) -> ApiResult<(Params, Value)> {
     let params = Params::from_uri(request.uri());
@@ -85,37 +88,8 @@ async fn validate_resource(state: &AppState, body: &Value, id: i64, post: bool) 
             ));
         }
     }
-    let priority = body["priority"].as_i64().unwrap_or(0);
-    if !(1..=50).contains(&priority) {
-        let mut f = ValidationFailure::rule(
-            "Priority",
-            "InclusiveBetweenValidator",
-            &format!("'Priority' must be between 1 and 50. You entered {priority}."),
-            json!(priority),
-        );
-        f.placeholders = vec![
-            ("from".into(), json!(1)),
-            ("to".into(), json!(50)),
-            ("value".into(), json!(priority)),
-        ];
-        failures.push(f);
-    }
-    let client = body["downloadClientId"].as_i64().unwrap_or(0);
-    if client > 0 {
-        let exists = state
-            .db()
-            .call(move |c| store::providers::get_provider(c, ProviderKind::DownloadClient, client))
-            .await?
-            .is_some();
-        if !exists {
-            failures.push(ValidationFailure::rule(
-                "DownloadClientId",
-                "DownloadClientExistsValidator",
-                "Download Client does not exist",
-                json!(client),
-            ));
-        }
-    }
+    failures.extend(limits::priority_failure(state.personality(), body));
+    failures.extend(limits::download_client_failure(state, body).await?);
     if post && !body["fields"].is_array() {
         failures.push(ValidationFailure::not_null("Fields"));
     }
@@ -124,28 +98,6 @@ async fn validate_resource(state: &AppState, body: &Value, id: i64, post: bool) 
     } else {
         Err(ApiError::ValidationPascal(failures))
     }
-}
-
-/// Set `value` at the dotted `name` of `settings`.
-fn set_path(settings: &mut Map<String, Value>, name: &str, value: Value) {
-    match name.split_once('.') {
-        Some((head, rest)) => {
-            let child = settings.entry(head.to_string()).or_insert_with(|| json!({}));
-            if !child.is_object() {
-                *child = json!({});
-            }
-            if let Value::Object(map) = child {
-                set_path(map, rest, value);
-            }
-        }
-        None => {
-            settings.insert(name.to_string(), value);
-        }
-    }
-}
-
-fn get_path<'a>(settings: &'a Value, name: &str) -> &'a Value {
-    name.split('.').fold(settings, |v, key| &v[key])
 }
 
 /// `IndexerResourceMapper.ToModel`: the stored indexer a resource
@@ -157,29 +109,19 @@ fn to_model(
     existing: Option<&Provider>,
     now: chrono::DateTime<chrono::Utc>,
 ) -> ApiResult<Provider> {
-    let Some(fields) = body["fields"].as_array() else {
+    if !body["fields"].is_array() {
         return Err(ApiError::ServerException {
             message: "Object reference not set to an instance of an object.".into(),
             exception: "System.NullReferenceException".into(),
         });
-    };
+    }
     // The settings are the fields alone: what is not a field (the site's
     // capabilities) is gone until the indexer is enabled and saved again.
-    let mut settings = json!({});
-    if let Value::Object(map) = &mut settings {
-        for field in fields {
-            let Some(name) = field["name"].as_str() else {
-                continue;
-            };
-            let mut value = field.get("value").cloned().unwrap_or(Value::Null);
-            if value.as_str() == Some(PRIVATE_VALUE) {
-                value = existing
-                    .map(|e| get_path(&e.settings, name).clone())
-                    .unwrap_or(Value::Null);
-            }
-            set_path(map, name, value);
-        }
-    }
+    let implementation = body["implementation"].as_str().unwrap_or_default();
+    let fields = settings_fields(implementation).unwrap_or_default();
+    let schema = json!({"configContract": body["configContract"], "fields": fields});
+    let stored = existing.map(|e| &e.settings);
+    let settings = schemas::read_fields(Personality::Prowlarr, &schema, &body["fields"], stored)?;
     let int = |key: &str, default: i64| body[key].as_i64().unwrap_or(default);
     let added = existing
         .and_then(|e| e.attributes["added"].as_str().map(str::to_string))
@@ -191,10 +133,7 @@ fn to_model(
         implementation: body["implementation"].as_str().unwrap_or("").to_string(),
         config_contract: body["configContract"].as_str().unwrap_or("").to_string(),
         settings,
-        tags: body["tags"]
-            .as_array()
-            .map(|a| a.iter().filter_map(Value::as_i64).collect())
-            .unwrap_or_default(),
+        tags: limits::tags_of(&body["tags"]),
         attributes: json!({
             "enable": body["enable"].as_bool().unwrap_or(false),
             "priority": int("priority", 25),
@@ -216,17 +155,23 @@ fn no_definition() -> ApiError {
 }
 
 /// `IndexerFactory.Create`/`Update` map a Cardigann indexer's definition
-/// before they store it: one that could not be read back is refused.
-async fn check_definition(state: &AppState, p: &Provider) -> ApiResult<()> {
-    if p.implementation != "Cardigann" {
+/// before they store it, and build the class every implementation names:
+/// an indexer that could not be read back is refused.
+async fn check_readable(state: &AppState, p: &Provider) -> ApiResult<()> {
+    let (definitions, row) = (state.prowlarr_definitions(), p.clone());
+    let readable = tokio::task::spawn_blocking(move || definitions.resource_by_id(&row).is_some())
+        .await
+        .map_err(anyhow::Error::from)?;
+    if readable {
         return Ok(());
     }
-    let (definitions, p) = (state.prowlarr_definitions(), p.clone());
-    tokio::task::spawn_blocking(move || definitions.resource_by_id(&p))
-        .await
-        .map_err(anyhow::Error::from)?
-        .map(|_| ())
-        .ok_or_else(no_definition)
+    if p.implementation == "Cardigann" {
+        return Err(no_definition());
+    }
+    Err(ApiError::BadRequest(format!(
+        "Unknown implementation {:?}",
+        p.implementation
+    )))
 }
 
 /// `IndexerResourceMapper.ToModel` for a Cardigann indexer: the fields the
@@ -399,7 +344,7 @@ pub async fn create(State(state): State<AppState>, request: Request) -> ApiResul
         verify(failures, !force)?;
     }
     let mut model = with_capabilities(&state, model).await?;
-    check_definition(&state, &model).await?;
+    check_readable(&state, &model).await?;
     let id = state
         .db()
         .call(move |c| {
@@ -416,7 +361,13 @@ pub async fn create(State(state): State<AppState>, request: Request) -> ApiResul
     state
         .applications()
         .spawn(move |a| async move { a.indexer_added(id, now).await });
-    Ok((StatusCode::CREATED, Json(resource)).into_response())
+    let location = format!("{}/api/v1/indexer/{id}", state.settings().url_base);
+    Ok((
+        StatusCode::CREATED,
+        [(axum::http::header::LOCATION, location)],
+        Json(resource),
+    )
+        .into_response())
 }
 
 /// `PUT /indexer/{id}`: 202 with the resource.
@@ -441,7 +392,7 @@ pub async fn update(
         }
     }
     let model = with_capabilities(&state, model).await?;
-    check_definition(&state, &model).await?;
+    check_readable(&state, &model).await?;
     state
         .db()
         .call(move |c| store::providers::update_provider(c, &model))
@@ -537,7 +488,7 @@ pub async fn bulk_update(State(state): State<AppState>, request: Request) -> Api
                 .as_str()
             {
                 "remove" => p.tags.retain(|t| !tags.contains(t)),
-                "replace" => p.tags = tags,
+                "replace" => p.tags = limits::tags_of(&json!(tags)),
                 _ => {
                     for t in tags {
                         if !p.tags.contains(&t) {
@@ -568,7 +519,7 @@ pub async fn bulk_update(State(state): State<AppState>, request: Request) -> Api
                 }
             }
         }
-        check_definition(&state, &p).await?;
+        check_readable(&state, &p).await?;
         updated.push(p);
     }
     let saved = updated.clone();

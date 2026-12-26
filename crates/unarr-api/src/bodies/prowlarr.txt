@@ -1,0 +1,169 @@
+enum ApplicationSyncLevel NzbDrone.Core.Applications.ApplicationSyncLevel disabled addOnly fullSync
+enum ApplyTags Prowlarr.Api.V1.ApplyTags add remove replace
+enum AuthenticationRequiredType NzbDrone.Core.Authentication.AuthenticationRequiredType enabled disabledForLocalAddresses
+enum AuthenticationType NzbDrone.Core.Authentication.AuthenticationType none basic forms external
+enum BookSearchParam NzbDrone.Core.Indexers.BookSearchParam q title author publisher genre year
+enum CertificateValidationType NzbDrone.Core.Security.CertificateValidationType enabled disabledForLocalAddresses disabled
+enum DownloadProtocol NzbDrone.Core.Indexers.DownloadProtocol unknown usenet torrent
+enum IndexerPrivacy NzbDrone.Core.Indexers.IndexerPrivacy public semiPrivate private
+enum MovieSearchParam NzbDrone.Core.Indexers.MovieSearchParam q imdbId tmdbId imdbTitle imdbYear traktId genre doubanId year
+enum MusicSearchParam NzbDrone.Core.Indexers.MusicSearchParam q album artist label year genre track
+enum PrivacyLevel NzbDrone.Core.Annotations.PrivacyLevel normal password apiKey userName
+enum ProviderMessageType NzbDrone.Core.ThingiProvider.ProviderMessageType info warning error
+enum ProxyType NzbDrone.Common.Http.Proxy.ProxyType http socks4 socks5
+enum SearchParam NzbDrone.Core.Indexers.SearchParam q
+enum TvSearchParam NzbDrone.Core.Indexers.TvSearchParam q season ep imdbId tvdbId rId tvMazeId traktId tmdbId doubanId genre year
+enum UpdateMechanism NzbDrone.Core.Update.UpdateMechanism builtIn script external=10 apt=11 docker=12
+type AppProfileResource Prowlarr.Api.V1.Profiles.App.AppProfileResource id:i=~ name:s enableRss:b enableAutomaticSearch:b enableInteractiveSearch:b minimumSeeders:i
+type ApplicationBulkResource Prowlarr.Api.V1.Applications.ApplicationBulkResource ids:[i]=[] tags:[i] applyTags:ApplyTags syncLevel:ApplicationSyncLevel?
+type ApplicationResource Prowlarr.Api.V1.Applications.ApplicationResource id:i=~ name:s fields:[Field] implementationName:s implementation:s configContract:s infoLink:s message:ProviderMessage tags:<i> presets:[ApplicationResource] syncLevel:ApplicationSyncLevel enable:b testCommand:s
+type CustomFilterResource Prowlarr.Api.V1.CustomFilters.CustomFilterResource id:i=~ type:s label:s filters:[{o}]
+type DevelopmentConfigResource Prowlarr.Api.V1.Config.DevelopmentConfigResource id:i=~ consoleLogLevel:s logSql:b logIndexerResponse:b logRotate:i filterSentryEvents:b
+type DownloadClientBulkResource Prowlarr.Api.V1.DownloadClient.DownloadClientBulkResource ids:[i]=[] tags:[i] applyTags:ApplyTags enable:b? priority:i?
+type DownloadClientCategory NzbDrone.Core.Download.DownloadClientCategory clientCategory:s categories:[i]
+type DownloadClientConfigResource Prowlarr.Api.V1.Config.DownloadClientConfigResource id:i=~
+type DownloadClientResource Prowlarr.Api.V1.DownloadClient.DownloadClientResource id:i=~ name:s fields:[Field] implementationName:s implementation:s configContract:s infoLink:s message:ProviderMessage tags:<i> presets:[DownloadClientResource] enable:b protocol:DownloadProtocol priority:i categories:[DownloadClientCategory]=[] supportsCategories:b
+type Field Prowlarr.Http.ClientSchema.Field order:i name:s label:s unit:s helpText:s helpTextWarning:s helpLink:s value:o type:s advanced:b selectOptions:[SelectOption] selectOptionsProviderAction:s section:s hidden:s privacy:PrivacyLevel placeholder:s isFloat:b
+type HostConfigResource Prowlarr.Api.V1.Config.HostConfigResource id:i=~ bindAddress:s port:i sslPort:i enableSsl:b launchBrowser:b authenticationMethod:AuthenticationType authenticationRequired:AuthenticationRequiredType allowedHosts:s analyticsEnabled:b username:s password:s passwordConfirmation:s logLevel:s logSizeLimit:i consoleLogLevel:s branch:s apiKey:s sslCertPath:s sslCertPassword:s urlBase:s trustedNetworks:s instanceName:s applicationUrl:s updateAutomatically:b updateMechanism:UpdateMechanism updateScriptPath:s proxyEnabled:b proxyType:ProxyType proxyHostname:s proxyPort:i proxyUsername:s proxyPassword:s proxyBypassFilter:s proxyBypassLocalAddresses:b certificateValidation:CertificateValidationType backupFolder:s backupInterval:i backupRetention:i historyCleanupDays:i trustCgnatIpAddresses:b
+type IndexerBulkResource Prowlarr.Api.V1.Indexers.IndexerBulkResource ids:[i]=[] tags:[i] applyTags:ApplyTags enable:b? appProfileId:i? priority:i? minimumSeeders:i? seedRatio:d? seedTime:i? packSeedTime:i? preferMagnetUrl:b?
+type IndexerCapabilityResource Prowlarr.Api.V1.Indexers.IndexerCapabilityResource id:i=~ limitsMax:i? limitsDefault:i? categories:[IndexerCategory] supportsRawSearch:b searchParams:[SearchParam] tvSearchParams:[TvSearchParam] movieSearchParams:[MovieSearchParam] musicSearchParams:[MusicSearchParam] bookSearchParams:[BookSearchParam]
+type IndexerCategory NzbDrone.Core.Indexers.IndexerCategory id:i name:s description:s
+type IndexerProxyResource Prowlarr.Api.V1.IndexerProxies.IndexerProxyResource id:i=~ name:s fields:[Field] implementationName:s implementation:s configContract:s infoLink:s message:ProviderMessage tags:<i> presets:[IndexerProxyResource] link:s onHealthIssue:b supportsOnHealthIssue:b includeHealthWarnings:b testCommand:s
+type IndexerResource Prowlarr.Api.V1.Indexers.IndexerResource id:i=~ name:s fields:[Field] implementationName:s implementation:s configContract:s infoLink:s message:ProviderMessage tags:<i> presets:[IndexerResource] indexerUrls:[s] legacyUrls:[s] definitionName:s description:s language:s encoding:s enable:b redirect:b supportsRss:b supportsSearch:b supportsRedirect:b supportsPagination:b appProfileId:i protocol:DownloadProtocol privacy:IndexerPrivacy capabilities:IndexerCapabilityResource priority:i downloadClientId:i added:t status:IndexerStatusResource sortName:s
+type IndexerStatusResource Prowlarr.Api.V1.Indexers.IndexerStatusResource id:i=~ indexerId:i disabledTill:t? mostRecentFailure:t? initialFailure:t?
+type NotificationResource Prowlarr.Api.V1.Notifications.NotificationResource id:i=~ name:s fields:[Field] implementationName:s implementation:s configContract:s infoLink:s message:ProviderMessage tags:<i> presets:[NotificationResource] link:s onGrab:b onHealthIssue:b onHealthRestored:b onApplicationUpdate:b supportsOnGrab:b includeManualGrabs:b supportsOnHealthIssue:b supportsOnHealthRestored:b includeHealthWarnings:b supportsOnApplicationUpdate:b testCommand:s
+type ProviderMessage NzbDrone.Core.ThingiProvider.ProviderMessage message:s type:ProviderMessageType
+type ReleaseResource Prowlarr.Api.V1.Search.ReleaseResource id:i=~ guid:s age:i ageHours:d ageMinutes:d size:l files:i? grabs:i? indexerId:i indexer:s subGroup:s releaseHash:s title:s sortTitle:s imdbId:i tmdbId:i tvdbId:i tvMazeId:i publishDate:t commentUrl:s downloadUrl:s infoUrl:s posterUrl:s indexerFlags:[s] categories:[IndexerCategory] magnetUrl:s infoHash:s seeders:i? leechers:i? protocol:DownloadProtocol downloadClientId:i?=~
+type SelectOption NzbDrone.Core.Annotations.SelectOption value:i name:s order:i hint:s parentValue:i?
+type TagResource Prowlarr.Api.V1.Tags.TagResource id:i=~ label:s
+type UiConfigResource Prowlarr.Api.V1.Config.UiConfigResource id:i=~ firstDayOfWeek:i calendarWeekColumnHeader:s shortDateFormat:s longDateFormat:s timeFormat:s showRelativeDates:b enableColorImpairedMode:b uiLanguage:s theme:s
+body DELETE /applications/bulk ApplicationBulkResource json
+body DELETE /downloadclient/bulk DownloadClientBulkResource json
+body DELETE /indexer/bulk IndexerBulkResource json
+body POST /applications ApplicationResource json
+body POST /applications/action/{name} ApplicationResource json
+body POST /applications/test ApplicationResource
+body POST /appprofile AppProfileResource json
+body POST /customfilter CustomFilterResource json
+body POST /downloadclient DownloadClientResource json
+body POST /downloadclient/action/{name} DownloadClientResource json
+body POST /downloadclient/test DownloadClientResource
+body POST /indexer IndexerResource json
+body POST /indexer/action/{name} IndexerResource json
+body POST /indexer/test IndexerResource
+body POST /indexerproxy IndexerProxyResource json
+body POST /indexerproxy/action/{name} IndexerProxyResource json
+body POST /indexerproxy/test IndexerProxyResource
+body POST /notification NotificationResource json
+body POST /notification/action/{name} NotificationResource json
+body POST /notification/test NotificationResource
+body POST /search ReleaseResource json
+body POST /search/bulk [ReleaseResource] json
+body POST /tag TagResource json
+body PUT /applications/bulk ApplicationBulkResource json
+body PUT /applications/{id} ApplicationResource json
+body PUT /appprofile/{id} AppProfileResource json
+body PUT /config/development/{id} DevelopmentConfigResource json
+body PUT /config/downloadclient/{id} DownloadClientConfigResource json
+body PUT /config/host/{id} HostConfigResource json
+body PUT /config/ui/{id} UiConfigResource json
+body PUT /customfilter/{id} CustomFilterResource json
+body PUT /downloadclient/bulk DownloadClientBulkResource json
+body PUT /downloadclient/{id} DownloadClientResource json
+body PUT /indexer/bulk IndexerBulkResource json
+body PUT /indexer/{id} IndexerResource json
+body PUT /indexerproxy/{id} IndexerProxyResource json
+body PUT /notification/{id} NotificationResource json
+body PUT /tag/{id} TagResource json
+fields AlphaRatioSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s useFreeleechToken:i freeleechOnly:b excludeScene:b
+fields AnidexSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b authorisedOnly:b languagesOnly:[i]
+fields AnimeBytesSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s passkey:s freeleechOnly:b excludeRaw:b excludeHentai:b searchByYear:b enableSonarrCompatibility:b useFilenameForSingleEpisodes:b addJapaneseTitle:b addRomajiTitle:b addAlternativeTitle:b
+fields AppriseSettings serverUrl:s configurationKey:s statelessUrls:s notificationType:i tags:[s] authUsername:s authPassword:s
+fields Aria2Settings host:s port:i rpcPath:s useSsl:b secretToken:s directory:s
+fields AvistazSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s pid:s freeleechOnly:b
+fields BakaBTSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s freeleechOnly:b addRomajiTitle:b appendSeason:b adultContent:b
+fields BeyondHDSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b apiKey:s rssKey:s freeleechOnly:b limitedOnly:b refundOnly:b rewindOnly:b searchTypes:[i]
+fields BroadcastheNetSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b apiKey:s
+fields CardigannSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b definitionFile:s
+fields CookieTorrentBaseSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b cookie:s
+fields CustomScriptSettings path:s arguments:s
+fields DICMusicSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s useFreeleechToken:i cookie:s
+fields DelugeSettings host:s port:i useSsl:b urlBase:s password:s category:s priority:i addPaused:b
+fields DiscordSettings webHookUrl:s username:s avatar:s author:s grabFields:[i]
+fields DownloadStationSettings host:s port:i useSsl:b username:s password:s category:s tvDirectory:s
+fields EmailSettings server:s port:i useEncryption:i username:s password:s from:s to:[s] cc:[s] bcc:[s]
+fields FileListSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s passkey:s freeleechOnly:b
+fields FlareSolverrSettings host:s requestTimeout:i
+fields FloodSettings host:s port:i useSsl:b urlBase:s username:s password:s destination:s tags:[s] additionalTags:[i] addPaused:b
+fields FreeboxDownloadSettings host:s port:i useSsl:b apiUrl:s appId:s appToken:s destinationDirectory:s category:s priority:i addPaused:b
+fields GazelleGamesSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b apikey:s searchGroupNames:b freeleechOnly:b
+fields GazelleSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s useFreeleechToken:i
+fields GotifySettings server:s appToken:s priority:i
+fields GreatPosterWallSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s useFreeleechToken:i cookie:s freeleechOnly:b
+fields HDBitsSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s apiKey:s codecs:[i] mediums:[i] origins:[i] freeleechOnly:b useFilenames:b
+fields HadoukenSettings host:s port:i useSsl:b urlBase:s username:s password:s category:s
+fields HeadphonesSettings baseUrl:s username:s password:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i?
+fields HttpSettings host:s port:i username:s password:s
+fields IPTorrentsSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b cookie:s userAgent:s freeLeechOnly:b searchSortBy:i
+fields ImmortalSeedSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s freeleechOnly:b
+fields JoinSettings apiKey:s deviceIds:s deviceNames:s priority:i
+fields LazyLibrarianSettings prowlarrUrl:s baseUrl:s apiKey:s authUsername:s authPassword:s syncCategories:[i]
+fields LibbleSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s twoFactorAuthCode:s
+fields LidarrSettings prowlarrUrl:s baseUrl:s apiKey:s authUsername:s authPassword:s syncCategories:[i] syncRejectBlocklistedTorrentHashesWhileGrabbing:b
+fields MTeamTpSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b apiKey:s freeleechOnly:b
+fields MailgunSettings apiKey:s useEuEndpoint:b from:s senderDomain:s recipients:[s]
+fields MyAnonamouseSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b mamId:s searchType:i searchInDescription:b searchInSeries:b searchInFilenames:b searchLanguages:[i] useFreeleechWedge:b
+fields MylarSettings prowlarrUrl:s baseUrl:s apiKey:s authUsername:s authPassword:s syncCategories:[i]
+fields NebulanceSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b apiKey:s
+fields NewznabSettings baseUrl:s apiPath:s apiKey:s additionalParameters:s vipExpiration:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i?
+fields NoAuthTorrentBaseSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b
+fields NorBitsSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s twoFactorAuthCode:s useFullSearch:b freeLeechOnly:b
+fields NotifiarrSettings aPIKey:s
+fields NtfySettings serverUrl:s accessToken:s userName:s password:s priority:i topics:[s] tags:[s] clickUrl:s
+fields NzbIndexSettings baseUrl:s apiKey:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i?
+fields NzbVortexSettings host:s port:i urlBase:s apiKey:s category:s priority:i
+fields NzbgetSettings host:s port:i useSsl:b urlBase:s username:s password:s category:s priority:i addPaused:b
+fields OrpheusSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b apikey:s useFreeleechToken:i
+fields PassThePopcornSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b aPIUser:s aPIKey:s freeleechOnly:b goldenPopcornOnly:b
+fields PixelHDSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b cookie:s userAgent:s
+fields PneumaticSettings nzbFolder:s strmFolder:s
+fields PreToMeSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s pin:s
+fields ProwlSettings apiKey:s priority:i
+fields PushBulletSettings apiKey:s deviceIds:[s] channelTags:[s] senderId:s
+fields PushcutSettings notificationName:s apiKey:s timeSensitive:b
+fields PushoverSettings apiKey:s userKey:s devices:[s] priority:i retry:i expire:i sound:s
+fields QBittorrentSettings host:s port:i useSsl:b urlBase:s apiKey:s username:s password:s category:s priority:i initialState:i sequentialOrder:b firstAndLast:b contentLayout:i
+fields RTorrentSettings host:s port:i useSsl:b urlBase:s username:s password:s category:s directory:s priority:i addStopped:b
+fields RadarrSettings prowlarrUrl:s baseUrl:s apiKey:s authUsername:s authPassword:s syncCategories:[i] syncRejectBlocklistedTorrentHashesWhileGrabbing:b
+fields ReadarrSettings prowlarrUrl:s baseUrl:s apiKey:s authUsername:s authPassword:s syncCategories:[i] syncRejectBlocklistedTorrentHashesWhileGrabbing:b
+fields RedactedSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b apikey:s useFreeleechToken:i freeloadOnly:b
+fields RuTrackerSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s russianLetters:b useMagnetLinks:b addRussianToTitle:b moveFirstTagsToEndOfReleaseTitle:b moveAllTagsToEndOfReleaseTitle:b
+fields SabnzbdSettings host:s port:i useSsl:b urlBase:s apiKey:s username:s password:s category:s priority:i
+fields SceneHDSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b passkey:s
+fields SendGridSettings apiKey:s from:s recipients:[s]
+fields ShazbatSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s showPagesFetchLimit:i?
+fields SignalSettings host:s port:i useSsl:b senderNumber:s receiverId:s authUsername:s authPassword:s
+fields SimplepushSettings key:s event:s
+fields SlackSettings webHookUrl:s username:s icon:s channel:s
+fields Socks4Settings host:s port:i username:s password:s
+fields Socks5Settings host:s port:i username:s password:s
+fields SonarrSettings prowlarrUrl:s baseUrl:s apiKey:s authUsername:s authPassword:s syncCategories:[i] animeSyncCategories:[i] syncAnimeStandardFormatSearch:b syncRejectBlocklistedTorrentHashesWhileGrabbing:b
+fields SpeedAppSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b email:s password:s apiKey:s
+fields SpeedCDSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s freeleechOnly:b excludeArchives:b
+fields TelegramSettings botToken:s chatId:s topicId:i? sendSilently:b includeAppNameInTitle:b
+fields TolokaSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s freeleechOnly:b stripCyrillicLetters:b
+fields TorrentBlackholeSettings torrentFolder:s saveMagnetFiles:b magnetFileExtension:s
+fields TorrentDaySettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b cookie:s freeLeechOnly:b
+fields TorrentPotatoSettings baseUrl:s user:s passkey:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b
+fields TorrentRssIndexerSettings baseUrl:s cookie:s allowZeroSize:b defaultReleaseSize:d? baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b
+fields TorrentSyndikatSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b apiKey:s productsOnly:b releaseTypes:[i]
+fields TorznabSettings baseUrl:s apiPath:s apiKey:s additionalParameters:s vipExpiration:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b
+fields TransmissionSettings host:s port:i useSsl:b urlBase:s username:s password:s category:s directory:s priority:i addPaused:b
+fields TwitterSettings consumerKey:s consumerSecret:s accessToken:s accessTokenSecret:s mention:s directMessage:b authorizeNotification:s
+fields UTorrentSettings host:s port:i useSsl:b urlBase:s username:s password:s category:s priority:i intialState:i
+fields UniotakuSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s freeleechOnly:b
+fields UsenetBlackholeSettings nzbFolder:s
+fields UserPassTorrentBaseSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s
+fields WebhookSettings url:s method:i username:s password:s
+fields WhisparrSettings prowlarrUrl:s baseUrl:s apiKey:s authUsername:s authPassword:s syncCategories:[i] syncRejectBlocklistedTorrentHashesWhileGrabbing:b
+fields XSpeedsSettings baseUrl:s baseSettings.queryLimit:i? baseSettings.grabLimit:i? baseSettings.limitsUnit:i baseSettings.queryTimeout:i? torrentBaseSettings.appMinimumSeeders:i? torrentBaseSettings.seedRatio:d? torrentBaseSettings.seedTime:i? torrentBaseSettings.packSeedTime:i? torrentBaseSettings.preferMagnetUrl:b username:s password:s freeleechOnly:b

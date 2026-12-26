@@ -181,7 +181,8 @@ class TheInputs(unittest.TestCase):
         got = checks.parse_checks("recyclarr", "true", "both", "true", "/api/v3/log?page=1&pageSize=50", "30")
         self.assertEqual(got, {"recordings": ["recyclarr"], "old_pin": {"request": "/api/v3/log?page=1&pageSize=50",
                                                                          "wait": 30},
-                               "http_audit": True, "compare": ["real", "scaled"], "replays": True})
+                               "http_audit": True, "compare": ["real", "scaled"], "replays": True, "unusual": False})
+        self.assertTrue(checks.parse_checks("", "false", "none", "false", "", "0", "lidarr", "true")["unusual"])
 
     def test_none_and_empty_mean_no_recording(self):
         for value in ("", "none", " , "):
@@ -364,6 +365,7 @@ class TheCopies(unittest.TestCase):
         found = {}
 
         def process(cmd, logfile, env=None, cwd=None):
+            found["command"] = cmd
             # What unarrd would import, at the moment it starts.
             for app in checks.APPS:
                 with contextlib.closing(sqlite3.connect(data / app / f"{app}.db")) as c:
@@ -372,7 +374,8 @@ class TheCopies(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(checks, "Process", process), \
                 mock.patch.object(checks, "wait_up"):
             data = Path(tmp) / "data"
-            checks.start_unarrd(Path("unarrd"), data, Path(tmp) / "log", checks.APPS)
+            checks.start_unarrd(Path("unarrd"), data, Path(tmp) / "log", checks.APPS, wrap=("within",))
+        self.assertEqual(["within", "unarrd"], found["command"][:2])
         for app in checks.APPS:
             got = [found[app].get(k) for k in ("proxyenabled", "proxyhostname", "proxyport")]
             self.assertEqual(got, ["True", "127.0.0.1", "18989"], app)
@@ -646,6 +649,22 @@ class Applying(unittest.TestCase):
         script.write_text('[ "${SHELL_VIA_MOCK:-0}" = 1 ] && MOCK_IS_PROXY=1\n')
         _, comment = self.apply(audit, {"http-audit.txt": text})
         self.assertNotIn("predates SHELL_VIA_MOCK", comment)
+
+    def test_what_is_new_with_the_pin_is_said_as_data(self):
+        entry = {"of": "requests", "cause": "spaces: 202 → 400. The status differs", "where": "tag", "count": 3, "known": 1,
+                 "examples": ["PUT /api/v3/tag/{id}, only spaces, label: 202 → 400 ``` @someone"]}
+        found = {"app": "radarr", "cases": 9, "new": [entry], "gone": []}
+        ran = {"unusual": {"status": "differences", "exit": 0, "requests": 9, "different": 1}}
+        got, comment = self.apply(ran, {"unusual.json": json.dumps(found).encode()})
+        self.assertEqual(got["commits"], [])
+        self.assertIn("9 cases, 1 things that differ with 9.1.2.3456 and are not in main's baseline", comment)
+        self.assertIn("202 → 400 ''' @someone", comment)
+        _, comment = self.apply(ran, {"unusual.json": json.dumps({**found, "new": []}).encode()})
+        self.assertIn("9 cases, nothing new", comment)
+
+    def test_a_comparison_that_did_not_finish_says_no_difference(self):
+        _, comment = self.apply({"unusual": {"status": "failed", "exit": 1}}, {})
+        self.assertIn("failed (exit 1): nothing is said of what differs", comment)
 
     def test_a_capture_is_never_committed(self):
         got, comment = self.apply({"record:transmission": {"status": "skipped"}}, {})

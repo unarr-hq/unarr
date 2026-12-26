@@ -17,6 +17,7 @@ use unarr_core::validation::{self, ValidationFailure};
 
 use crate::error::{ApiError, ApiResult};
 use crate::query::Params;
+use crate::routes::limits;
 use crate::routes::providers::provider_resource;
 use crate::schemas::{self, SchemaKind};
 use crate::state::AppState;
@@ -93,6 +94,7 @@ async fn validate_resource(
             body["configContract"].clone(),
         ));
     }
+    failures.extend(limits::priority_failure(state.personality(), body));
     if method == "POST" && !test && !body["fields"].is_array() {
         failures.push(ValidationFailure::not_null("Fields"));
     }
@@ -119,7 +121,12 @@ fn to_model(
             "Unknown implementation {implementation:?}"
         )));
     };
-    let settings = schemas::read_fields(schema, &body["fields"], existing.map(|e| &e.settings));
+    let settings = schemas::read_fields(
+        personality,
+        schema,
+        schemas::sent_fields(body)?,
+        existing.map(|e| &e.settings),
+    )?;
     let mut attributes = Map::new();
     for (name, default) in ATTRIBUTES {
         let value = body.get(*name).cloned().unwrap_or(Value::Null);
@@ -130,10 +137,7 @@ fn to_model(
         };
         attributes.insert((*name).to_string(), value);
     }
-    let tags: Vec<i64> = body["tags"]
-        .as_array()
-        .map(|a| a.iter().filter_map(Value::as_i64).collect())
-        .unwrap_or_default();
+    let tags: Vec<i64> = limits::tags_of(&body["tags"]);
     Ok(Provider {
         kind: KIND,
         id,
@@ -222,8 +226,9 @@ pub async fn create(State(state): State<AppState>, uri: Uri, Json(body): Json<Va
     let resource = provider_resource(state.personality(), &stored);
     broadcast(&state, "created", resource.clone());
     let location = format!(
-        "{}/api/v3/downloadclient/{}",
+        "{}{}/downloadclient/{}",
         state.settings().url_base,
+        state.personality().api_prefix(),
         stored.id
     );
     Ok((

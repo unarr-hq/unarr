@@ -1582,16 +1582,19 @@ async fn saves_ask_for_the_health_checks_tied_to_them() {
 #[tokio::test]
 async fn the_feed_refuses_absurd_ranges_and_blank_keys() {
     let app = unarr_api::router(build_state());
-    for query in [
-        "pastDays=1000000000",
-        "futureDays=9223372036854775807",
-        "pastDays=-9223372036854775808",
+    // What is no `int` is passed over, the default taken: the originals' feed
+    // controllers have no automatic 400.
+    for (query, status) in [
+        ("pastDays=1000000000", StatusCode::BAD_REQUEST),
+        ("futureDays=1000000000", StatusCode::BAD_REQUEST),
+        ("futureDays=9223372036854775807", StatusCode::OK),
+        ("pastDays=-9223372036854775808", StatusCode::OK),
     ] {
         let request = get(&format!("/feed/v3/calendar/Sonarr.ics?{query}"))
             .header("X-Api-Key", API_KEY)
             .body(Body::empty())
             .unwrap();
-        assert_eq!(status_of(&app, request).await, StatusCode::BAD_REQUEST, "{query}");
+        assert_eq!(status_of(&app, request).await, status, "{query}");
     }
     let wide = get("/feed/v3/calendar/Sonarr.ics?pastDays=36500&futureDays=36500")
         .header("X-Api-Key", API_KEY)

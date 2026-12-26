@@ -12,8 +12,11 @@ use crate::decision::{
     megabytes, quality_model_string, revision_string, size_suffix, Rejection, RejectionReason as R,
     RemoteEpisode, SearchCriteria, SearchKind,
 };
-use crate::model::{Episode, EpisodeFile, HistoryEvent, Protocol, QualityProfile, Series, SeriesType};
-use crate::parser::netregex::{Lazy, NetRegex};
+use crate::model::{
+    Episode, EpisodeFile, HistoryEvent, Protocol, QualityProfile, ReleaseProfile, Series, SeriesType,
+};
+use crate::parser::dotnet::{translate, Options};
+use crate::parser::netregex::Lazy;
 
 /// `SpecificationPriority`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,21 +48,32 @@ impl Subject<'_> {
         &self.remote.release
     }
 
-    /// The files of the release's episodes (`EpisodeFile.Value`).
-    fn files(&self, ctx: &Context<'_>) -> Vec<EpisodeFile> {
+    /// The files of the release's episodes (`EpisodeFile.Value`); `None` is
+    /// one the episode names and the library has no row of.
+    fn file_rows(&self, ctx: &Context<'_>) -> Vec<Option<EpisodeFile>> {
         let mut seen = Vec::new();
-        let mut out = Vec::new();
         for e in self.remote.episodes.iter() {
             if e.episode_file_id != 0 && !seen.contains(&e.episode_file_id) {
                 seen.push(e.episode_file_id);
-                match ctx.lookup.episode_file(e.episode_file_id) {
-                    Some(f) => out.push(f),
-                    None => tracing::debug!("file is no longer available, skipping this file"),
-                }
             }
         }
-        out
+        seen.into_iter().map(|id| ctx.lookup.episode_file(id)).collect()
     }
+
+    /// For the specifications that skip a missing row.
+    fn files(&self, ctx: &Context<'_>) -> Vec<EpisodeFile> {
+        self.file_rows(ctx).into_iter().flatten().collect()
+    }
+}
+
+/// The original's specification reads a row that is not there: it throws, and
+/// the release is refused.
+fn no_file_row(spec: &str) -> Option<Rejection> {
+    permanent(R::DecisionError, no_row_message(spec))
+}
+
+pub(crate) fn no_row_message(spec: &str) -> String {
+    format!("{spec}Specification: Object reference not set to an instance of an object.")
 }
 
 pub type Spec = fn(&Context<'_>, &Subject<'_>) -> Option<Rejection>;
@@ -653,78 +667,89 @@ pub fn raw_disk(_ctx: &Context<'_>, s: &Subject<'_>) -> Option<Rejection> {
 }
 
 /// `TermMatcherService.IsMatch`: `/pattern/flags` is a regex, anything else
-/// a case-insensitive substring.
-pub fn term_matches(term: &str, title: &str) -> bool {
-    if let Some((pattern, modifiers)) = perl_regex(term) {
-        let mut flags = String::new();
-        for m in modifiers.chars() {
-            match m {
-                'i' => flags.push('i'),
-                'm' => flags.push('m'),
-                's' => flags.push('s'),
-                'x' => flags.push('x'),
-                'n' => {}
-                _ => return false,
-            }
-        }
-        let source = if flags.is_empty() {
-            pattern.to_string()
-        } else {
-            format!("(?{flags}){pattern}")
-        };
-        return NetRegex::once(&source, false)
-            .map(|re| re.is_match(title))
-            .unwrap_or(false);
+/// a case-insensitive substring. The error is what the original throws for a
+/// pattern it cannot read.
+fn term_matches(term: &str, title: &str) -> Result<bool, String> {
+    if term.trim().is_empty() {
+        return Err(
+            "The string can't be left empty, null or consist of only whitespaces. (Parameter 'key')".into(),
+        );
     }
-    title.to_lowercase().contains(&term.to_lowercase())
+    let Some((pattern, modifiers)) = perl_regex(term) else {
+        return Ok(title.to_lowercase().contains(&term.to_lowercase()));
+    };
+    let mut options = Options::default();
+    for m in modifiers.chars() {
+        if !options.set(m, true) {
+            return Err(format!("Unknown or unsupported perl regex modifier: {m}"));
+        }
+    }
+    let pattern = translate(pattern, options).map_err(|e| e.to_string())?;
+    let re = fancy_regex::Regex::new(&pattern).map_err(|e| e.to_string())?;
+    Ok(re.is_match(title).unwrap_or(false))
 }
 
 /// `/(?<pattern>.*)/(?<modifiers>[a-z]*)`, matched anywhere in the term.
 fn perl_regex(term: &str) -> Option<(&str, &str)> {
-    let start = term.find('/')?;
-    let rest = &term[start + 1..];
-    let end = rest.rfind('/')?;
-    let pattern = &rest[..end];
-    let modifiers = &rest[end + 1..];
-    if !modifiers.chars().all(|c| c.is_ascii_lowercase()) {
-        // The originals' regex requires `[a-z]*` to the end of the string;
-        // other trailing text means no regex.
-        return None;
+    let (_, rest) = term.split_once('/')?;
+    let (pattern, after) = rest.rsplit_once('/')?;
+    let end = after
+        .find(|c: char| !c.is_ascii_lowercase())
+        .unwrap_or(after.len());
+    Some((pattern, &after[..end]))
+}
+
+/// `ReleaseRestrictionsSpecification`, for the three applications: why the
+/// profiles refuse a title. The error is a term that cannot be read, for
+/// which the original refuses every release.
+pub fn restricted<'p>(
+    profiles: impl Iterator<Item = &'p ReleaseProfile> + Clone,
+    title: &str,
+) -> Result<Option<Restricted>, String> {
+    let found = |terms: &[String]| -> Result<Vec<String>, String> {
+        let mut found = Vec::new();
+        for term in terms {
+            if term_matches(term, title)? {
+                found.push(term.clone());
+            }
+        }
+        Ok(found)
+    };
+    for r in profiles.clone().filter(|r| !r.required.is_empty()) {
+        if found(&r.required)?.is_empty() {
+            return Ok(Some(Restricted::Missing(format!(
+                "Does not contain one of the required terms: {}",
+                r.required.join(", ")
+            ))));
+        }
     }
-    Some((pattern, modifiers))
+    for r in profiles {
+        let found = found(&r.ignored)?;
+        if !found.is_empty() {
+            return Ok(Some(Restricted::Present(format!(
+                "Contains these ignored terms: {}",
+                found.join(", ")
+            ))));
+        }
+    }
+    Ok(None)
+}
+
+pub enum Restricted {
+    Missing(String),
+    Present(String),
 }
 
 pub fn release_restrictions(ctx: &Context<'_>, s: &Subject<'_>) -> Option<Rejection> {
-    let title = &s.release().title;
     let profiles = ctx
         .catalog
         .release_profiles_for(&s.series.tags, s.release().indexer_id);
-    for r in profiles.iter().filter(|r| !r.required.is_empty()) {
-        if !r.required.iter().any(|t| term_matches(t, title)) {
-            return permanent(
-                R::MustContainMissing,
-                format!(
-                    "Does not contain one of the required terms: {}",
-                    r.required.join(", ")
-                ),
-            );
-        }
+    match restricted(profiles.into_iter(), &s.release().title) {
+        Ok(None) => None,
+        Ok(Some(Restricted::Missing(message))) => permanent(R::MustContainMissing, message),
+        Ok(Some(Restricted::Present(message))) => permanent(R::MustNotContainPresent, message),
+        Err(e) => permanent(R::DecisionError, format!("ReleaseRestrictionsSpecification: {e}")),
     }
-    for r in profiles.iter().filter(|r| !r.ignored.is_empty()) {
-        let found: Vec<&str> = r
-            .ignored
-            .iter()
-            .filter(|t| term_matches(t, title))
-            .map(String::as_str)
-            .collect();
-        if !found.is_empty() {
-            return permanent(
-                R::MustNotContainPresent,
-                format!("Contains these ignored terms: {}", found.join(", ")),
-            );
-        }
-    }
-    None
 }
 
 pub fn repack(ctx: &Context<'_>, s: &Subject<'_>) -> Option<Rejection> {
@@ -736,7 +761,10 @@ pub fn repack(ctx: &Context<'_>, s: &Subject<'_>) -> Option<Rejection> {
     if propers == ProperDownloadTypes::DoNotPrefer {
         return None;
     }
-    for file in s.files(ctx) {
+    for file in s.file_rows(ctx) {
+        let Some(file) = file else {
+            return no_file_row("Repack");
+        };
         if upgradable::is_revision_upgrade(&file.quality, quality) {
             if propers == ProperDownloadTypes::DoNotUpgrade {
                 return permanent(R::RepackDisabled, "Repack downloading is disabled");
@@ -798,7 +826,10 @@ pub fn delay(ctx: &Context<'_>, s: &Subject<'_>) -> Option<Rejection> {
     }
     let new_quality = &s.parsed().quality.quality;
     if preferred {
-        for file in s.files(ctx) {
+        for file in s.file_rows(ctx) {
+            let Some(file) = file else {
+                return no_file_row("Delay");
+            };
             if upgradable::compare_quality(s.profile, new_quality.quality_id, file.quality.quality_id).is_eq()
                 && upgradable::compare_revision(new_quality, &file.quality).is_gt()
             {
@@ -849,12 +880,14 @@ pub fn deleted_episode_file(ctx: &Context<'_>, s: &Subject<'_>) -> Option<Reject
     if s.search.is_some() {
         return None;
     }
-    let missing = s.files(ctx).into_iter().any(|f| {
-        let full = format!("{}/{}", s.series.path.trim_end_matches('/'), f.relative_path);
-        !ctx.lookup.file_exists(&full)
-    });
-    if missing {
-        return temporary(R::SeriesNotMonitored, "Series is not monitored");
+    for file in s.file_rows(ctx) {
+        let Some(file) = file else {
+            return no_file_row("DeletedEpisodeFile");
+        };
+        let full = format!("{}/{}", s.series.path.trim_end_matches('/'), file.relative_path);
+        if !ctx.lookup.file_exists(&full) {
+            return temporary(R::SeriesNotMonitored, "Series is not monitored");
+        }
     }
     None
 }
@@ -1023,7 +1056,10 @@ pub fn proper(ctx: &Context<'_>, s: &Subject<'_>) -> Option<Rejection> {
         return None;
     }
     let today = ctx.now.date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc();
-    for file in s.files(ctx) {
+    for file in s.file_rows(ctx) {
+        let Some(file) = file else {
+            return no_file_row("Proper");
+        };
         if upgradable::is_revision_upgrade(&file.quality, &s.parsed().quality.quality) {
             if propers == ProperDownloadTypes::DoNotUpgrade {
                 return permanent(R::PropersDisabled, "Proper downloading is disabled");

@@ -16,6 +16,7 @@ use unarr_core::validation::ValidationFailure;
 
 use super::config;
 use crate::error::{ApiError, ApiResult};
+use crate::routes::limits;
 use crate::routes::settings_writes::{
     accepted, at_least, check, chmod_failure, host_overrides, int, object, recycle_bin_failures, rule,
     save_config, save_host_overrides, text, Kind,
@@ -59,6 +60,17 @@ fn language_exists(id: i64) -> bool {
             .as_str()
             .is_some_and(|name| !name.is_empty() && name != "Unknown")
         || (-2..=0).contains(&id)
+}
+
+/// A language Radarr does not have cannot be read back into what is saved
+/// with it.
+pub(super) fn check_language(id: &Value) -> ApiResult<()> {
+    match id.as_i64() {
+        Some(id) if !language_exists(id) => Err(ApiError::BadRequest(
+            "ID does not match a known language (Parameter 'id')".into(),
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// `PUT /config/ui/{id}`: the theme lives with the host settings.
@@ -178,19 +190,7 @@ pub async fn media_management(State(state): State<AppState>, Json(body): Json<Va
         }
         failures.extend(bin_failures);
     }
-    if body["useScriptImport"].as_bool().unwrap_or(false) {
-        let script = text(&body, "scriptImportPath");
-        if !script.starts_with('/') {
-            let mut f = rule(
-                "ScriptImportPath",
-                "PathValidator",
-                &format!("Invalid Path: '{script}'"),
-                json!(script),
-            );
-            f.placeholders = vec![("path".into(), json!(script))];
-            failures.push(f);
-        }
-    }
+    failures.extend(limits::script_import_failure(&body));
     failures.extend(at_least(
         "MinimumFreeSpaceWhenImporting",
         int(&body, "minimumFreeSpaceWhenImporting"),
@@ -407,33 +407,10 @@ pub async fn import_list(State(state): State<AppState>, Json(body): Json<Value>)
     Ok(accepted(out))
 }
 
-/// `TMDbCountryCode`'s names.
-const CERTIFICATION_COUNTRIES: &[&str] = &[
-    "au", "br", "ca", "fr", "de", "gb", "in", "ie", "it", "nz", "ro", "es", "us",
-];
-
 /// `PUT /config/metadata/{id}`.
-pub async fn metadata(State(state): State<AppState>, raw: axum::body::Bytes) -> ApiResult<Response> {
-    let text_body = String::from_utf8_lossy(&raw).into_owned();
-    let body: Value = serde_json::from_slice(&raw)
-        .map_err(|_| ApiError::BadRequest("The request body must be a JSON object".into()))?;
+pub async fn metadata(State(state): State<AppState>, Json(body): Json<Value>) -> ApiResult<Response> {
     object(&body)?;
     use Kind::*;
-    // An enumeration: a name model binding does not know is its refusal,
-    // before the controller is reached.
-    if let Some(country) = body["certificationCountry"].as_str() {
-        if !CERTIFICATION_COUNTRIES.contains(&country.to_ascii_lowercase().as_str()) {
-            let position =
-                super::super::settings_writes::end_of_string_value(&text_body, "certificationCountry");
-            return Ok(crate::error::validation_problem(
-                crate::error::BAD_REQUEST_TYPE_RFC9110,
-                "application/problem+json; charset=utf-8",
-                json!({"$.certificationCountry": [format!(
-                    "The JSON value could not be converted to NzbDrone.Core.MetadataSource.SkyHook.Resource.TMDbCountryCode. Path: $.certificationCountry | LineNumber: 0 | BytePositionInLine: {position}."
-                )]}),
-            ));
-        }
-    }
     save_config(&state, &body, &[("certificationCountry", Enum)]).await?;
     let Json(out) = config::metadata(State(state)).await?;
     Ok(accepted(out))

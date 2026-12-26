@@ -248,6 +248,10 @@ pub fn get_media_files_for_series(
         .map(|f| map_file(env, f, &series, &folder_name, &episodes))
         .collect();
     if season.is_none() {
+        if !Path::new(&*super::resolve_dots(&series.path)).is_dir() {
+            let path = &series.path;
+            return Err(anyhow::anyhow!("Could not find a part of the path '{path}'.").into());
+        }
         let media = scan::filter_paths(&series.path, &scan::video_files(&series.path, true), true);
         for file in decide::filter_existing(&media, &files, &series) {
             let mut item = ManualImportItem::bare(&file, &series.path, None);

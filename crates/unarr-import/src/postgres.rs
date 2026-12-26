@@ -61,13 +61,28 @@ pub fn import(personality: Personality, dsn: &str, db: &Db) -> anyhow::Result<Im
 #[derive(Debug)]
 pub(crate) enum ImportError {
     Source(&'static str),
+    MissingColumn(&'static str, String),
+    UnreadableLibrary(&'static str, usize),
     Occupied,
+}
+
+// A missing required column comes from the importer's own field lookup.
+// A parse or driver error can contain original values, so discard its chain.
+pub(crate) fn source_error(table: &'static str, error: anyhow::Error) -> anyhow::Error {
+    match error.downcast::<rusqlite::Error>() {
+        Ok(rusqlite::Error::InvalidColumnName(name)) => anyhow!(ImportError::MissingColumn(table, name)),
+        _ => anyhow!(ImportError::Source(table)),
+    }
 }
 
 impl std::fmt::Display for ImportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Source(table) => write!(f, "could not import PostgreSQL table public.\"{table}\""),
+            Self::MissingColumn(table, name) => write!(f, "PostgreSQL source is missing {table}.{name}"),
+            Self::UnreadableLibrary(table, count) => {
+                write!(f, "none of the {count} rows of {table} can be read")
+            }
             Self::Occupied => {
                 f.write_str("PostgreSQL target already holds data. Import into an empty schema")
             }
@@ -346,14 +361,10 @@ fn decode(row: &Row, index: usize, ty: &Type) -> anyhow::Result<Value> {
             .try_get::<_, Option<i64>>(index)
             .map_err(redact)?
             .map(Value::Integer),
-        Type::FLOAT8 => {
-            let n = row.try_get::<_, Option<f64>>(index).map_err(redact)?;
-            ensure!(
-                n.is_none_or(f64::is_finite),
-                "non-finite number in PostgreSQL source"
-            );
-            n.map(Value::Real)
-        }
+        Type::FLOAT8 => row
+            .try_get::<_, Option<f64>>(index)
+            .map_err(redact)?
+            .map(Value::Real),
         Type::TEXT => row
             .try_get::<_, Option<String>>(index)
             .map_err(redact)?

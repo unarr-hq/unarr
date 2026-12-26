@@ -5,7 +5,8 @@
 secrets, because the port's agent never runs an original: the recordings
 made again from the new original, the proof of a golden that differs by
 timing, the HTTP audit, the comparison with the originals, the replays
-after the new recordings. `.github/workflows/upstream-checks.yml` runs them
+after the new recordings, what the new original does otherwise on unusual
+requests and data. `.github/workflows/upstream-checks.yml` runs them
 on a port's branch with this script, in three steps that run in different
 jobs::
 
@@ -206,7 +207,7 @@ def boolean(text: str | bool) -> bool:
 
 
 def parse_checks(recordings: str, http_audit, compare: str, replays, old_pin_request: str,
-                 old_pin_wait, app: str | None = None) -> dict:
+                 old_pin_wait, app: str | None = None, unusual="false") -> dict:
     """The inputs of the workflow, checked: what `run` does. With `app`
     Prowlarr or Lidarr, the checks that are Sonarr's and Radarr's alone are
     left out, and said so (`left_out`); the old pin's request is of its own
@@ -232,7 +233,7 @@ def parse_checks(recordings: str, http_audit, compare: str, replays, old_pin_req
         die(f"old-pin wait is from 0 to {MAX_WAIT} seconds")
     checks = {"recordings": names, "old_pin": {"request": request, "wait": wait} if request else None,
               "http_audit": boolean(http_audit), "compare": list(COMPARE_CHOICES[compare]),
-              "replays": boolean(replays)}
+              "replays": boolean(replays), "unusual": boolean(unusual)}
     if app in NOT_FOR:
         left_out = {}
         for key, why in NOT_FOR[app].items():
@@ -242,7 +243,7 @@ def parse_checks(recordings: str, http_audit, compare: str, replays, old_pin_req
         if left_out:
             checks["left_out"] = left_out
     if not (checks["recordings"] or checks["old_pin"] or checks["http_audit"] or checks["compare"]
-            or checks["replays"]):
+            or checks["replays"] or checks["unusual"]):
         die("no check asked for")
     return checks
 
@@ -260,7 +261,7 @@ def cmd_plan(args) -> int:
     if args.pr is not None and int(args.pr) != pr["number"]:
         die(f"asked for PR #{args.pr}, read #{pr['number']}")
     checks = parse_checks(args.recordings, args.http_audit, args.compare, args.replays,
-                          args.old_pin_request, args.old_pin_wait, pr["app"])
+                          args.old_pin_request, args.old_pin_wait, pr["app"], args.unusual)
     for key, why in checks.get("left_out", {}).items():
         log(f"{key} left out for {pr['app']}: {why}")
     out = {"app": pr["app"], "branch": pr["branch"], "head": pr["head"], "checks": json.dumps(checks),
@@ -363,17 +364,18 @@ def original_port(app: str, audit: bool = False) -> int:
 
 
 def start_original(app: str, port: int, logfile: Path, repo: Path | None = None,
-                   cache: Path | None = None, extra: dict[str, str] | None = None) -> Process:
+                   cache: Path | None = None, extra: dict[str, str] | None = None, wrap: tuple[str, ...] = ()) -> Process:
     """The pinned original of `repo`, on a copy of its fixture, through the
     fixture script (`shell`): the one way the repository runs an original.
-    `extra` is added to the script's environment."""
+    `extra` is added to the script's environment, `wrap` goes before its
+    command (a namespace to run it in)."""
     repo = repo or WORK
     # No network but the loopback: the mock answers for the Servarr services.
     env = dict(os.environ, **{f"{app.upper()}_PORT": str(port)}, SHELL_VIA_MOCK="1")
     if cache is not None:
         env["UNARR_CACHE"] = str(cache)
     env.update(extra or {})
-    p = Process(["bash", str(repo / "scripts" / f"{app}-fixture.sh"), "shell"], logfile, env, repo)
+    p = Process([*wrap, "bash", str(repo / "scripts" / f"{app}-fixture.sh"), "shell"], logfile, env, repo)
     try:
         wait_up(f"http://127.0.0.1:{port}/api/{API[app]}/system/status", 300, p)
     except ChecksError:
@@ -383,11 +385,12 @@ def start_original(app: str, port: int, logfile: Path, repo: Path | None = None,
 
 
 def start_unarrd(unarrd: Path, data: Path, logfile: Path, apps: tuple[str, ...] = ("sonarr", "radarr"),
-                 prepare=None) -> Process:
+                 prepare=None, wrap: tuple[str, ...] = ()) -> Process:
     """unarrd built from the branch, with `apps` (Sonarr and Radarr unless
     said), on fresh copies of the fixtures, as `make run-both` starts it
     (Sonarr 8989, Radarr 7878, Prowlarr 9696, Lidarr 8686).
-    `prepare(app, database)` changes each copy before the start."""
+    `prepare(app, database)` changes each copy before the start; `wrap`
+    goes before the command, as for `start_original`."""
     confinement = load_script("confine_to_mock_for_checks", "confine-to-mock.py")
     shutil.rmtree(data, ignore_errors=True)
     for app in apps:
@@ -400,7 +403,7 @@ def start_unarrd(unarrd: Path, data: Path, logfile: Path, apps: tuple[str, ...] 
         confinement.confine(data / app / f"{app}.db", app=app)
         if prepare is not None:
             prepare(app, data / app / f"{app}.db")
-    p = Process([str(unarrd), "--data", str(data), "--personalities", ",".join(apps), "--bind", "127.0.0.1"],
+    p = Process([*wrap, str(unarrd), "--data", str(data), "--personalities", ",".join(apps), "--bind", "127.0.0.1"],
                 logfile, dict(os.environ, RUST_LOG=os.environ.get("RUST_LOG", "info")))
     try:
         for app in apps:
@@ -704,6 +707,22 @@ def replays(app: str, unarrd: Path, out: Path, logs: Path, exchange: Path | None
     return {"status": "ok" if not any(codes.values()) else "differences", "exits": codes}
 
 
+def unusual(app: str, unarrd: Path, out: Path, logs: Path) -> dict:
+    """The comparisons on unusual requests and data, with the branch's scripts
+    and pin, against main's baseline: what the old pin's runs already had."""
+    reports = cache_root() / "upstream-checks" / "unusual"
+    code = run_logged([sys.executable, "-I", str(SCRIPTS / "compare-unusual-new.py"), "run", "--app", app, "--repo", str(WORK),
+                       "--unarrd", str(unarrd), "--out", str(reports)], logs / "unusual.log", timeout=3600)
+    new = reports / "compare-unusual-new" / f"{app}.json"
+    if code != 0 or not new.is_file():
+        return {"status": "failed", "exit": code}
+    shutil.copyfile(new, out / "unusual.json")
+    for name in ("compare-unusual", "compare-unusual-data"):
+        shutil.copyfile(reports / name / app / "report.md", logs / f"{name}.md")
+    result = json.loads(new.read_text())
+    return {"status": "differences" if result["new"] else "ok", "exit": 0, "requests": result["cases"], "different": len(result["new"])}
+
+
 def read_pin(path: Path) -> dict[str, str]:
     out = {}
     for line in path.read_text().splitlines():
@@ -758,6 +777,8 @@ def cmd_run(args) -> int:
         step(f"compare:{lib}", lambda lib=lib: compare([lib], out, logs, unarrd, head)[lib])
     if checks.get("replays"):
         step("replays", lambda: replays(app, unarrd, out, logs, exchange))
+    if checks.get("unusual"):
+        step("unusual", lambda: unusual(app, unarrd, out, logs))
     report["seconds"] = round(time.monotonic() - started)
     (out / "report.json").write_text(json.dumps(report, indent=1, sort_keys=True) + "\n")
     log(f"done in {report['seconds']} s; {out / 'report.json'}")
@@ -848,6 +869,7 @@ def expected_files(app: str) -> dict[str, tuple[str, int]]:
     files = {"report.json": ("json", 1024 * 1024),
              "http-audit.txt": ("text", MAX_TEXT),
              "replays.txt": ("text", MAX_TEXT),
+             "unusual.json": ("json", MAX_TEXT),
              "old-pin/at-once.txt": ("text", MAX_TEXT),
              "old-pin/later.txt": ("text", MAX_TEXT),
              "old-pin/log.txt": ("text", MAX_TEXT)}
@@ -905,7 +927,7 @@ def check_report(report: dict, app: str, head: str) -> dict:
     checks = report.get("checks")
     if not isinstance(checks, dict):
         die("report.json: no checks")
-    names = {f"record:{n}" for n in RECORDINGS} | {"old-pin", "http-audit", "replays"} | \
+    names = {f"record:{n}" for n in RECORDINGS} | {"old-pin", "http-audit", "replays", "unusual"} | \
         {f"compare:{lib}" for lib in LIBRARIES}
     clean = {}
     for name, result in checks.items():
@@ -1239,6 +1261,17 @@ def cmd_apply(args) -> int:
         rows.append(("the replays against Unarr", "", exits or f"failed (exit {c.get('exit', '?')})"))
         if "replays.txt" in files and c["status"] != "ok":
             details.append(("Replays", files["replays.txt"].decode()))
+    if "unusual" in checks:
+        c = checks["unusual"]
+        outcome = f"failed (exit {c.get('exit', '?')}): nothing is said of what differs"
+        if c["status"] != "failed" and "unusual.json" in files:
+            new = load_script("compare_unusual_new_for_checks", "compare-unusual-new.py")
+            found = new.checked(json.loads(files["unusual.json"]), app)
+            outcome = (f"{found['cases']} cases, {len(found['new'])} things that differ with {version} and are not in main's baseline"
+                       if found["new"] else f"{found['cases']} cases, nothing new")
+            if found["new"] or found["gone"]:
+                details.append(("Unusual requests and data, against the baseline of main's pin", new.text(found)))
+        rows.append(("`make compare-unusual-new`", "", outcome))
     result = {"commits": commits, "kept": kept, "rows": rows, "details": details}
     Path(args.comment).write_text(render_comment(result, app, version, args.head, run_url, int(args.pr)))
     print(json.dumps({"commits": commits, "kept": kept}))
@@ -1284,6 +1317,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--http-audit", default="false")
     p.add_argument("--compare", default="none")
     p.add_argument("--replays", default="false")
+    p.add_argument("--unusual", default="false")
     p.add_argument("--old-pin-request", default="")
     p.add_argument("--old-pin-wait", default="0")
     q = sub.add_parser("prepare", help="what the checks need from the network, before `run` goes without it")

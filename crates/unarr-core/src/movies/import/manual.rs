@@ -15,13 +15,12 @@ use super::events::{self, MovieDownloadCompleted, MovieEvents, MovieImportEvent}
 use super::local::{
     LocalMovie, MovieImportDecision, MovieImportRejection, MovieImportResult, MovieRejectionReason,
 };
-use super::scan::filter_paths;
+use super::scan::{filter_paths, video_files};
 use super::specs::StoreImportSources;
 use crate::db::Db;
 use crate::downloads::TrackedDownloadState;
 use crate::mediafiles::decide::Probes;
 use crate::mediafiles::local::{ImportMode, ImportResultType};
-use crate::mediafiles::scan::video_files;
 use crate::mediafiles::transfer::directories_under;
 use crate::mediafiles::{
     file_name, file_stem, is_parent_path, join, parent_path, path_equals, relative_path,
@@ -289,6 +288,10 @@ pub fn get_media_files_for_movie(
         .iter()
         .map(|f| map_file(env, f, &movie, &folder_name))
         .collect();
+    if !Path::new(&*crate::mediafiles::resolve_dots(&movie.path)).is_dir() {
+        let path = &movie.path;
+        return Err(anyhow::anyhow!("Could not find a part of the path '{path}'.").into());
+    }
     let media = filter_paths(&movie.path, &video_files(&movie.path, true), true);
     for file in decide::filter_existing(&media, &files, &movie) {
         let mut item = ManualImportItem::bare(&file, &movie.path, None);
