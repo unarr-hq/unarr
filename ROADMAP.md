@@ -25,7 +25,8 @@ container ([#10](https://github.com/unarr-hq/unarr/issues/10),
 0.1.0 was released on 20 December 2026, 0.2.0 (Radarr's TMDb lists) and
 0.2.1 (notifications as the originals send them) on 21 December, 0.3.0
 (custom scripts and the full image) on 24 December, 0.4.0 (email, Telegram,
-Emby and Jellyfin) on 25 December ([#11](https://github.com/unarr-hq/unarr/issues/11)).
+Emby and Jellyfin) on 25 December, 0.5.0 (behaviour closer to the
+originals) on 26 December ([#11](https://github.com/unarr-hq/unarr/issues/11)).
 
 | Phase | What | Status | Work order |
 |---|---|---|---|
