@@ -960,30 +960,6 @@ async fn an_indexer_of_prowlarr_has_its_settings_by_type() {
         assert_eq!(unit.unwrap()["value"], held, "{sent}");
     }
     // One of the application's own classes, sent without some of its fields.
-    let newznab = get(&state, "indexer").await;
-    let newznab = newznab.as_array().unwrap().iter();
-    let mut newznab = newznab
-        .clone()
-        .find(|i| i["implementation"] == "Newznab")
-        .unwrap()
-        .clone();
-    let fields = newznab["fields"].as_array_mut().unwrap();
-    fields.retain(|f| f["name"] != "apiPath" && f["name"] != "vipExpiration");
-    fields.push(json!({"name": "notASetting", "value": 1}));
-    let url = format!("indexer/{}?forceSave=true", newznab["id"]);
-    let (status, answer) = send(&state, "PUT", &url, &newznab).await;
-    assert_eq!(status, 202, "{answer}");
-    let value = |name: &str| {
-        let fields = answer["fields"].as_array().unwrap();
-        fields
-            .iter()
-            .find(|f| f["name"] == name)
-            .map(|f| f["value"].clone())
-    };
-    assert_eq!(value("apiPath"), Some(json!("/api")), "{answer}");
-    assert_eq!(value("vipExpiration"), Some(json!("")), "{answer}");
-    assert_eq!(value("notASetting"), None, "{answer}");
-    // One of the application's own classes, sent without some of its fields.
     let all = get(&state, "indexer").await;
     let mut all = all.as_array().unwrap().iter();
     let mut newznab = all.find(|i| i["implementation"] == "Newznab").unwrap().clone();

@@ -525,14 +525,14 @@ fn render_fields(fields: &[Value], settings: &Value) -> Vec<Value> {
                     Some("apiKey" | "password")
                 );
                 match lookup(settings, &name) {
+                    // Its default, which is what the field has.
+                    None | Some(Value::Null) => {}
                     Some(v) if secret && v.as_str() != Some("") => {
                         obj.insert("value".into(), json!(PRIVATE_VALUE));
                     }
                     Some(v) => {
                         obj.insert("value".into(), v.clone());
                     }
-                    // Its default, which is what the field has.
-                    None | Some(Value::Null) => {}
                 }
             }
             field
