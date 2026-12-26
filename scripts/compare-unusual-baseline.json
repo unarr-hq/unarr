@@ -263,6 +263,7 @@
    "a name in another case: 400 → 400. The answer differs": {"config/host": 1},
    "a name in another case: 500 → 500. The answer differs": {"notification": 24},
    "a name in another case: not reached → 201. What is stored differs": {"importlist": 1},
+   "a name in another case: not reached → 202. What is stored differs": {"importlist": 1},
    "a name in another case: not reached → not reached. The answer differs": {"indexer": 6},
    "a number as text: 202 → 202. What is stored differs": {"artist": 1},
    "a number as text: 400 → 400. The answer differs": {"config/host": 1},
