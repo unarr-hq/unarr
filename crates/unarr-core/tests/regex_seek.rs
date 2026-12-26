@@ -4,6 +4,10 @@
 //! fixture libraries' custom formats is matched against every release name
 //! of their history, raw and as the movie parser simplifies it, with and
 //! without seek. The parser itself is covered by the parser vectors.
+//!
+//! The same for what `parser::dotnet` makes of a pattern: no condition of the
+//! libraries nor of the TRaSH guides (as Recyclarr sends them) may match
+//! otherwise than as it is written.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -23,6 +27,23 @@ fn read(db: &Path, sql: &str) -> Vec<String> {
     rows
 }
 
+/// The patterns of the guides, in what Recyclarr sent to the originals.
+fn guide_patterns(value: &serde_json::Value, out: &mut BTreeSet<String>) {
+    let implementation = value["implementation"].as_str().unwrap_or("");
+    if ["ReleaseTitle", "ReleaseGroup", "Edition"]
+        .iter()
+        .any(|kind| implementation == format!("{kind}Specification"))
+    {
+        let fields = value["fields"].as_array().into_iter().flatten();
+        out.extend(fields.filter_map(|f| f["value"].as_str().map(str::to_string)));
+    }
+    match value {
+        serde_json::Value::Array(items) => items.iter().for_each(|v| guide_patterns(v, out)),
+        serde_json::Value::Object(items) => items.values().for_each(|v| guide_patterns(v, out)),
+        _ => {}
+    }
+}
+
 #[test]
 fn seek_changes_no_custom_format_match() {
     let mut patterns = BTreeSet::new();
@@ -40,6 +61,11 @@ fn seek_changes_no_custom_format_match() {
             }
         }
         names.extend(read(&db, "SELECT DISTINCT SourceTitle FROM History"));
+    }
+    for app in ["sonarr", "radarr"] {
+        let file = fixtures().join(format!("recyclarr/{app}-exchange.json"));
+        let exchange = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        guide_patterns(&exchange, &mut patterns);
     }
     let mut inputs: Vec<String> = Vec::new();
     for name in &names {
@@ -71,9 +97,10 @@ fn seek_changes_no_custom_format_match() {
             );
             continue;
         };
+        let translated = unarr_core::customformat::compile(pattern).unwrap();
         for input in &inputs {
             let span = |re: &fancy_regex::Regex| re.find(input).ok().flatten().map(|m| m.range());
-            if span(&plain) != span(&seeking) {
+            if span(&plain) != span(&seeking) || span(&plain) != span(&translated) {
                 differences.push(format!("{pattern:?} on {input:?}"));
             }
         }

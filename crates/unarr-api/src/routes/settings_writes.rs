@@ -2689,7 +2689,7 @@ fn bad_regex(specs: &Value) -> Option<String> {
         let implementation = spec["implementation"].as_str().unwrap_or("");
         if !matches!(
             implementation,
-            "ReleaseTitleSpecification" | "ReleaseGroupSpecification"
+            "ReleaseTitleSpecification" | "ReleaseGroupSpecification" | "EditionSpecification"
         ) {
             continue;
         }
@@ -2698,8 +2698,8 @@ fn bad_regex(specs: &Value) -> Option<String> {
             .and_then(|f| f.iter().find(|f| f["name"] == "value"))
             .and_then(|f| f["value"].as_str())
             .unwrap_or("");
-        if let Err(e) = unarr_core::customformat::compile(value) {
-            return Some(format!("Invalid pattern '{value}': {e}"));
+        if let Some(refusal) = unarr_core::customformat::refusal(value) {
+            return Some(refusal);
         }
     }
     None
