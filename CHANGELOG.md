@@ -27,6 +27,12 @@ an original (issue #9) is an entry of its own. How a version is cut:
 - Lidarr: an artist that MusicBrainz merged into another one of the library no
   longer fails at every refresh. The other artist gets the albums and their
   files, and the duplicate is removed, as in Lidarr.
+- Sonarr, Radarr, Lidarr and Prowlarr: a request whose body is empty, is no
+  JSON or has a value of the wrong type is refused in the originals' own
+  words: the same message, the same member and the same place in the body.
+- Sonarr, Radarr, Lidarr and Prowlarr: a value in the address that cannot be
+  read is refused as `application/problem+json` where the originals say so,
+  such as on every `DELETE`.
 
 ## 0.5.1 — 2026-12-27
 

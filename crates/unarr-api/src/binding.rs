@@ -1,6 +1,6 @@
 //! What MVC refuses before an action runs, whatever the resource: an id in
-//! the path that no action takes, a body that is not of the action's type,
-//! and an integer its field cannot hold.
+//! the path that no action takes, a body that is not JSON or not of the
+//! action's type, and an integer its field cannot hold.
 
 use axum::body::{to_bytes, Body};
 use axum::extract::{Request, State};
@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
 use unarr_core::Personality;
 
-use crate::bodies::{self, Refusal};
+use crate::bodies::{self, Bodies, Refusal};
 use crate::error::ApiError;
 use crate::http::without_trailing_slash;
 use crate::query::{Binder, Params};
@@ -157,12 +157,44 @@ fn refused_query(personality: Personality, method: &Method, path: &str, uri: &Ur
     let mut binder = Binder::new(&params, personality);
     let naming = path == "/config/naming/examples";
     binder.check(parameters, event_names(personality), naming || path == "/search");
-    let read = if naming {
-        binder.finish_as("application/problem+json; charset=utf-8")
+    let read = if says_problem(personality, method, path) {
+        binder.finish_as(PROBLEM_JSON)
     } else {
         binder.finish()
     };
     read.err().map(IntoResponse::into_response)
+}
+
+/// What an action without `[Produces("application/json")]` calls the
+/// refusal of a value it cannot read.
+pub(crate) const PROBLEM_JSON: &str = "application/problem+json; charset=utf-8";
+
+/// Whether the original's action has no `[Produces]`.
+fn says_problem(personality: Personality, method: &Method, path: &str) -> bool {
+    match *method {
+        Method::GET => match personality {
+            Personality::Sonarr => path == "/config/naming/examples",
+            Personality::Radarr => path == "/credit",
+            Personality::Lidarr => matches!(
+                path,
+                "/album"
+                    | "/config/naming/examples"
+                    | "/manualimport"
+                    | "/release"
+                    | "/rename"
+                    | "/retag"
+                    | "/track"
+                    | "/trackfile"
+            ),
+            Personality::Prowlarr => false,
+        },
+        Method::DELETE => true,
+        _ => {
+            path == "/episode/monitor"
+                || path.ends_with("/test")
+                || personality != Personality::Radarr && path.starts_with("/delayprofile/reorder/")
+        }
+    }
 }
 
 /// `RestController`: the id of a resource that is saved is the one its body
@@ -180,6 +212,8 @@ fn bodiless(method: &Method, path: &str) -> bool {
         Method::POST | Method::PUT => {
             path.ends_with("/testall")
                 || path.starts_with("/system/")
+                || path.starts_with("/history/failed/")
+                || path.starts_with("/delayprofile/reorder/")
                 || (path.starts_with("/queue/grab/") && path != "/queue/grab/bulk")
         }
         Method::DELETE => !path.ends_with("/bulk"),
@@ -210,20 +244,19 @@ pub(crate) async fn read_body(State(state): State<AppState>, request: Request, n
         Ok(bytes) => bytes,
         Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
     };
-    let read = match bytes.trim_ascii() {
-        b"" => return next.run(Request::from_parts(parts, Body::from(bytes))).await,
-        b"null" => Err(Refusal::Member(
-            String::new(),
-            "A non-empty request body is required.".into(),
-        )),
-        text => bodies::of(personality)
+    let read = if bytes.is_empty() {
+        Err(Refusal::empty())
+    } else {
+        // A byte order mark is passed over.
+        let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+        let bodies = bodies::of(personality);
+        bodies
             .read(method.as_str(), &path, text)
-            .unwrap_or_else(|| object(text)),
+            .unwrap_or_else(|| object(bodies, text))
     };
-    let (member, message) = match read {
-        // What is not JSON is left to the action, which refuses it.
-        Err(Refusal::NotJson) => return next.run(Request::from_parts(parts, Body::from(bytes))).await,
-        Err(Refusal::Member(member, message)) => (member, message),
+    let Refusal(member, message) = match read {
+        Err(refusal) => refusal,
+        Ok(Value::Null) => Refusal::empty(),
         Ok(value) => {
             if let Some(refusal) = limits::missing_column(personality, &path, &value) {
                 return refusal.into_response();
@@ -241,23 +274,23 @@ pub(crate) async fn read_body(State(state): State<AppState>, request: Request, n
     let content_type = if bodies::of(personality).plain(method.as_str(), &path) {
         "application/json; charset=utf-8"
     } else {
-        "application/problem+json; charset=utf-8"
+        PROBLEM_JSON
     };
     crate::error::validation_problem(document, content_type, json!({ member: [message] }))
 }
 
 /// The body of an action the table does not have: an object, whose ids and
 /// numbers an `int` can hold.
-fn object(text: &[u8]) -> Result<Value, Refusal> {
-    let value = serde_json::from_slice(text).map_err(|_| Refusal::NotJson)?;
-    if text[0] != b'{' {
+fn object(bodies: &Bodies, text: &[u8]) -> Result<Value, Refusal> {
+    let value = bodies.anything(text)?;
+    if !value.is_object() && !value.is_null() {
         let message = "The JSON value could not be converted to an object. Path: $ | LineNumber: 0 | BytePositionInLine: 1.";
-        return Err(Refusal::Member("$".into(), message.into()));
+        return Err(Refusal("$".into(), message.into()));
     }
     match too_large(&value, false, "$".into()) {
         Some(path) => {
             let message = format!("The JSON value could not be converted to System.Int32. Path: {path}.");
-            Err(Refusal::Member(path, message))
+            Err(Refusal(path, message))
         }
         None => Ok(value),
     }
@@ -313,6 +346,52 @@ mod tests {
         assert_eq!(resource_id(&json!({}), 7), 7);
         assert_eq!(resource_id(&json!({"id": 0}), 7), 7);
         assert_eq!(resource_id(&json!({"id": 3}), 7), 3);
+    }
+
+    /// A client may still say that what it leaves out is JSON.
+    #[test]
+    fn an_action_without_a_body_needs_none() {
+        for path in [
+            "/delayprofile/reorder/1",
+            "/history/failed/1",
+            "/indexer/testall",
+            "/queue/grab/1",
+            "/system/restart",
+        ] {
+            assert!(bodiless(&Method::POST, path), "{path}");
+        }
+        assert!(!bodiless(&Method::POST, "/queue/grab/bulk") && !bodiless(&Method::POST, "/command"));
+    }
+
+    /// By whether the original's action has a `[Produces]`.
+    #[test]
+    fn a_query_is_refused_in_the_media_type_of_its_action() {
+        use Personality::{Lidarr, Prowlarr, Radarr, Sonarr};
+        for (personality, method, uri, problem) in [
+            (Sonarr, Method::GET, "/series?tvdbId=x", false),
+            (Sonarr, Method::GET, "/config/naming/examples?id=x", true),
+            (Radarr, Method::GET, "/config/naming/examples?id=x", false),
+            (Sonarr, Method::DELETE, "/series/1?deleteFiles=x", true),
+            (Sonarr, Method::PUT, "/series/1?moveFiles=x", false),
+            (Sonarr, Method::PUT, "/episode/monitor?includeImages=x", true),
+            (Sonarr, Method::PUT, "/delayprofile/reorder/1?after=x", true),
+            (Radarr, Method::PUT, "/delayprofile/reorder/1?after=x", false),
+            (Radarr, Method::GET, "/credit?movieId=x", true),
+            (Radarr, Method::GET, "/alttitle?movieId=x", false),
+            (Radarr, Method::DELETE, "/queue/bulk?blocklist=x", true),
+            (Lidarr, Method::GET, "/album?artistId=x", true),
+            (Lidarr, Method::GET, "/manualimport?artistId=x", true),
+            (Lidarr, Method::GET, "/history/artist?artistId=x", false),
+            (Prowlarr, Method::POST, "/notification/test?forceTest=x", true),
+            (Prowlarr, Method::POST, "/notification?forceSave=x", false),
+            (Prowlarr, Method::GET, "/search?limit=x", false),
+        ] {
+            let path = uri.split('?').next().unwrap();
+            let answer = refused_query(personality, &method, path, &uri.parse().unwrap()).unwrap();
+            assert_eq!(answer.status(), StatusCode::BAD_REQUEST, "{uri}");
+            let said = answer.headers()[header::CONTENT_TYPE].to_str().unwrap();
+            assert_eq!(said == PROBLEM_JSON, problem, "{personality:?} {uri}: {said}");
+        }
     }
 
     #[test]
