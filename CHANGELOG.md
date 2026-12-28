@@ -11,6 +11,39 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+**Fixed**
+
+- Radarr and Lidarr: the auto tagging rules are applied. They could be made
+  and edited, but no movie or artist ever got its tags. Radarr applies them
+  when a movie is added, saved, edited in bulk or refreshed, Lidarr when an
+  artist is refreshed, as the originals. *Differs* from the originals when
+  everything is refreshed: the rules see the new metadata, not that of before
+  the refresh.
+- Sonarr: when a refresh changes the tags of a series, the auto tagging rules
+  are applied once more, as in the original (and in Radarr): a rule that looks
+  at a tag another rule just gave counts at once, not at the next refresh.
+- Lidarr: after a scheduled refresh the dates of the files are set and the new
+  albums searched for every artist, not only for those that were refreshed.
+- Lidarr: an artist that MusicBrainz merged into another one of the library no
+  longer fails at every refresh. The other artist gets the albums and their
+  files, and the duplicate is removed, as in Lidarr.
+- Sonarr, Radarr, Lidarr and Prowlarr: a request whose body is empty, is no
+  JSON or has a value of the wrong type is refused in the originals' own
+  words: the same message, the same member and the same place in the body.
+- Sonarr, Radarr, Lidarr and Prowlarr: a value in the address that cannot be
+  read is refused as `application/problem+json` where the originals say so,
+  such as on every `DELETE`.
+- Sonarr, Radarr, Lidarr and Prowlarr: `PUT /config/host` refuses a bind
+  address that is no address, ports up to 1024 other than 80 and 443, and a
+  body without `allowedHosts`, as the originals do. Prowlarr refuses `0.0.0.0`
+  and `[::]` as allowed hosts too.
+- Sonarr, Radarr, Lidarr and Prowlarr: a bind address in brackets, such as
+  `[::]`, no longer stops the start.
+- Lidarr: an album is not added when its artist cannot be: without a quality
+  or metadata profile that exists, or a root folder.
+- Sonarr, Radarr, Lidarr and Prowlarr: settings that are refused list every
+  rule that fails, in the originals' order, each with the value as it was sent.
+
 ## 0.5.1 — 2026-12-27
 
 **Fixed**

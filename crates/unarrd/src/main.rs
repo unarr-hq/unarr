@@ -781,10 +781,11 @@ fn open_personality(personality: Personality, args: &Args, logs: &LogBuffer) -> 
             "EnableSsl is on in config.xml but Unarr does not serve HTTPS yet; put a reverse proxy in front"
         );
     }
-    // `*` is the originals' "every address".
+    // `*` is the originals' "every address". They write an IPv6 address in
+    // brackets, as in a URL; a socket takes it without.
     let bind = match args.bind.as_deref().unwrap_or(&host.bind_address) {
         "*" | "" => "0.0.0.0".to_string(),
-        other => other.to_string(),
+        other => other.trim_matches(['[', ']']).to_string(),
     };
     let settings = Settings::from_host_config(host, personality);
     let mut runtime = RuntimeInfo::detect(own_dir);
