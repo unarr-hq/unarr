@@ -11,6 +11,13 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+## 0.5.2 — 2026-12-28
+
+**Before you upgrade**
+
+- Radarr and Lidarr: auto tagging rules you already made start to work. Tags
+  may be added or removed, so check your rules first.
+
 **Fixed**
 
 - Radarr and Lidarr: the auto tagging rules are applied. They could be made
