@@ -48,7 +48,7 @@ def version(path: Path) -> str:
 
 def draw(repo: Path = REPO, out: Path = OUT) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    badges = {"release": badge("release", "v" + version(repo / "Cargo.toml"), "6f42c1"),
+    badges = {"release": badge("release", version(repo / "Cargo.toml"), "6f42c1"),
               "license": badge("license", "GPL-3.0-or-later", "007ec6")}
     for app, color in COLORS.items():
         badges[app.lower()] = badge(app, version(repo / f"upstream/{app.lower()}.pin"), color)
