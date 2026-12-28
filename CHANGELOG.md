@@ -24,6 +24,9 @@ an original (issue #9) is an entry of its own. How a version is cut:
   at a tag another rule just gave counts at once, not at the next refresh.
 - Lidarr: after a scheduled refresh the dates of the files are set and the new
   albums searched for every artist, not only for those that were refreshed.
+- Lidarr: an artist that MusicBrainz merged into another one of the library no
+  longer fails at every refresh. The other artist gets the albums and their
+  files, and the duplicate is removed, as in Lidarr.
 
 ## 0.5.1 — 2026-12-27
 
