@@ -216,7 +216,7 @@ fn bodiless(method: &Method, path: &str) -> bool {
                 || path.starts_with("/delayprofile/reorder/")
                 || (path.starts_with("/queue/grab/") && path != "/queue/grab/bulk")
         }
-        Method::DELETE => !path.ends_with("/bulk"),
+        Method::DELETE => !path.ends_with("/bulk") && !path.ends_with("/editor"),
         _ => true,
     }
 }
@@ -361,6 +361,7 @@ mod tests {
             assert!(bodiless(&Method::POST, path), "{path}");
         }
         assert!(!bodiless(&Method::POST, "/queue/grab/bulk") && !bodiless(&Method::POST, "/command"));
+        assert!(bodiless(&Method::DELETE, "/movie/1") && !bodiless(&Method::DELETE, "/movie/editor"));
     }
 
     /// By whether the original's action has a `[Produces]`.

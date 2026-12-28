@@ -82,7 +82,8 @@ pub async fn host(State(state): State<AppState>) -> ApiResult<Json<serde_json::V
     let s = state.settings();
     let h = &s.host;
     let mut out = serde_json::json!({
-        "bindAddress": h.bind_address,
+        // `ConfigFileProvider.BindAddress`: a blank one is every address.
+        "bindAddress": Some(h.bind_address.as_str()).filter(|a| !a.trim().is_empty()).unwrap_or("*"),
         "port": h.port,
         "sslPort": h.ssl_port,
         "enableSsl": h.enable_ssl,

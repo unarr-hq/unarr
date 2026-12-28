@@ -17,6 +17,10 @@ const ALL: [Personality; 4] = [Sonarr, Radarr, Lidarr, Prowlarr];
 
 /// The application on its fixture.
 fn state(personality: Personality) -> AppState {
+    state_of(personality, None)
+}
+
+fn state_of(personality: Personality, bind_address: Option<&str>) -> AppState {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures")
         .join(personality.app_name().to_lowercase());
@@ -29,7 +33,11 @@ fn state(personality: Personality) -> AppState {
         Prowlarr => unarr_import::prowlarr::import(&legacy, &db).map(|_| ()),
     }
     .expect("import fixture");
-    let host = unarr_import::config_xml::read(&dir.join("config.xml"), personality.default_port()).unwrap();
+    let mut host =
+        unarr_import::config_xml::read(&dir.join("config.xml"), personality.default_port()).unwrap();
+    if let Some(address) = bind_address {
+        host.bind_address = address.into();
+    }
     let app_data = std::env::temp_dir().join(format!("unarr_invalid_saves_{}", std::process::id()));
     AppState::new(
         personality,
@@ -1392,6 +1400,18 @@ async fn an_address_the_server_cannot_have_is_refused() {
             let (status, answer) = send(&state, "PUT", "config/host/1", &sent).await;
             assert_eq!(status, 202, "{personality:?} {address}: {answer}");
         }
+    }
+}
+
+/// A blank address in the file is shown as `*`, so that the page still saves.
+#[tokio::test]
+async fn a_blank_address_in_the_file_does_not_stop_a_save() {
+    for personality in ALL {
+        let state = state_of(personality, Some(""));
+        let host = host_of(&state).await;
+        assert_eq!(host["bindAddress"], "*");
+        let (status, answer) = send(&state, "PUT", "config/host/1", &host).await;
+        assert_eq!(status, 202, "{personality:?}: {answer}");
     }
 }
 

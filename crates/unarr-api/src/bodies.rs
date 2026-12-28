@@ -11,6 +11,7 @@
 //! to know nothing of this. A member the class does not have is kept as it
 //! is: no original reads it.
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use serde_json::{json, Map, Number, Value};
@@ -415,6 +416,9 @@ struct Reader<'a> {
     depth: usize,
     /// Within an `object`: the path ends at it.
     any: bool,
+    /// Within a member the class does not have: what cannot be read counts
+    /// for nothing.
+    skipped: bool,
     /// The class whose constructor takes the value that comes next.
     built: Option<&'static str>,
 }
@@ -437,6 +441,7 @@ impl<'a> Reader<'a> {
             path: "$".into(),
             depth: 0,
             any: false,
+            skipped: false,
             built: None,
         }
     }
@@ -647,7 +652,7 @@ impl<'a> Reader<'a> {
             _ => {
                 return match self.scalar()? {
                     Some(value) => self.of_scalar(kind, built, value),
-                    None if *kind == Type::Any => Ok(Value::Null),
+                    None if self.skipped => Ok(Value::Null),
                     None => Err(self.refuse(kind, built)),
                 }
             }
@@ -692,6 +697,7 @@ impl<'a> Reader<'a> {
         let mut ahead = Reader {
             path: self.path.clone(),
             any: true,
+            skipped: true,
             built: None,
             ..*self
         };
@@ -754,6 +760,7 @@ impl<'a> Reader<'a> {
     fn list(&mut self, of: &Type, set: bool) -> Read {
         let length = self.path.len();
         let mut items = Vec::new();
+        let mut seen = HashSet::new();
         let place = |reader: &mut Self, at: usize| {
             if !reader.any {
                 reader.path.truncate(length);
@@ -763,7 +770,7 @@ impl<'a> Reader<'a> {
         place(self, 0);
         self.within(b']', |reader| {
             let item = reader.value(of)?;
-            if !set || !items.contains(&item) {
+            if !set || seen.insert(item.to_string()) {
                 items.push(item);
             }
             place(reader, items.len());
@@ -839,7 +846,10 @@ impl<'a> Reader<'a> {
                 .or_else(|| members.iter().find(|m| m.name.eq_ignore_ascii_case(&name)));
             let (key, kind) = member.map_or((name.as_str(), &Type::Any), |m| (m.name, &m.kind));
             reader.built = built;
+            let skipped = reader.skipped;
+            reader.skipped |= member.is_none();
             let value = reader.step(&name, kind)?;
+            reader.skipped = skipped;
             out.insert(key.to_owned(), value);
             Ok(())
         })?;
@@ -1546,6 +1556,21 @@ mod tests {
             .is_ok());
         // An `object` may have it.
         assert!(client(r#"{"mine": {"\ud800": 1}}"#).is_ok());
+    }
+
+    /// A setting whose text cannot be read is refused, not stored as empty.
+    #[test]
+    fn a_text_that_cannot_be_read_is_refused() {
+        for text in [r#""\ud800""#, r#"["\ud800"]"#] {
+            let known = format!(r#"{{"fields": [{{"name": "tvCategory", "value": {text}}}]}}"#);
+            assert!(client(&known).is_err(), "{known}");
+            assert!(client(&format!(r#"{{"mine": {text}}}"#)).is_ok(), "{text}");
+        }
+        let latin = b"{\"fields\": [{\"name\": \"tvCategory\", \"value\": \"s\xe9ries\"}]}";
+        assert!(of(Sonarr)
+            .read("PUT", "/downloadclient/1", latin)
+            .unwrap()
+            .is_err());
     }
 
     /// .NET 10 finds what is wrong within an object before it finds that the

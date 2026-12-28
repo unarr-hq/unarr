@@ -37,6 +37,8 @@ an original (issue #9) is an entry of its own. How a version is cut:
   address that is no address, ports up to 1024 other than 80 and 443, and a
   body without `allowedHosts`, as the originals do. Prowlarr refuses `0.0.0.0`
   and `[::]` as allowed hosts too.
+- Sonarr, Radarr, Lidarr and Prowlarr: a bind address in brackets, such as
+  `[::]`, no longer stops the start.
 - Lidarr: an album is not added when its artist cannot be: without a quality
   or metadata profile that exists, or a root folder.
 - Sonarr, Radarr, Lidarr and Prowlarr: settings that are refused list every
