@@ -523,55 +523,147 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// How far a restore got, as empty files in the `restore` folder: a start
+/// cut short (killed, a power cut) is taken up where it stopped by the next
+/// one. They go with the folder, which leaves in one rename.
+///
+/// The current files are being moved to `*.before-restore`.
+const SETTING_ASIDE: &str = ".setting-aside";
+/// They all are: any database in their place is an attempt of the restore,
+/// and `*.before-restore` the only copy of the previous one.
+const SET_ASIDE: &str = ".set-aside";
+/// The restore failed: the previous files are being moved back.
+const PUTTING_BACK: &str = ".putting-back";
+
+/// Record a step, what was done before it on disk first.
+fn mark(own_dir: &Path, step: &str) -> anyhow::Result<()> {
+    let dir = own_dir.join(unarr_core::backup::RESTORE_DIR);
+    sync(own_dir);
+    std::fs::write(dir.join(step), "").with_context(|| format!("writing {step} in {}", dir.display()))?;
+    sync(&dir);
+    Ok(())
+}
+
+/// Have a file or a folder on disk. Not every system can (a folder on
+/// Windows): the steps are then as safe as the file system keeps them.
+fn sync(path: &Path) {
+    let _ = std::fs::File::open(path).and_then(|f| f.sync_all());
+}
+
+fn remove_if_there(path: &Path) -> anyhow::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("removing {}", path.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Take up a restore the API staged in `<own dir>/restore` (see
-/// `unarr_core::backup`). The current database and `config.xml` are set
-/// aside as `*.before-restore` first. A backup of Unarr's own replaces the
-/// database right here; for a backup the original application wrote, the
-/// folder is returned: the importer reads it into a blank database, as on a
-/// first start.
+/// `unarr_core::backup`), or the one a start cut short left there. The
+/// current database and `config.xml` are set aside as `*.before-restore`
+/// first. A backup of Unarr's own replaces the database right here; for a
+/// backup the original application wrote, the folder is returned: the
+/// importer reads it into a blank database, as on a first start.
 fn begin_restore(personality: Personality, own_dir: &Path) -> anyhow::Result<Option<PathBuf>> {
     let dir = own_dir.join(unarr_core::backup::RESTORE_DIR);
     if !dir.is_dir() {
         return Ok(None);
     }
+    if dir.join(PUTTING_BACK).is_file() {
+        put_back(personality, own_dir)?;
+        return Ok(None);
+    }
     let own_db = dir.join(personality.db_file());
     let original_db = dir.join(personality.legacy_db_file());
-    if !own_db.is_file() && !original_db.is_file() {
+    let staged = own_db.is_file() || original_db.is_file();
+    let db = own_dir.join(personality.db_file());
+    let kept = before_restore(&db);
+    // Without the file set aside, the one in place may be the previous
+    // database, put back by hand: it is set aside again, not discarded.
+    let set_aside_before = dir.join(SET_ASIDE).is_file() && (!staged || kept.is_file());
+    if !staged && !set_aside_before {
         tracing::warn!(path = %dir.display(), "the staged restore holds no database; ignoring it");
         set_restore_aside(&dir);
         return Ok(None);
     }
 
-    let db = own_dir.join(personality.db_file());
-    let kept = before_restore(&db);
-    for suffix in DB_SUFFIXES {
-        let (from, to) = (with_suffix(&db, suffix), with_suffix(&kept, suffix));
-        let _ = std::fs::remove_file(&to);
-        if from.exists() {
-            set_aside(&from, &to).with_context(|| format!("setting {} aside", from.display()))?;
+    let config = own_dir.join("config.xml");
+    if !set_aside_before {
+        if !dir.join(SETTING_ASIDE).is_file() {
+            // Those of an earlier restore, while the current ones are in place.
+            for suffix in DB_SUFFIXES {
+                remove_if_there(&with_suffix(&kept, suffix))?;
+            }
+            remove_if_there(&before_restore(&config))?;
+            mark(own_dir, SETTING_ASIDE)?;
+        }
+        for suffix in DB_SUFFIXES {
+            let (from, to) = (with_suffix(&db, suffix), with_suffix(&kept, suffix));
+            if from.exists() {
+                set_aside(&from, &to).with_context(|| format!("setting {} aside", from.display()))?;
+            }
+        }
+        if config.is_file() {
+            std::fs::copy(&config, before_restore(&config))?;
+            sync(&before_restore(&config));
+        }
+        mark(own_dir, SET_ASIDE)?;
+    } else if staged {
+        tracing::warn!("the restore was interrupted; starting it again");
+        discard_attempt(personality, own_dir)?;
+        if before_restore(&config).is_file() {
+            std::fs::copy(before_restore(&config), &config)?;
         }
     }
-    let config = own_dir.join("config.xml");
-    let _ = std::fs::remove_file(before_restore(&config));
-    if config.is_file() {
-        std::fs::copy(&config, before_restore(&config))?;
-    }
 
-    if !own_db.is_file() {
+    if original_db.is_file() && !own_db.is_file() {
         tracing::info!(from = %original_db.display(), "restoring a backup of the original application through the importer");
         return Ok(Some(dir));
     }
-    std::fs::rename(&own_db, &db).with_context(|| format!("moving {} into place", own_db.display()))?;
+    // Not there any more: moved into place before the interruption.
+    if own_db.is_file() {
+        std::fs::rename(&own_db, &db).with_context(|| format!("moving {} into place", own_db.display()))?;
+    }
     // Unarr's own settings file comes back with its database; an original
     // read in place is never rewritten.
     let staged_config = dir.join("config.xml");
     if staged_config.is_file() && (!config.is_file() || own_dir.join(WRITTEN_BY_UNARR).is_file()) {
-        std::fs::copy(&staged_config, &config)?;
         std::fs::write(own_dir.join(WRITTEN_BY_UNARR), "")?;
+        std::fs::copy(&staged_config, &config)?;
+        sync(&config);
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    finish_restore(own_dir)?;
     tracing::info!(kept = %kept.display(), "restored the database from the staged backup");
     Ok(None)
+}
+
+/// Remove what an attempt of the restore wrote in the place of the files
+/// set aside.
+fn discard_attempt(personality: Personality, own_dir: &Path) -> anyhow::Result<()> {
+    let db = own_dir.join(personality.db_file());
+    for suffix in DB_SUFFIXES {
+        remove_if_there(&with_suffix(&db, suffix))?;
+    }
+    let config = own_dir.join("config.xml");
+    if !before_restore(&config).is_file() {
+        remove_if_there(&config)?;
+    }
+    Ok(())
+}
+
+/// The restore is done: its folder goes, in one rename (to the name a
+/// staging under way has, which the next one removes), so that no start
+/// finds half of it.
+fn finish_restore(own_dir: &Path) -> anyhow::Result<()> {
+    let dir = own_dir.join(unarr_core::backup::RESTORE_DIR);
+    let done = own_dir.join(format!("{}.partial", unarr_core::backup::RESTORE_DIR));
+    let _ = std::fs::remove_dir_all(&done);
+    sync(own_dir);
+    std::fs::rename(&dir, &done).with_context(|| format!("removing {}", dir.display()))?;
+    sync(own_dir);
+    let _ = std::fs::remove_dir_all(&done);
+    Ok(())
 }
 
 /// Move a database file to `to`. A file gone by now was not there to keep:
@@ -597,19 +689,28 @@ fn set_restore_aside(dir: &Path) {
 /// Undo `begin_restore` after the importer failed: the previous database
 /// and `config.xml` come back.
 fn abandon_restore(personality: Personality, own_dir: &Path) -> anyhow::Result<()> {
+    // All of the attempt goes before the first file comes back: from the
+    // mark on, a file in place is one that was put back.
+    discard_attempt(personality, own_dir)?;
+    mark(own_dir, PUTTING_BACK)?;
+    put_back(personality, own_dir)
+}
+
+/// The moves of `abandon_restore`, those a start cut short did not get to.
+fn put_back(personality: Personality, own_dir: &Path) -> anyhow::Result<()> {
     let db = own_dir.join(personality.db_file());
+    let config = own_dir.join("config.xml");
     let kept = before_restore(&db);
-    for suffix in DB_SUFFIXES {
-        let (to, from) = (with_suffix(&db, suffix), with_suffix(&kept, suffix));
-        let _ = std::fs::remove_file(&to);
+    let mut moves = DB_SUFFIXES
+        .map(|suffix| (with_suffix(&kept, suffix), with_suffix(&db, suffix)))
+        .to_vec();
+    moves.push((before_restore(&config), config));
+    for (from, to) in moves {
         if from.exists() {
             std::fs::rename(&from, &to).with_context(|| format!("putting {} back", to.display()))?;
         }
     }
-    let config = own_dir.join("config.xml");
-    if before_restore(&config).is_file() {
-        std::fs::rename(before_restore(&config), &config)?;
-    }
+    sync(own_dir);
     set_restore_aside(&own_dir.join(unarr_core::backup::RESTORE_DIR));
     Ok(())
 }
@@ -633,6 +734,46 @@ fn open_database(
     }
 }
 
+/// What the originals make sure is there at every start: the quality
+/// definitions, the default profiles of a database started from nothing,
+/// the delay profile; Prowlarr's app sync profile.
+fn ensure_defaults(conn: &mut rusqlite::Connection, personality: Personality) -> anyhow::Result<()> {
+    match personality {
+        Personality::Sonarr => unarr_core::defaults::ensure(conn)?,
+        Personality::Radarr => unarr_core::defaults::ensure_movies(conn)?,
+        // `AppSyncProfileService`: the "Standard" profile of a database
+        // started from nothing.
+        Personality::Prowlarr => unarr_core::store::prowlarr::ensure_default_app_sync_profile(conn)?,
+        // The audio qualities, the quality and metadata profiles, the delay
+        // profile and the metadata writers of a blank start.
+        Personality::Lidarr => unarr_core::music::defaults::ensure(conn)?,
+    }
+    // `ProviderFactory.Handle(ApplicationStartedEvent)`: the providers of
+    // every kind whose implementation is gone are removed, then
+    // `MetadataFactory.InitializeProviders` adds the metadata consumers the
+    // table lacks, disabled.
+    unarr_api::routes::providers::remove_missing_implementations(conn, personality)?;
+    if matches!(personality, Personality::Sonarr | Personality::Radarr) {
+        unarr_api::routes::metadata_writes::insert_missing_consumers(conn, personality)?;
+    }
+    Ok(())
+}
+
+/// A first start without the original's folder put the defaults above in
+/// the database: they make room for the original's own rows, unless
+/// somebody touched them (`unarr_core::defaults::clear_untouched`).
+fn clear_untouched_defaults(personality: Personality, db: &Db) -> anyhow::Result<()> {
+    let filled = db.call_blocking(|conn| unarr_core::defaults::seeded_rows(conn))?;
+    if filled.values().all(Vec::is_empty) {
+        return Ok(());
+    }
+    let fresh = Db::open_in_memory_for(personality)?.call_blocking(move |conn| {
+        ensure_defaults(conn, personality)?;
+        unarr_core::defaults::seeded_rows(conn)
+    })?;
+    db.call_blocking(move |conn| unarr_core::defaults::clear_untouched(conn, personality, &fresh))
+}
+
 /// What `open_database` does once the database is open.
 fn prepare_database(
     personality: Personality,
@@ -647,6 +788,7 @@ fn prepare_database(
 
     if !imported {
         if let Some(src) = legacy {
+            clear_untouched_defaults(personality, db)?;
             let source = src.join(personality.legacy_db_file());
             match personality {
                 Personality::Sonarr => {
@@ -698,36 +840,7 @@ fn prepare_database(
             }
         }
     }
-    // What the originals make sure is there at every start: the quality
-    // definitions, the default profiles of a database started from nothing,
-    // the delay profile; Prowlarr's app sync profile.
-    match personality {
-        Personality::Sonarr => db.call_blocking(|conn| unarr_core::defaults::ensure(conn))?,
-        Personality::Radarr => db.call_blocking(|conn| unarr_core::defaults::ensure_movies(conn))?,
-        // `AppSyncProfileService`: the "Standard" profile of a database
-        // started from nothing.
-        Personality::Prowlarr => {
-            db.call_blocking(|conn| unarr_core::store::prowlarr::ensure_default_app_sync_profile(conn))?
-        }
-        // The audio qualities, the quality and metadata profiles, the delay
-        // profile and the metadata writers of a blank start.
-        Personality::Lidarr => db.call_blocking(|conn| unarr_core::music::defaults::ensure(conn))?,
-    }
-    // `ProviderFactory.Handle(ApplicationStartedEvent)`: the providers of
-    // every kind whose implementation is gone are removed, then
-    // `MetadataFactory.InitializeProviders` adds the metadata consumers the
-    // table lacks, disabled.
-    if matches!(personality, Personality::Sonarr | Personality::Radarr) {
-        db.call_blocking(move |conn| {
-            unarr_api::routes::providers::remove_missing_implementations(conn, personality)?;
-            unarr_api::routes::metadata_writes::insert_missing_consumers(conn, personality)
-        })?;
-    }
-    if matches!(personality, Personality::Prowlarr | Personality::Lidarr) {
-        db.call_blocking(move |conn| {
-            unarr_api::routes::providers::remove_missing_implementations(conn, personality).map(|_| ())
-        })?;
-    }
+    db.call_blocking(move |conn| ensure_defaults(conn, personality))?;
     // `UserService.Handle(ApplicationStartedEvent)`: the user and password
     // of a `config.xml` from before Sonarr v3, when there is no user yet.
     let mut host = host;
@@ -751,7 +864,12 @@ fn open_restoring(
     };
     match open_database(personality, own_dir, Some(&staged)) {
         Ok(opened) => {
-            let _ = std::fs::remove_dir_all(&staged);
+            // On disk before the backup it came from goes.
+            opened.0.call_blocking(|conn| {
+                conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+                    .map_err(Into::into)
+            })?;
+            finish_restore(own_dir)?;
             tracing::info!("restored the original application's backup");
             Ok(opened)
         }
@@ -1898,6 +2016,264 @@ mod tests {
         assert!(series > 0);
         assert!(!staged.exists());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An installation with a restore staged, for the tests that cut one
+    /// short. The database says `test.state` = `current` in its write-ahead
+    /// log alone, as a killed process leaves it: a log lost on the way shows.
+    fn killed_installation(name: &str, staged: impl Fn(&Path)) -> (PathBuf, PathBuf, HostConfig) {
+        let p = Personality::Sonarr;
+        let dir = std::env::temp_dir().join(format!("unarr-restore-cut-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (live, own_dir) = (dir.join("live"), dir.join("sonarr"));
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::create_dir_all(own_dir.join(unarr_core::backup::RESTORE_DIR)).unwrap();
+        let (db, host) = open_database(p, &live, None).unwrap();
+        db.call_blocking(|conn| {
+            conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+            unarr_core::store::config::set_meta(conn, "test.state", "current")
+        })
+        .unwrap();
+        for file in [
+            p.db_file(),
+            &format!("{}-wal", p.db_file()),
+            "config.xml",
+            WRITTEN_BY_UNARR,
+        ] {
+            std::fs::copy(live.join(file), own_dir.join(file)).unwrap();
+        }
+        db.close();
+        staged(&own_dir.join(unarr_core::backup::RESTORE_DIR));
+        (dir, own_dir, host)
+    }
+
+    fn sonarr_backup(staged: &Path) {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/sonarr");
+        for file in ["sonarr.db", "config.xml"] {
+            std::fs::copy(fixture.join(file), staged.join(file)).unwrap();
+        }
+    }
+
+    /// What an import cut short leaves: a database with nothing imported.
+    fn half_import(own_dir: &Path) {
+        let p = Personality::Sonarr;
+        assert!(begin_restore(p, own_dir).unwrap().is_some());
+        let db = Db::open(&own_dir.join(p.db_file()), p).unwrap();
+        db.call_blocking(|conn| unarr_core::store::config::set_meta(conn, "test.state", "attempt"))
+            .unwrap();
+        db.close();
+    }
+
+    /// Wherever the restore of an original's backup is cut short, the next
+    /// start completes it and the previous database is still kept.
+    #[test]
+    fn an_interrupted_restore_is_completed_and_keeps_the_previous_database() {
+        const P: Personality = Personality::Sonarr;
+        type Cut = fn(&Path);
+        let cuts: [(&str, Cut); 5] = [
+            ("half-aside", |own| {
+                mark(own, SETTING_ASIDE).unwrap();
+                let db = own.join(P.db_file());
+                std::fs::rename(&db, before_restore(&db)).unwrap();
+            }),
+            ("aside", |own| {
+                assert!(begin_restore(P, own).unwrap().is_some());
+            }),
+            ("importing", half_import),
+            ("twice", |own| {
+                half_import(own);
+                half_import(own);
+            }),
+            ("imported", |own| {
+                let staged = begin_restore(P, own).unwrap().unwrap();
+                open_database(P, own, Some(&staged)).unwrap().0.close();
+            }),
+        ];
+        for (name, cut) in cuts {
+            let (dir, own_dir, _) = killed_installation(name, sonarr_backup);
+            cut(&own_dir);
+
+            let (db, host) = open_restoring(P, &own_dir, None).unwrap();
+            assert_eq!(meta(&db, "source.app").as_deref(), Some("Sonarr"), "{name}");
+            assert_eq!(meta(&db, "test.state"), None, "{name}");
+            assert_eq!(host.api_key, "0123456789abcdef0123456789abcdef", "{name}");
+            assert!(!own_dir.join(unarr_core::backup::RESTORE_DIR).exists(), "{name}");
+            db.close();
+            let kept = Db::open(&before_restore(&own_dir.join(P.db_file())), P).unwrap();
+            assert_eq!(meta(&kept, "test.state").as_deref(), Some("current"), "{name}");
+            kept.close();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// A backup that cannot be imported, and a start cut short while it
+    /// puts the previous files back: the next one puts back the rest.
+    #[test]
+    fn an_interrupted_undo_of_a_restore_is_completed() {
+        let p = Personality::Sonarr;
+        let broken =
+            |staged: &Path| std::fs::write(staged.join(p.legacy_db_file()), b"not a database").unwrap();
+        // How many of the files came back before the cut; none before the mark.
+        for (name, marked, moved) in [("discarded", false, 0), ("marked", true, 0), ("moved", true, 1)] {
+            let (dir, own_dir, before) = killed_installation(name, broken);
+            half_import(&own_dir);
+            discard_attempt(p, &own_dir).unwrap();
+            if marked {
+                mark(&own_dir, PUTTING_BACK).unwrap();
+            }
+            let db = own_dir.join(p.db_file());
+            if moved > 0 {
+                std::fs::rename(before_restore(&db), &db).unwrap();
+            }
+
+            let (db, host) = open_restoring(p, &own_dir, None).unwrap();
+            assert_eq!(meta(&db, "test.state").as_deref(), Some("current"), "{name}");
+            assert_eq!(host.api_key, before.api_key, "{name}");
+            assert!(!own_dir.join(unarr_core::backup::RESTORE_DIR).exists(), "{name}");
+            assert!(own_dir.join("restore.failed").is_dir(), "{name}");
+            db.close();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The same for a backup of Unarr's own, cut short before its database
+    /// is moved into place and right after.
+    #[test]
+    fn an_interrupted_restore_of_unarrs_own_backup_is_completed() {
+        let p = Personality::Sonarr;
+        let own_backup = |staged: &Path| {
+            let db = Db::open(&staged.join(p.db_file()), p).unwrap();
+            db.call_blocking(|conn| unarr_core::store::config::set_meta(conn, "test.state", "backup"))
+                .unwrap();
+            db.close();
+        };
+        for moved in [false, true] {
+            let (dir, own_dir, _) = killed_installation(&format!("own-{moved}"), own_backup);
+            let db = own_dir.join(p.db_file());
+            let staged = own_dir.join(unarr_core::backup::RESTORE_DIR);
+            mark(&own_dir, SETTING_ASIDE).unwrap();
+            for suffix in ["", "-wal"] {
+                std::fs::rename(
+                    with_suffix(&db, suffix),
+                    with_suffix(&before_restore(&db), suffix),
+                )
+                .unwrap();
+            }
+            mark(&own_dir, SET_ASIDE).unwrap();
+            if moved {
+                std::fs::rename(staged.join(p.db_file()), &db).unwrap();
+            }
+
+            let (open, _) = open_restoring(p, &own_dir, None).unwrap();
+            assert_eq!(meta(&open, "test.state").as_deref(), Some("backup"));
+            assert!(!staged.exists());
+            open.close();
+            let kept = Db::open(&before_restore(&db), p).unwrap();
+            assert_eq!(meta(&kept, "test.state").as_deref(), Some("current"));
+            kept.close();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    fn seeded(db: &Db) -> unarr_core::defaults::SeededRows {
+        db.call_blocking(|conn| unarr_core::defaults::seeded_rows(conn))
+            .unwrap()
+    }
+
+    /// A folder of its own for one import test, and the fixture's.
+    fn import_folders(name: &str, p: Personality) -> (PathBuf, PathBuf) {
+        let app = p.app_name().to_lowercase();
+        let dir = std::env::temp_dir().join(format!("unarr-late-{name}-{app}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for folder in ["direct", "late"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        (
+            dir,
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures")
+                .join(app),
+        )
+    }
+
+    /// The profiles, definitions and metadata consumers a first start with
+    /// no library made give way to the original's: the import gives what it
+    /// gives on the very first start.
+    #[test]
+    fn an_import_after_a_blank_first_start_takes_the_originals_profiles() {
+        for p in [
+            Personality::Sonarr,
+            Personality::Radarr,
+            Personality::Lidarr,
+            Personality::Prowlarr,
+        ] {
+            let (dir, fixture) = import_folders("blank", p);
+            let (direct, _) = open_database(p, &dir.join("direct"), Some(&fixture)).unwrap();
+            // Twice: the second start finds the defaults of the first.
+            for _ in 0..2 {
+                open_database(p, &dir.join("late"), None).unwrap().0.close();
+            }
+            let (late, _) = open_database(p, &dir.join("late"), Some(&fixture)).unwrap();
+            assert_eq!(meta(&late, "source.app").as_deref(), Some(p.app_name()));
+            let rows = seeded(&late);
+            assert!(rows.values().any(|rows| !rows.is_empty()));
+            assert_eq!(rows, seeded(&direct), "{}", p.app_name());
+            late.close();
+            direct.close();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// What somebody changed since the blank first start stays, and the
+    /// import goes through all the same.
+    #[test]
+    fn an_import_after_a_first_start_keeps_what_the_user_made() {
+        let change = |dir: &Path, p, sql: &'static str| {
+            let (db, _) = open_database(p, dir, None).unwrap();
+            db.call_blocking(move |conn| conn.execute_batch(sql).map_err(Into::into))
+                .unwrap();
+            let rows = seeded(&db);
+            db.close();
+            rows
+        };
+
+        // Lidarr: a metadata profile, the delay profile and the naming.
+        let p = Personality::Lidarr;
+        let (dir, fixture) = import_folders("made", p);
+        let made = change(
+            &dir.join("late"),
+            p,
+            "UPDATE metadata_profiles SET release_statuses = '[]' WHERE id = 1;
+             UPDATE delay_profiles SET name = 'Mine', items = '[]';
+             INSERT INTO naming_config (id, rename_tracks) VALUES (1, 1);",
+        );
+        let (direct, _) = open_database(p, &dir.join("direct"), Some(&fixture)).unwrap();
+        let (late, _) = open_database(p, &dir.join("late"), Some(&fixture)).unwrap();
+        let (rows, original) = (seeded(&late), seeded(&direct));
+        assert_eq!(rows["metadata_profiles"], made["metadata_profiles"]);
+        assert_eq!(rows["delay_profiles"], made["delay_profiles"]);
+        assert_eq!(rows["quality_profiles"], original["quality_profiles"]);
+        assert_eq!(rows["quality_definitions"], original["quality_definitions"]);
+        late.close();
+        direct.close();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Sonarr: an import list names a default profile by its id.
+        let p = Personality::Sonarr;
+        let (dir, fixture) = import_folders("made", p);
+        let made = change(
+            &dir.join("late"),
+            p,
+            "INSERT INTO providers (kind, id, name, implementation, config_contract, attributes)
+             VALUES ('importList', 90, 'Mine', 'SonarrImport', 'SonarrSettings', '{\"qualityProfileId\": 4}');",
+        );
+        let (late, _) = open_database(p, &dir.join("late"), Some(&fixture)).unwrap();
+        let rows = seeded(&late);
+        assert!(made["quality_profiles"]
+            .iter()
+            .all(|r| rows["quality_profiles"].contains(r)));
+        late.close();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

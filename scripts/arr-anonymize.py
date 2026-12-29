@@ -764,8 +764,9 @@ class ProwlarrAnonymizer(Anonymizer):
         """A URL to a public host, kept without what may be an account's:
         the user and password go, and the query; in the path, a run that
         looks like a key, a token or a release id (some sites put `&r=<key>`
-        in the path itself) becomes a pseudonym of the same length. What
-        goes is remembered, so the final scan finds it anywhere else."""
+        in the path itself) becomes a pseudonym of the same length, and any
+        other value of such a `&name=value` becomes 000000. What goes is
+        remembered, so the final scan finds it anywhere else."""
         parts = urllib.parse.urlsplit(value)
         for secret in (parts.username, parts.password):
             if secret:
@@ -773,13 +774,19 @@ class ProwlarrAnonymizer(Anonymizer):
         # The query goes whole; what it held that may be an account's (a
         # key, a passkey, a session, any value that looks like a token) is
         # remembered. A search term is not: the history keeps those.
-        for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
+        in_path = parts.path.partition("&")[2]
+        for k, v in urllib.parse.parse_qsl(f"{parts.query}&{in_path}", keep_blank_values=True):
             if QUERY_SECRET_KEY.search(k) or re.fullmatch(r"[A-Za-z0-9_-]{16,}", v) and re.search(r"\d", v):
                 self.forget(v, "credential")
         path = re.sub(
+            r"(&[^&=]*=)([^&]+)",
+            lambda m: m[0] if re.fullmatch(r"(?=.*\d)[A-Za-z0-9]{16,}", m[2]) else m[1] + "000000",
+            parts.path,
+        )
+        path = re.sub(
             r"[A-Za-z0-9]{16,}",
             lambda m: self.pseudonym(m.group(0))[: len(m.group(0))] if re.search(r"\d", m.group(0)) else m.group(0),
-            parts.path,
+            path,
         )
         return urllib.parse.urlunsplit((parts.scheme, parts.netloc.rsplit("@", 1)[-1], path, "", ""))
 

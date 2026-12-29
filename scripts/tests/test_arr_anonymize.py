@@ -112,8 +112,8 @@ class ProwlarrAllowlist(unittest.TestCase):
         data = json.loads(self.con.execute("SELECT Data FROM History").fetchone()[0])
         self.assertEqual((data["source"], data["query"]), ("Sonarr", "Some Show"))
         self.assertEqual(data["host"], "client1")
-        self.assertTrue(data["url"].startswith("https://api.nzbgeek.info/getnzb/"), data["url"])
-        self.assertNotIn("?", data["url"])
+        # The parameters in the path keep their names, never their values.
+        self.assertRegex(data["url"], r"^https://api\.nzbgeek\.info/getnzb/[0-9a-f]{32}\.nzb&i=000000&r=[0-9a-f]{32}$")
         self.assertNotIn(API_KEY, data["url"])
         self.assertEqual(self.con.execute("SELECT Cookies FROM IndexerStatus").fetchone()[0], "{}")
         self.assertEqual(self.con.execute("SELECT COUNT(*) FROM Commands").fetchone()[0], 0)

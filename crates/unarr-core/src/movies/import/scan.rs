@@ -55,18 +55,18 @@ fn matches(re: &Regex, s: &str) -> bool {
 }
 
 /// `GetVideoFiles(path, allDirectories)`.
-pub fn video_files(path: &str, all_directories: bool) -> Vec<String> {
-    let mut files = files_in(path, all_directories);
+pub fn video_files(path: &str, all_directories: bool) -> std::io::Result<Vec<String>> {
+    let mut files = files_in(path, all_directories)?;
     files.retain(|f| is_media_extension(extension(f)));
     tracing::debug!("{} video files were found in {path}", files.len());
-    files
+    Ok(files)
 }
 
 /// `GetNonVideoFiles(path, allDirectories)`.
-pub fn non_video_files(path: &str, all_directories: bool) -> Vec<String> {
-    let mut files = files_in(path, all_directories);
+pub fn non_video_files(path: &str, all_directories: bool) -> std::io::Result<Vec<String>> {
+    let mut files = files_in(path, all_directories)?;
     files.retain(|f| !is_media_extension(extension(f)));
-    files
+    Ok(files)
 }
 
 /// `FilterPaths(basePath, paths, filterExtras)`.
@@ -208,7 +208,8 @@ pub fn scan(
     let root_folders = db.call_blocking(|conn| crate::store::catalog::list_root_folders(conn))?;
     let root_folder = best_root_folder_path(&root_folders, &movie.path);
     let title = movie.metadata.title.as_str();
-    let folder_exists = Path::new(&movie.path).is_dir();
+    let folder_exists = transfer::folder_exists(Path::new(&movie.path))
+        .with_context(|| format!("Movie's folder ({}) cannot be read", movie.path))?;
     if !folder_exists {
         if !Path::new(&root_folder).is_dir() {
             tracing::warn!("Movie's root folder ({root_folder}) doesn't exist.");
@@ -253,7 +254,9 @@ pub fn scan(
         });
         return Ok(events);
     }
-    let media_files = filter_paths(&movie.path, &video_files(&movie.path, true), true);
+    let on_disk = video_files(&movie.path, true)
+        .with_context(|| format!("Movie's folder ({}) cannot be read", movie.path))?;
+    let media_files = filter_paths(&movie.path, &on_disk, true);
     let (movie2, files2) = (movie.clone(), media_files.clone());
     let (cleanup_events, movie_files, fresh) = db.call_blocking(move |conn| {
         tracing::debug!("{} Cleaning up media files in DB", movie2.metadata.title);
@@ -310,10 +313,20 @@ pub fn scan(
             }
         }
     }
-    let possible_extra_files = if Path::new(&movie.path).is_dir() {
-        filter_paths(&movie.path, &non_video_files(&movie.path, true), true)
-    } else {
-        Vec::new()
+    let extras = transfer::folder_exists(Path::new(&movie.path)).and_then(|exists| {
+        if exists {
+            non_video_files(&movie.path, true)
+        } else {
+            Ok(Vec::new())
+        }
+    });
+    let possible_extra_files = match extras {
+        Ok(extras) => filter_paths(&movie.path, &extras, true),
+        // Not `Scanned` with no extras: those remembered would be forgotten.
+        Err(e) => {
+            tracing::error!(error = %e, "Unable to look for the extra files in {}", movie.path);
+            return Ok(events);
+        }
     };
     tracing::info!("Completed scanning disk for {title}");
     events.push(MovieImportEvent::Scanned {
@@ -438,6 +451,26 @@ mod tests {
             assert!(files.is_empty());
             assert_eq!(scanned(&events), [&Vec::<String>::new()]);
             assert!(!Path::new(&lib.movie.path).exists());
+        }
+
+        /// A folder below the movie's that cannot be read: the scan stops,
+        /// and the file it does not see is not forgotten.
+        #[test]
+        fn a_scan_that_cannot_read_a_folder_forgets_nothing() {
+            let lib = library("unreadable", true);
+            transfer::nest_out_of_reach(Path::new(&lib.movie.path));
+            let now = Utc::now();
+            let env = lib
+                .db
+                .call_blocking(move |conn| MovieEnvironment::load(conn, now))
+                .unwrap();
+            assert!(scan(&lib.db, &env, &lib.movie, now, &mut |_| {}).is_err());
+            let movie_id = lib.movie.id;
+            let files = lib
+                .db
+                .call_blocking(move |conn| store::movie_files_of(conn, movie_id))
+                .unwrap();
+            assert_eq!(files.len(), 1);
         }
 
         #[test]

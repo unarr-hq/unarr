@@ -445,3 +445,136 @@ pub async fn process_monitored_downloads<F: Future<Output = ()>>(
     downloads.rebuild_queue_now(now);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::decision::{testing, RemoteEpisode};
+    use crate::downloadclients::{
+        ClientKind, DownloadClientDefinition, DownloadClientItem, DownloadClientService, SONARR,
+    };
+    use crate::downloads::TrackedDownloadStatus;
+    use crate::indexers::rss::ReleaseInfo;
+    use crate::model::{HistoryEntry, QualityModel};
+    use crate::model::{Protocol, Provider, ProviderKind};
+
+    const TITLE: &str = "The.Show.S01E01.1080p.WEB-DL-GRP";
+
+    /// A finished download whose folder holds one executable, from an
+    /// indexer with this *Fail Downloads*: as the import leaves it, then as
+    /// the processing does, with how many releases are blocklisted.
+    fn processed(test: &str, fail_downloads: &[i64]) -> (TrackedDownload, TrackedDownload, usize) {
+        let root = std::env::temp_dir().join(format!("unarr-fail-show-{}-{test}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let folder = root.join(TITLE);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("setup.exe"), b"x").unwrap();
+        let now = Utc::now();
+        let db = Db::open_in_memory().unwrap();
+        let series = testing::series(1, "The Show", 1);
+        let series2 = series.clone();
+        let indexer = Provider {
+            kind: ProviderKind::Indexer,
+            id: 3,
+            name: "Indexer".into(),
+            implementation: "Torznab".into(),
+            config_contract: "TorznabSettings".into(),
+            settings: json!({ "failDownloads": fail_downloads }),
+            tags: Vec::new(),
+            attributes: json!({}),
+        };
+        let env = db
+            .call_blocking(move |conn| {
+                crate::store::providers::insert_provider(conn, &indexer)?;
+                store::catalog::insert_quality_profile(conn, &testing::default_profile(&[], 7, true))?;
+                store::series::insert(conn, &series2)?;
+                store::episodes::insert_episode(conn, &testing::episode(1, 1, 1, 1))?;
+                store::history::insert(
+                    conn,
+                    &HistoryEntry {
+                        id: 1,
+                        series_id: 1,
+                        episode_id: 1,
+                        source_title: Some(TITLE.into()),
+                        date: now,
+                        event_type: HistoryEvent::Grabbed,
+                        quality: QualityModel::default(),
+                        languages: vec![1],
+                        data: json!({"indexer": "Indexer", "protocol": "2"}),
+                        download_id: Some("ID".into()),
+                    },
+                )?;
+                Environment::load(conn, now)
+            })
+            .unwrap();
+        let client = DownloadClientDefinition::from_provider(
+            SONARR,
+            &Provider {
+                kind: ProviderKind::DownloadClient,
+                id: 1,
+                name: "Client".into(),
+                implementation: ClientKind::QBittorrent.implementation().into(),
+                config_contract: String::new(),
+                settings: json!({}),
+                tags: Vec::new(),
+                attributes: json!({}),
+            },
+        )
+        .unwrap();
+        let mut item = DownloadClientItem::new(client.item_client_info(false), "ID", TITLE);
+        item.status = DownloadItemStatus::Completed;
+        item.output_path = Some(folder.to_string_lossy().into_owned());
+        let mut pending = TrackedDownload::new(&client, item);
+        assert_eq!(pending.protocol, Protocol::Torrent);
+        pending.state = TrackedDownloadState::ImportPending;
+        let release = ReleaseInfo {
+            title: TITLE.into(),
+            indexer_id: 3,
+            ..Default::default()
+        };
+        let mut remote = RemoteEpisode::new(release);
+        remote.series = Some(Arc::new(series));
+        remote.episodes = Arc::from([testing::episode(1, 1, 1, 1)]);
+        pending.remote = Some(remote);
+
+        let mut imported = pending.clone();
+        import(&db, &env, &mut imported, now);
+
+        let downloads = Arc::new(Downloads::new(db.clone(), DownloadClientService::new(db.clone())));
+        downloads.track_for_test(pending);
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(process_monitored_downloads(&downloads, now, |_| async {}))
+            .unwrap();
+        let blocklisted = db
+            .call_blocking(|conn| store::history::blocklist_for_series(conn, 1))
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        (imported, downloads.tracked("ID").unwrap(), blocklisted.len())
+    }
+
+    #[test]
+    fn an_executable_fails_the_download_when_the_indexer_says_so() {
+        let (imported, done, blocklisted) = processed("on", &[FAIL_EXECUTABLES]);
+        assert_eq!(imported.status, TrackedDownloadStatus::Error);
+        assert_eq!(imported.state, TrackedDownloadState::FailedPending);
+        assert!(imported.item.can_be_removed);
+        assert_eq!(done.state, TrackedDownloadState::Failed);
+        assert_eq!(blocklisted, 1);
+    }
+
+    #[test]
+    fn an_executable_is_a_warning_without_the_option() {
+        for (test, options) in [("off", &[][..]), ("other", &[FAIL_POTENTIALLY_DANGEROUS])] {
+            let (imported, done, blocklisted) = processed(test, options);
+            for t in [imported, done] {
+                assert_eq!(t.status, TrackedDownloadStatus::Warning);
+                assert_eq!(t.state, TrackedDownloadState::ImportPending);
+                assert!(!t.item.can_be_removed);
+            }
+            assert_eq!(blocklisted, 0);
+        }
+    }
+}

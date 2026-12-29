@@ -471,16 +471,22 @@ pub fn remove_deleted_files(config: &MediaManagementConfig, deleted: &Deleted) {
     if config.delete_empty_folders {
         for (artist, album) in &deleted.album_folders {
             let artist_path = std::path::Path::new(artist);
-            if artist_path.is_dir() && transfer::files_under(artist_path).is_empty() {
+            if artist_path.is_dir() && no_files_under(artist_path) {
                 let _ = std::fs::remove_dir_all(artist_path);
             } else if let Some(album) = album {
                 let album_path = std::path::Path::new(album);
-                if album_path.is_dir() && transfer::files_under(album_path).is_empty() {
+                if album_path.is_dir() && no_files_under(album_path) {
                     transfer::remove_empty_subfolders(album_path);
                 }
             }
         }
     }
+}
+
+/// Whether no file is left in a folder. One that cannot be read to the end
+/// may hold some.
+fn no_files_under(folder: &std::path::Path) -> bool {
+    crate::mediafiles::transfer::all_files_under(folder).is_ok_and(|files| files.is_empty())
 }
 
 /// Albums monitored or not (`AlbumService.SetMonitored`).
@@ -585,10 +591,10 @@ pub fn delete_track_file_by_hand(
         if let Some(artist) = &artist {
             let artist_path = std::path::Path::new(&artist.path);
             let album_folder = parent_path(&file.path).map(std::path::PathBuf::from);
-            if artist_path.is_dir() && transfer::files_under(artist_path).is_empty() {
+            if artist_path.is_dir() && no_files_under(artist_path) {
                 let _ = std::fs::remove_dir_all(artist_path);
             } else if let Some(album) = album_folder.filter(|a| a.is_dir()) {
-                if transfer::files_under(&album).is_empty() {
+                if no_files_under(&album) {
                     transfer::remove_empty_subfolders(&album);
                 }
             }
@@ -631,6 +637,30 @@ mod tests {
         deleted.remaining_paths = vec![text(&root.join("music/C"))];
         remove_deleted_files(&config, &deleted);
         assert!(!a.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_artist_folder_that_cannot_be_read_is_not_empty() {
+        let root = std::env::temp_dir().join(format!("unarr-manage-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (unreadable, empty) = (root.join("A"), root.join("B"));
+        std::fs::create_dir_all(&unreadable).unwrap();
+        std::fs::create_dir_all(empty.join("Album")).unwrap();
+        crate::mediafiles::transfer::nest_out_of_reach(&unreadable);
+        let config = MediaManagementConfig {
+            delete_empty_folders: true,
+            ..Default::default()
+        };
+        let deleted = Deleted {
+            album_folders: [&unreadable, &empty]
+                .map(|p| (p.to_string_lossy().into_owned(), None))
+                .to_vec(),
+            ..Default::default()
+        };
+        remove_deleted_files(&config, &deleted);
+        assert!(unreadable.is_dir());
+        assert!(!empty.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
