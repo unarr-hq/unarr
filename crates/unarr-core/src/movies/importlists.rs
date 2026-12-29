@@ -262,7 +262,8 @@ pub struct FetchFailure {
 
 /// What asking a list gave.
 enum Fetched {
-    Movies(Vec<ListMovie>),
+    /// Its movies, and whether those are all it has.
+    Movies(Vec<ListMovie>, bool),
     /// Simkl says the user did nothing since the last fetch: nothing is
     /// read, and the list counts as failed so that nothing is cleaned.
     Unchanged,
@@ -272,6 +273,21 @@ enum Fetched {
         minimum_back_off: Duration,
         connection: bool,
     },
+}
+
+/// What a list's movie is in the library's terms.
+enum Mapped {
+    /// Its metadata row.
+    Row(i64),
+    Nothing,
+    /// The server could not be asked: nothing is known of the movie.
+    Failed,
+}
+
+/// What a list named: the metadata rows, and whether those are all.
+struct Named {
+    rows: Vec<i64>,
+    whole: bool,
 }
 
 /// The import lists' service for movies: the database, and the way out.
@@ -471,7 +487,7 @@ impl MovieImportLists {
             };
             return Ok(
                 match movie_simkl::fetch_items(&self.client, &self.upstreams, &settings).await {
-                    Ok(movies) => Fetched::Movies(movies),
+                    Ok(movies) => Fetched::Movies(movies, true),
                     Err(f) => Fetched::Failed {
                         message: f.message,
                         minimum_back_off: f.minimum_back_off,
@@ -483,7 +499,7 @@ impl MovieImportLists {
         if let Some(settings) = tmdb::Settings::new(&list.implementation, &list.settings) {
             return Ok(
                 match tmdb::fetch_items(&self.client, &self.upstreams, &settings, now).await {
-                    Ok(movies) => Fetched::Movies(movies),
+                    Ok((movies, whole)) => Fetched::Movies(movies, whole),
                     Err(f) => Fetched::Failed {
                         message: f.message,
                         minimum_back_off: f.minimum_back_off,
@@ -501,6 +517,7 @@ impl MovieImportLists {
                         ..ListMovie::default()
                     })
                     .collect(),
+                true,
             ),
             Err(f) => Fetched::Failed {
                 message: f.message,
@@ -512,15 +529,15 @@ impl MovieImportLists {
 
     /// `MapMovieToTmdbMovie`: the metadata row of a list's movie, by its
     /// TMDB id, else its IMDb id, else its title; the row the library
-    /// knows, or the provider's, written down. `None` when it maps to
-    /// nothing.
+    /// knows, or the provider's, written down. A lookup that failed is told
+    /// from a movie that is not there, which the original does not do.
     async fn map(
         &self,
         provider: &dyn MovieMetadataProvider,
         ctx: &MapContext,
         list: &Definition,
         movie: ListMovie,
-    ) -> anyhow::Result<Option<i64>> {
+    ) -> anyhow::Result<Mapped> {
         let not_mapped = |title: &str| {
             tracing::warn!("Couldn't map movie {title} to a movie on The Movie DB. It will not be added :(");
         };
@@ -531,20 +548,20 @@ impl MovieImportLists {
                 .call(move |conn| movies::metadata_by_tmdb_id(conn, tmdb_id))
                 .await?
             {
-                return Ok(Some(row.id));
+                return Ok(Mapped::Row(row.id));
             }
             match provider.movie_info(tmdb_id, ctx).await {
                 Ok(info) => info,
-                Err(MovieMetadataError::MovieNotFound(_)) => return Ok(None),
+                Err(MovieMetadataError::MovieNotFound(_)) => return Ok(Mapped::Nothing),
                 Err(e) => {
                     tracing::warn!("Error during Import List Sync of {}: {e}", list.name);
-                    return Ok(None);
+                    return Ok(Mapped::Failed);
                 }
             }
         } else if let Some(imdb_id) = movie.imdb_id.as_deref().filter(|i| !i.trim().is_empty()) {
             let Some(imdb_id) = crate::parser::title::normalize_imdb_id(imdb_id) else {
                 not_mapped(&movie.title);
-                return Ok(None);
+                return Ok(Mapped::Nothing);
             };
             let known = imdb_id.clone();
             if let Some(row) = self
@@ -552,33 +569,44 @@ impl MovieImportLists {
                 .call(move |conn| movies::metadata_by_imdb_id(conn, &known))
                 .await?
             {
-                return Ok(Some(row.id));
+                return Ok(Mapped::Row(row.id));
             }
             match provider.movie_by_imdb_id(&imdb_id, ctx).await {
                 Ok(Some(info)) => info,
-                Ok(None) | Err(_) => {
+                Ok(None)
+                | Err(MovieMetadataError::MovieNotFound(_) | MovieMetadataError::ImdbNotFound(_)) => {
                     not_mapped(&movie.title);
-                    return Ok(None);
+                    return Ok(Mapped::Nothing);
+                }
+                Err(e) => {
+                    tracing::warn!("Error during Import List Sync of {}: {e}", list.name);
+                    return Ok(Mapped::Failed);
                 }
             }
+        } else if movie.title.is_empty() {
+            not_mapped("");
+            return Ok(Mapped::Nothing);
         } else {
             // `SearchForNewMovie` on the title: Simkl's movies carry no
             // year the original reads.
-            match library::lookup(&self.db, provider, ctx, Some(&movie.title))
-                .await
-                .ok()
-                .and_then(|found| found.into_iter().next())
-            {
-                Some(library::Found::Library(known)) => return Ok(Some(known.metadata.id)),
+            let found = match library::lookup(&self.db, provider, ctx, Some(&movie.title)).await {
+                Ok(found) => found,
+                Err(e) => {
+                    tracing::warn!("Error during Import List Sync of {}: {}", list.name, e.0);
+                    return Ok(Mapped::Failed);
+                }
+            };
+            match found.into_iter().next() {
+                Some(library::Found::Library(known)) => return Ok(Mapped::Row(known.metadata.id)),
                 Some(library::Found::New(info)) => *info,
                 None => {
                     not_mapped(&movie.title);
-                    return Ok(None);
+                    return Ok(Mapped::Nothing);
                 }
             }
         };
         let mut metadata = info.metadata;
-        Ok(Some(
+        Ok(Mapped::Row(
             self.db
                 .call(move |conn| movies::upsert_metadata(conn, &mut metadata))
                 .await?,
@@ -586,7 +614,7 @@ impl MovieImportLists {
     }
 
     /// One list fetched and its stored movies brought in line
-    /// (`SyncMoviesForList`). Returns the metadata rows it named, or
+    /// (`SyncMoviesForList`). Returns what it named, or
     /// `None` when the list failed (or had nothing new to say).
     async fn fetch_and_store(
         &self,
@@ -594,7 +622,7 @@ impl MovieImportLists {
         ctx: &MapContext,
         list: &Definition,
         now: DateTime<Utc>,
-    ) -> anyhow::Result<Option<Vec<i64>>> {
+    ) -> anyhow::Result<Option<Named>> {
         if !list.supported() {
             tracing::warn!(
                 "Import list {} ({}) is not supported and was not synced",
@@ -604,10 +632,10 @@ impl MovieImportLists {
             return Ok(None);
         }
         let id = list.id;
-        let found = match self.fetch(provider, ctx, list, now).await? {
-            Fetched::Movies(found) => {
+        let (found, mut whole) = match self.fetch(provider, ctx, list, now).await? {
+            Fetched::Movies(found, whole) => {
                 self.record_success(id).await?;
-                found
+                (found, whole)
             }
             Fetched::Unchanged => {
                 // `UpdateListSyncStatus` still runs: the list waits for
@@ -639,21 +667,37 @@ impl MovieImportLists {
         // the one the provider is asked for and that is written down.
         let mut metadata_ids = Vec::new();
         for movie in found {
-            let Some(row) = self.map(provider, ctx, list, movie).await? else {
-                continue;
+            let row = match self.map(provider, ctx, list, movie).await? {
+                Mapped::Row(row) => row,
+                Mapped::Nothing => continue,
+                Mapped::Failed => {
+                    whole = false;
+                    continue;
+                }
             };
             if !metadata_ids.contains(&row) {
                 metadata_ids.push(row);
             }
         }
-        let rows = metadata_ids.clone();
+        let mut rows = metadata_ids.clone();
         self.db
-            .call(move |conn| movies::sync_movies_for_list(conn, id, &rows))
+            .call(move |conn| {
+                if !whole {
+                    // What it named before stays: the next clean may come
+                    // before the list is read again.
+                    let known = movies::list_movies_for(conn, &[id])?;
+                    rows.extend(known.iter().map(|m| m.metadata.id));
+                }
+                movies::sync_movies_for_list(conn, id, &rows)
+            })
             .await?;
         self.db
             .call(move |conn| store::import_lists::record_sync(conn, id, now, false))
             .await?;
-        Ok(Some(metadata_ids))
+        Ok(Some(Named {
+            rows: metadata_ids,
+            whole,
+        }))
     }
 
     /// `ImportListSyncService.Execute`: the list named whatever its
@@ -699,8 +743,8 @@ impl MovieImportLists {
                     );
                     return Ok(Outcome::default());
                 }
-                if let Some(ids) = self.fetch_and_store(provider, &ctx, list, now).await? {
-                    named.push((list.id, ids));
+                if let Some(found) = self.fetch_and_store(provider, &ctx, list, now).await? {
+                    named.push((list.id, found.rows));
                 }
             }
             None => {
@@ -744,7 +788,16 @@ impl MovieImportLists {
                         list.implementation, list.name
                     ));
                     match self.fetch_and_store(provider, &ctx, list, now).await? {
-                        Some(ids) => named.push((id, ids)),
+                        Some(found) => {
+                            if !found.whole {
+                                tracing::warn!(
+                                    "Import list {} could not be read or looked up whole: Clean Library is skipped this time",
+                                    list.name
+                                );
+                                any_failure = true;
+                            }
+                            named.push((id, found.rows));
+                        }
                         None => any_failure = true,
                     }
                     synced += 1;
@@ -963,7 +1016,11 @@ mod tests {
             _: &'a MapContext,
         ) -> BoxFuture<'a, Result<MovieInfo, MovieMetadataError>> {
             self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Box::pin(async move { Err(MovieMetadataError::MovieNotFound(tmdb_id.to_string())) })
+            let error = match (self.error)() {
+                error @ MovieMetadataError::Unavailable(_) => error,
+                _ => MovieMetadataError::MovieNotFound(tmdb_id.to_string()),
+            };
+            Box::pin(async move { Err(error) })
         }
         fn movie_by_imdb_id<'a>(
             &'a self,
@@ -1164,6 +1221,61 @@ mod tests {
             assert_eq!(left.is_empty(), removed, "{count}");
             let listed = db.call(|conn| movies::all_list_movies(conn)).await.unwrap();
             assert_eq!(listed.is_empty(), removed, "{count}");
+        }
+    }
+
+    /// A list of which a movie could not be looked up, or that ends before
+    /// its last page, says nothing of what it lacks: Clean Library waits,
+    /// and what it named before stays named. A movie the server does not
+    /// have is no failure.
+    #[tokio::test]
+    async fn a_list_not_read_whole_cleans_nothing() {
+        let unknown = json!({"total_pages": 1, "results": [
+            {"id": 999, "title": "New", "release_date": "2020-01-01", "media_type": "movie"}
+        ]});
+        let short = json!({"total_pages": 5, "results": []});
+        let not_found = || MovieMetadataError::Invalid(String::new());
+        let unavailable = || MovieMetadataError::Unavailable("down".into());
+        for (answer, error, removed) in [
+            (&unknown, unavailable as fn() -> MovieMetadataError, false),
+            (&short, not_found, false),
+            (&unknown, not_found, true),
+        ] {
+            let db = Db::open_in_memory_for(crate::Personality::Radarr).unwrap();
+            db.call(|conn| {
+                store::providers::insert_provider(
+                    conn,
+                    &Provider {
+                        kind: KIND,
+                        id: 1,
+                        name: "TMDb".into(),
+                        implementation: "TMDbListImport".into(),
+                        config_contract: "TMDbListSettings".into(),
+                        settings: json!({"listId": "8500"}),
+                        tags: Vec::new(),
+                        attributes: json!({"enabled": true, "enableAuto": true}),
+                    },
+                )?;
+                let movie = crate::movies::decision::testing::movie(1, "Movie 1", 2020);
+                movies::insert_metadata(conn, &movie.metadata)?;
+                movies::insert_movie(conn, &movie)?;
+                movies::sync_movies_for_list(conn, 1, &[1])?;
+                store::config::set_config(conn, "listsynclevel", "removeAndDelete")
+            })
+            .await
+            .unwrap();
+            let lists = MovieImportLists::new(
+                db.clone(),
+                crate::http::shared().clone(),
+                tmdb::tests::serving(answer.clone(), answer.clone()).await,
+            );
+            let outcome = lists
+                .sync(&failing(error), None, Utc::now(), &|_| {})
+                .await
+                .unwrap();
+            assert_eq!(outcome.removed.is_some(), removed, "{answer}");
+            let listed = db.call(|conn| movies::all_list_movies(conn)).await.unwrap();
+            assert_eq!(listed.is_empty(), removed, "{answer}");
         }
     }
 

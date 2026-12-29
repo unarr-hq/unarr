@@ -819,12 +819,13 @@ pub fn execute(
         let decision = MovieImportDecision::new(local, Vec::new());
         match tracked {
             None => {
-                let result = approve::import(db, env, vec![decision], !existing_file, None, mode, now);
+                let result = approve::import(db, env, vec![decision], !existing_file, None, None, mode, now);
                 outcome.events.extend(result.events);
                 imported += result.results.len();
             }
             Some(t) => {
-                let result = approve::import(db, env, vec![decision], true, item.as_ref(), mode, now);
+                let folder = t.item.output_path.as_deref();
+                let result = approve::import(db, env, vec![decision], true, item.as_ref(), folder, mode, now);
                 outcome.events.extend(result.events);
                 if let Some(r) = result.results.into_iter().next() {
                     imported += 1;

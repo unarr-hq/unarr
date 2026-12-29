@@ -152,6 +152,9 @@ fn failure_message(e: &TransferError) -> &'static str {
     match e {
         TransferError::RootFolderMissing(_) => "Failed to import track, Root folder missing.",
         TransferError::DestinationExists(_) => "Failed to import track, Destination already exists.",
+        TransferError::AlreadyInLibrary(_) => {
+            "Failed to import track, the file to import is the one already in the library."
+        }
         TransferError::RecycleBin { .. } => {
             "Failed to import track, unable to move existing file to the Recycle Bin."
         }
@@ -204,11 +207,14 @@ struct Plan {
 }
 
 /// `Import(decisions, replaceExisting, downloadClientItem, importMode)`.
+/// `folder` is the download's, when it is one: a file that a link in it leads
+/// to outside of it stays there, whatever the mode.
 pub fn import(
     env: &DecisionEnv,
     mut decisions: Vec<TrackDecision>,
     replace_existing: bool,
     item: Option<&DownloadClientItem>,
+    folder: Option<&str>,
     mode: ImportMode,
 ) -> (Vec<TrackImportResult>, Vec<MusicImportEvent>) {
     let now = env.now;
@@ -230,7 +236,7 @@ pub fn import(
             album_keys.push((key, release.album_id, release.id, artist.clone()));
         }
     }
-    for (i, (_, album_id, release_id, artist)) in album_keys.iter().enumerate() {
+    for (i, (key, album_id, release_id, artist)) in album_keys.iter().enumerate() {
         tracing::info!("Importing album {}/{}", i + 1, album_keys.len());
         if replace_existing {
             let album_id = *album_id;
@@ -242,6 +248,31 @@ pub fn import(
             let root = crate::mediafiles::parent_path(&artist.path)
                 .unwrap_or("")
                 .to_string();
+            // One of these files among those to import: the album stays as
+            // it is.
+            let of_album = |d: &TrackDecision| {
+                d.approved()
+                    && d.item
+                        .as_ref()
+                        .and_then(|t| t.release())
+                        .is_some_and(|r| r.album.foreign_album_id == *key)
+            };
+            let own = transfer::ensure_not_in_library(
+                decisions
+                    .iter()
+                    .filter(|d| of_album(d))
+                    .filter_map(|d| d.item.as_ref())
+                    .map(|t| t.path()),
+                previous.iter().map(|f| f.path.as_str()),
+            );
+            if let Err(e) = own {
+                tracing::warn!("Couldn't import album {album_id}: {e}");
+                for d in decisions.iter_mut().filter(|d| of_album(d)) {
+                    d.rejections
+                        .push(super::local::TrackRejection::permanent(failure_message(&e)));
+                }
+                continue;
+            }
             tracing::debug!("Deleting {} existing files for album {album_id}", previous.len());
             for f in previous {
                 let parent = crate::mediafiles::parent_path(&f.path).unwrap_or("").to_string();
@@ -388,7 +419,7 @@ pub fn import(
             ImportMode::Auto => item.is_some_and(|i| !i.can_move_files),
             ImportMode::Move => false,
             ImportMode::Copy => true,
-        };
+        } || transfer::is_linked_from_outside(folder, local.path());
         let mut old_files = Vec::new();
         let outcome: Result<(), TransferError> = if !local.local.existing_file {
             file.scene_name = local.scene_name.clone();
@@ -594,6 +625,7 @@ fn upgrade_track_file(
             })
         })
         .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
+    transfer::ensure_not_in_library([local.path()], plan.existing.iter().map(|f| f.path.as_str()))?;
     let parent_folder = crate::mediafiles::parent_path(&plan.artist.path)
         .unwrap_or("")
         .to_string();

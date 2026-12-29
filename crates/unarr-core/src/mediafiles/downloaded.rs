@@ -17,6 +17,7 @@ use super::scan;
 use crate::db::Db;
 use crate::decision::lookup::StoreLookup;
 use crate::decision::mapping;
+use crate::downloadclients::download::may_delete_imported_folder;
 use crate::downloadclients::DownloadClientItem;
 use crate::model::Series;
 use crate::parser;
@@ -143,9 +144,9 @@ pub fn should_delete_folder(folder: &str, series: &Series) -> bool {
 
 /// The folder of an import that is done, deleted if `ShouldDeleteFolder`
 /// says so by now. A failure leaves it there.
-pub async fn delete_imported_folder(folder: String, series: Box<Series>) {
+pub async fn delete_imported_folder(db: Db, folder: String, series: Box<Series>) {
     let deleted = tokio::task::spawn_blocking(move || {
-        if !should_delete_folder(&folder, &series) {
+        if !may_delete_imported_folder(&db, &folder) || !should_delete_folder(&folder, &series) {
             return Ok(());
         }
         tracing::debug!("Deleting folder after importing valid files");
@@ -230,7 +231,7 @@ fn process_folder(
         &series,
         item,
         tracked_flags,
-        folder_info.as_ref(),
+        Some((folder, folder_info.as_ref())),
         mode,
         now,
     );
@@ -349,7 +350,7 @@ fn import_files(
     series: &Series,
     item: Option<&DownloadClientItem>,
     tracked_flags: Option<i64>,
-    folder_info: Option<&parser::title::ParsedEpisodeInfo>,
+    folder: Option<(&str, Option<&parser::title::ParsedEpisodeInfo>)>,
     mode: ImportMode,
     now: DateTime<Utc>,
 ) -> Imported {
@@ -358,7 +359,7 @@ fn import_files(
         files.to_vec(),
         series.clone(),
         item.cloned(),
-        folder_info.cloned(),
+        folder.and_then(|(_, info)| info.cloned()),
     );
     let (catalog, config, naming) = (env.catalog.clone(), env.config.clone(), env.naming.clone());
     let decisions = db.call_blocking(move |conn| {
@@ -388,7 +389,16 @@ fn import_files(
             return Imported::default();
         }
     };
-    approve::import(db, env, decisions, true, item, mode, now)
+    approve::import(
+        db,
+        env,
+        decisions,
+        true,
+        item,
+        folder.map(|(path, _)| path),
+        mode,
+        now,
+    )
 }
 
 /// `CheckEmptyResultForIssue(folder)`.

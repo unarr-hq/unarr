@@ -492,6 +492,7 @@ pub fn execute(
             decisions,
             replace_existing,
             tracked.as_ref().map(|t| &t.item),
+            tracked.as_ref().and_then(|t| t.item.output_path.as_deref()),
             mode,
         );
         events.extend(ev);
@@ -735,6 +736,52 @@ mod tests {
             .to_string_lossy()
             .into_owned();
         assert_eq!(library.rows(), vec![old]);
+    }
+
+    /// The library's own file, by another path: refused, for an upgrade and
+    /// for a replacement of the album.
+    #[cfg(unix)]
+    #[test]
+    fn the_library_file_is_not_imported_over_itself() {
+        let library = Library::new("itself");
+        let link = library.root.join("downloads/link");
+        std::os::unix::fs::symlink(library.root.join("music/Artist"), &link).unwrap();
+        let before = library.rows();
+        let own = ManualImportFile {
+            path: link.join("old.mp3").to_string_lossy().into_owned(),
+            ..library.better()
+        };
+        for replace_existing in [false, true] {
+            let results = execute(
+                &library.env,
+                &library.downloads,
+                std::slice::from_ref(&own),
+                ImportMode::Move,
+                replace_existing,
+            )
+            .0;
+            assert_eq!(
+                results[0].errors,
+                ["Failed to import track, the file to import is the one already in the library."]
+            );
+            assert!(library.exists("music/Artist/old.mp3"));
+            assert_eq!(library.rows(), before);
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_folder_outside_the_library_goes_after_the_import() {
+        let library = Library::new("folder-goes");
+        for (folder, goes) in [("downloads/job", true), ("music/job", false)] {
+            let path = library.root.join(folder);
+            std::fs::create_dir_all(&path).unwrap();
+            super::super::completed::delete_imported_folder(
+                library.env.db.clone(),
+                path.to_string_lossy().into_owned(),
+            )
+            .await;
+            assert_eq!(!path.exists(), goes, "{folder}");
+        }
     }
 
     /// Issue #136: a file being imported has no id yet, so it is named
