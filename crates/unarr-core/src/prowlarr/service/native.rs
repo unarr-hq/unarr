@@ -543,7 +543,7 @@ mod tests {
     #[tokio::test]
     async fn a_native_page_past_the_limits_fails_its_request() {
         let app = axum::Router::new()
-            .fallback(|| async { ([("Content-Type", "text/html")], "<i>".repeat(250_000)) });
+            .fallback(|| async { ([("Content-Type", "text/html")], "<i>".repeat(450_000)) });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });

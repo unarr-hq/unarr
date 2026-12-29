@@ -1456,7 +1456,7 @@ mod tests {
             match_page(&engine, &indexer, &small, &field, &vars).await,
             Ok(Some("link".into()))
         );
-        let large = page("<i>".repeat(250_000));
+        let large = page("<i>".repeat(450_000));
         assert_eq!(
             match_page(&engine, &indexer, &large, &field, &vars).await,
             Err(budget::TOO_LARGE.into())

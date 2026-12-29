@@ -181,12 +181,14 @@ impl TreeSink for Sink {
     fn maybe_clone_an_option_into_selectedcontent(&self, _option: &Handle) {}
 }
 
-/// The largest page read. A tracker's listing has some hundreds of KiB.
-const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
+/// The largest page read. A tracker's listing has some hundreds of KiB;
+/// the largest known, all of a tracker's torrents, 7.3 MB (issue #12).
+const MAX_PAGE_BYTES: usize = 16 * 1024 * 1024;
 
 /// The most elements, comments and attributes a page may have. A listing
-/// of a hundred releases has some thousands.
-const MAX_NODES: usize = 200_000;
+/// of a hundred releases has some thousands, the page of issue #12 about
+/// 200,000.
+const MAX_NODES: usize = 400_000;
 
 /// The most namespace declarations an XML page may have: each is kept
 /// again for the elements under it.
@@ -286,14 +288,10 @@ impl Document {
         }
         let dom = parser.finish().0;
         let mut doc = Document::empty(true);
-        let mut stack: Vec<(Handle, NodeId)> = dom
-            .document
-            .children
-            .borrow()
-            .iter()
-            .rev()
-            .map(|h| (h.clone(), ROOT))
-            .collect();
+        // Each parsed node is freed once copied: the two trees are never
+        // whole in memory together.
+        let children = |h: &Handle| std::mem::take(&mut *h.children.borrow_mut()).into_iter().rev();
+        let mut stack: Vec<(Handle, NodeId)> = children(&dom.document).map(|h| (h, ROOT)).collect();
         while let Some((handle, parent)) = stack.pop() {
             if super::budget::expired() {
                 break;
@@ -324,9 +322,7 @@ impl Document {
                 _ => continue,
             };
             let id = doc.push(parent, kind);
-            for child in handle.children.borrow().iter().rev() {
-                stack.push((child.clone(), id));
-            }
+            stack.extend(children(&handle).map(|child| (child, id)));
         }
         doc
     }
