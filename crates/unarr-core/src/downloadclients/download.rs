@@ -153,18 +153,15 @@ async fn download_nzb(client: &Client<'_>, request: &GrabRequest<'_>) -> Result<
     Ok(client.add_nzb(request, &filename, data).await?)
 }
 
+/// Most nodes an NZB may have: those of the largest one
+/// [`MAX_RESPONSE_BYTES`](crate::http::MAX_RESPONSE_BYTES) lets in, at three
+/// for each segment of some ninety bytes.
+const MAX_NZB_NODES: u32 = 2_500_000;
+
 /// `NzbValidationService.Validate`.
 pub fn validate_nzb(filename: &str, data: &[u8]) -> Result<(), DownloadError> {
     let text = String::from_utf8_lossy(data);
-    // A DOCTYPE is normal in an NZB; an entity declaration is not, and the
-    // parser would expand every use of it before any check runs ("billion
-    // laughs"): a 130 KB file can cost a gigabyte.
-    if text.contains("<!ENTITY") {
-        return Err(DownloadError::InvalidNzb(format!(
-            "Invalid NZB: entity declarations are not allowed [{filename}]"
-        )));
-    }
-    let doc = crate::indexers::rss::read_xml(&text)
+    let doc = crate::indexers::rss::read_xml_within(&text, MAX_NZB_NODES)
         .map_err(|e| DownloadError::InvalidNzb(format!("Invalid NZB: {e} [{filename}]")))?;
     let root = doc.root_element();
     let name = root.tag_name().name();

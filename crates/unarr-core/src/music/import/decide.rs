@@ -87,18 +87,11 @@ pub fn is_audio_file(path: &str) -> bool {
 
 /// `DiskScanService.GetAudioFiles(path, allDirectories)`, sorted as the
 /// disk lists them by name.
-pub fn audio_files(path: &Path, all_directories: bool) -> Vec<String> {
+pub fn audio_files(path: &Path, all_directories: bool) -> std::io::Result<Vec<String>> {
     let files: Vec<std::path::PathBuf> = if all_directories {
-        crate::mediafiles::transfer::files_under(path)
+        crate::mediafiles::transfer::files_under(path)?
     } else {
-        std::fs::read_dir(path)
-            .map(|d| {
-                d.filter_map(Result::ok)
-                    .map(|e| e.path())
-                    .filter(|p| p.is_file())
-                    .collect()
-            })
-            .unwrap_or_default()
+        crate::mediafiles::transfer::files_directly_under(path)?
     };
     let mut out: Vec<String> = files
         .into_iter()
@@ -106,7 +99,7 @@ pub fn audio_files(path: &Path, all_directories: bool) -> Vec<String> {
         .filter(|p| is_audio_file(p))
         .collect();
     out.sort();
-    out
+    Ok(out)
 }
 
 static EXCLUDED_SUBFOLDERS: std::sync::LazyLock<fancy_regex::Regex> = std::sync::LazyLock::new(|| {

@@ -305,6 +305,19 @@ pub trait Lookup {
     fn file_exists(&self, path: &str) -> bool;
 }
 
+/// The episodes of each pending release of a series, and when it was
+/// published.
+type PendingEpisodes = std::sync::Arc<[(Vec<i64>, DateTime<Utc>)]>;
+
+fn oldest_age_minutes(
+    pending: &[(Vec<i64>, DateTime<Utc>)],
+    episode_ids: &[i64],
+    now: DateTime<Utc>,
+) -> Option<f64> {
+    crate::downloads::pending::oldest_pending_release_age_hours(pending, episode_ids, now)
+        .map(|hours| hours * 60.0)
+}
+
 /// The lookup over a database connection. Series are cached for the batch:
 /// a release does not change what a series is.
 pub struct StoreLookup<'c> {
@@ -318,6 +331,15 @@ impl<'c> StoreLookup<'c> {
             conn,
             series_cache: RefCell::new(HashMap::new()),
         }
+    }
+
+    /// The pending releases of a series, each with its episodes.
+    fn pending_episodes(&self, series_id: i64) -> PendingEpisodes {
+        let rows = logged(
+            "pending releases",
+            store::pending::all_by_series(self.conn, series_id),
+        );
+        crate::downloads::pending::pending_episodes(self, rows).into()
     }
 
     fn remember(&self, series: Vec<Series>) -> Vec<Series> {
@@ -492,15 +514,7 @@ impl Lookup for StoreLookup<'_> {
         episode_ids: &[i64],
         now: DateTime<Utc>,
     ) -> Option<f64> {
-        let rows = logged(
-            "pending releases",
-            store::pending::all_by_series(self.conn, series_id),
-        );
-        if rows.is_empty() {
-            return None;
-        }
-        crate::downloads::pending::oldest_pending_release_age_hours(self, rows, episode_ids, now)
-            .map(|hours| hours * 60.0)
+        oldest_age_minutes(&self.pending_episodes(series_id), episode_ids, now)
     }
 
     fn free_space(&self, path: &str) -> Option<i64> {
@@ -734,10 +748,10 @@ impl Lookup for CallLookup {
         episode_ids: &[i64],
         now: DateTime<Utc>,
     ) -> Option<f64> {
-        let ids = episode_ids.to_vec();
-        self.ask("pending releases", move |l| {
-            l.oldest_pending_release_age_minutes(series_id, &ids, now)
-        })
+        let pending = self.ask_once("pending releases", format!("pending {series_id}"), move |l| {
+            l.pending_episodes(series_id)
+        });
+        oldest_age_minutes(&pending, episode_ids, now)
     }
 
     fn free_space(&self, path: &str) -> Option<i64> {
@@ -746,5 +760,66 @@ impl Lookup for CallLookup {
 
     fn file_exists(&self, path: &str) -> bool {
         std::path::Path::new(path).exists()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decision::testing;
+    use crate::downloads::pending::{PendingRelease, PendingReleaseReason};
+
+    /// A batch reads the pending releases of a series once, and its answers
+    /// are those of a reading for each release.
+    #[test]
+    fn a_batch_reads_the_pending_releases_once() {
+        let now = DateTime::<Utc>::UNIX_EPOCH + chrono::Duration::days(20_000);
+        let db = crate::db::Db::open_in_memory().unwrap();
+        db.call_blocking(move |conn| {
+            conn.pragma_update(None, "foreign_keys", false)?;
+            store::series::insert(conn, &testing::series(1, "The Pitt", 1))?;
+            for number in 1..=3 {
+                store::episodes::insert_episode(conn, &testing::episode(number, 1, 1, number))?;
+            }
+            for (title, hours) in [
+                ("The.Pitt.S01E01.1080p.WEB-DL-GRP", 2),
+                ("The.Pitt.S01E01.720p.WEB-DL-GRP", 5),
+                ("The.Pitt.S01E02.1080p.WEB-DL-GRP", 9),
+            ] {
+                let row = PendingRelease {
+                    id: 0,
+                    series_id: 1,
+                    title: title.into(),
+                    added: now,
+                    release: crate::indexers::rss::ReleaseInfo {
+                        title: title.into(),
+                        publish_date: now - chrono::Duration::hours(hours),
+                        ..Default::default()
+                    },
+                    reason: PendingReleaseReason::Delay,
+                    series_match_type: Default::default(),
+                    release_source: Default::default(),
+                };
+                store::pending::insert(conn, &row)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let questions: [&[i64]; 4] = [&[1], &[2], &[3], &[1, 2]];
+        let expected = [Some(300.0), Some(540.0), None, Some(540.0)];
+        let ask = |l: &dyn Lookup| questions.map(|ids| l.oldest_pending_release_age_minutes(1, ids, now));
+        let each = db
+            .call_blocking(move |conn| {
+                let l = StoreLookup::new(conn);
+                Ok(questions.map(|ids| l.oldest_pending_release_age_minutes(1, ids, now)))
+            })
+            .unwrap();
+        assert_eq!(each, expected);
+        let batch = CallLookup::new(db.clone());
+        assert_eq!(ask(&batch), expected);
+        db.call_blocking(|conn| Ok(conn.execute("DELETE FROM pending_releases", [])?))
+            .unwrap();
+        assert_eq!(ask(&batch), expected);
+        assert_eq!(ask(&CallLookup::new(db)), [None; 4]);
     }
 }

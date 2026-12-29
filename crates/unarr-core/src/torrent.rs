@@ -15,37 +15,26 @@ pub fn info_hash(torrent: &[u8]) -> Option<String> {
 
 /// The torrent's name and total length, for mocks and messages.
 pub fn summary(torrent: &[u8]) -> Option<(String, i64)> {
-    let (start, end) = info_span(torrent)?;
-    let (info, _) = parse(torrent, start)?;
-    let Value::Dict(entries) = info else {
-        return None;
+    let (info, _) = info_span(torrent)?;
+    let (name, _) = bytes_at(torrent, find(torrent, info, b"name")?.0)?;
+    let length = |dict: usize| Some(int_at(torrent, find(torrent, dict, b"length")?.0)?.0);
+    let files = || {
+        let (mut i, _) = find(torrent, info, b"files")?;
+        if torrent[i] != b'l' {
+            return None;
+        }
+        i += 1;
+        let mut sum = 0;
+        while *torrent.get(i)? != b'e' {
+            sum += length(i).unwrap_or(0);
+            i = skip(torrent, i, 0)?;
+        }
+        Some(sum)
     };
-    let _ = end;
-    let get = |key: &[u8]| entries.iter().find(|(k, _)| k.as_slice() == key).map(|(_, v)| v);
-    let name = match get(b"name") {
-        Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
-        _ => return None,
-    };
-    let length = match get(b"length") {
-        Some(Value::Int(n)) => *n,
-        _ => match get(b"files") {
-            Some(Value::List(files)) => files
-                .iter()
-                .filter_map(|f| match f {
-                    Value::Dict(d) => d
-                        .iter()
-                        .find(|(k, _)| k.as_slice() == b"length")
-                        .and_then(|(_, v)| match v {
-                            Value::Int(n) => Some(*n),
-                            _ => None,
-                        }),
-                    _ => None,
-                })
-                .sum(),
-            _ => 0,
-        },
-    };
-    Some((name, length))
+    Some((
+        String::from_utf8_lossy(name).into_owned(),
+        length(info).or_else(files).unwrap_or(0),
+    ))
 }
 
 /// The info hash a magnet link names (`xt=urn:btih:`), upper-case hex; a
@@ -120,27 +109,21 @@ fn base32_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-enum Value {
-    Int(i64),
-    Bytes(Vec<u8>),
-    List(Vec<Value>),
-    Dict(Vec<(Vec<u8>, Value)>),
-}
-
 /// Where the top-level `info` value starts and ends.
 fn info_span(data: &[u8]) -> Option<(usize, usize)> {
-    if data.first() != Some(&b'd') {
+    find(data, 0, b"info")
+}
+
+/// Where the value of `key` starts and ends in the dictionary at `i`.
+fn find(data: &[u8], i: usize, key: &[u8]) -> Option<(usize, usize)> {
+    if data.get(i) != Some(&b'd') {
         return None;
     }
-    let mut i = 1;
-    while i < data.len() && data[i] != b'e' {
-        let (key, next) = parse(data, i)?;
-        let Value::Bytes(key) = key else {
-            return None;
-        };
-        let start = next;
-        let (_, end) = parse(data, start)?;
-        if key == b"info" {
+    let mut i = i + 1;
+    while *data.get(i)? != b'e' {
+        let (name, start) = bytes_at(data, i)?;
+        let end = skip(data, start, 0)?;
+        if name == key {
             return Some((start, end));
         }
         i = end;
@@ -148,59 +131,51 @@ fn info_span(data: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
+/// The integer at `i`, and where it ends.
+fn int_at(data: &[u8], i: usize) -> Option<(i64, usize)> {
+    if data.get(i) != Some(&b'i') {
+        return None;
+    }
+    let end = i + data[i..].iter().position(|b| *b == b'e')?;
+    let n = std::str::from_utf8(&data[i + 1..end]).ok()?.parse().ok()?;
+    Some((n, end + 1))
+}
+
+/// The byte string at `i`, and where it ends.
+fn bytes_at(data: &[u8], i: usize) -> Option<(&[u8], usize)> {
+    if !data.get(i)?.is_ascii_digit() {
+        return None;
+    }
+    let colon = i + data[i..].iter().position(|b| *b == b':')?;
+    let len: usize = std::str::from_utf8(&data[i..colon]).ok()?.parse().ok()?;
+    let start = colon + 1;
+    let end = start.checked_add(len)?;
+    Some((data.get(start..end)?, end))
+}
+
 /// Nesting a torrent file never needs; deeper input is hostile and would
 /// overflow the stack of a recursive parser.
 const MAX_DEPTH: usize = 128;
 
-fn parse(data: &[u8], i: usize) -> Option<(Value, usize)> {
-    parse_at(data, i, 0)
-}
-
-fn parse_at(data: &[u8], i: usize, depth: usize) -> Option<(Value, usize)> {
+/// Where the value at `i` ends, `None` when it is not a whole one. Nothing
+/// of it is kept: a file of tiny values would take many times its size.
+fn skip(data: &[u8], i: usize, depth: usize) -> Option<usize> {
     if depth > MAX_DEPTH {
         return None;
     }
     match *data.get(i)? {
-        b'i' => {
-            let end = i + data[i..].iter().position(|b| *b == b'e')?;
-            let n: i64 = std::str::from_utf8(&data[i + 1..end]).ok()?.parse().ok()?;
-            Some((Value::Int(n), end + 1))
-        }
-        b'l' => {
-            let mut items = Vec::new();
+        b'i' => Some(int_at(data, i)?.1),
+        kind @ (b'l' | b'd') => {
             let mut j = i + 1;
             while *data.get(j)? != b'e' {
-                let (v, next) = parse_at(data, j, depth + 1)?;
-                items.push(v);
-                j = next;
+                if kind == b'd' {
+                    j = bytes_at(data, j)?.1;
+                }
+                j = skip(data, j, depth + 1)?;
             }
-            Some((Value::List(items), j + 1))
+            Some(j + 1)
         }
-        b'd' => {
-            let mut entries = Vec::new();
-            let mut j = i + 1;
-            while *data.get(j)? != b'e' {
-                let (k, next) = parse_at(data, j, depth + 1)?;
-                let Value::Bytes(k) = k else {
-                    return None;
-                };
-                let (v, next) = parse_at(data, next, depth + 1)?;
-                entries.push((k, v));
-                j = next;
-            }
-            Some((Value::Dict(entries), j + 1))
-        }
-        b'0'..=b'9' => {
-            let colon = i + data[i..].iter().position(|b| *b == b':')?;
-            let len: usize = std::str::from_utf8(&data[i..colon]).ok()?.parse().ok()?;
-            let start = colon + 1;
-            let end = start.checked_add(len)?;
-            if end > data.len() {
-                return None;
-            }
-            Some((Value::Bytes(data[start..end].to_vec()), end))
-        }
-        _ => None,
+        _ => Some(bytes_at(data, i)?.1),
     }
 }
 
@@ -231,10 +206,34 @@ mod tests {
         let mut data = b"d4:info".to_vec();
         data.extend(std::iter::repeat_n(b'l', 20_000));
         assert_eq!(info_hash(&data), None);
-        assert!(parse(&data, 0).is_none());
+        assert!(skip(&data, 7, 0).is_none());
         // Reasonable nesting still parses.
         let shallow = b"llllllllllllllllllllllllllllllllleeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
-        assert!(parse(shallow, 0).is_some());
+        assert_eq!(skip(shallow, 0, 0), Some(shallow.len()));
+    }
+
+    /// A torrent of a million tiny values has its hash, and a value cut
+    /// short or out of place makes the file none.
+    #[test]
+    fn many_values_are_passed_over() {
+        let mut info = b"d5:filesl".to_vec();
+        for _ in 0..500_000 {
+            info.extend_from_slice(b"0:le");
+        }
+        info.extend_from_slice(b"d6:lengthi3eed6:lengthi4eee4:name1:xe");
+        let torrent = [b"d1:al0:e4:info".as_slice(), &info, b"e"].concat();
+        let expected = hex_upper(digest(&SHA1_FOR_LEGACY_USE_ONLY, &info).as_ref());
+        assert_eq!(info_hash(&torrent), Some(expected));
+        assert_eq!(summary(&torrent), Some(("x".into(), 7)));
+        for bad in [
+            b"d4:infod1:a".as_slice(),
+            b"d4:infodi1e1:aee",
+            b"d4:infoi1.5ee",
+            b"d4:info9:abce",
+            b"d4:infoxe",
+        ] {
+            assert_eq!(info_hash(bad), None, "{}", String::from_utf8_lossy(bad));
+        }
     }
 
     #[test]

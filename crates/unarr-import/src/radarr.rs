@@ -21,7 +21,7 @@ use crate::legacy::{
     legacy_release, open_legacy, protocol, provider_row as provider, quality_model, read_library,
     read_statuses, read_table, skipped_tables, write_row, ImportReport, LegacyRow,
 };
-use crate::shared::{provider_sequences, SharedTables};
+use crate::shared::{ids, provider_sequences, SharedTables};
 
 /// Oldest migration level accepted: 208 is where `MovieMetadata` and
 /// `Collections` have the shape read here. Only 242 (Radarr 6.4) and 243
@@ -587,13 +587,17 @@ pub fn import(legacy_db: &std::path::Path, db: &Db) -> anyhow::Result<ImportRepo
             "target database already holds data; import into an empty database"
         );
         let tx = conn.transaction()?;
+        let kept_profiles = ids(&tx, "quality_profiles")?;
         shared.write(&tx)?;
         for p in &quality_profiles {
             write_row(&tx, format_args!("QualityProfiles {}", p.id), |tx| {
                 store::catalog::insert_quality_profile(tx, p)
             })?;
         }
-        for (id, language) in &profile_languages {
+        for (id, language) in profile_languages
+            .iter()
+            .filter(|(id, _)| !kept_profiles.contains(id))
+        {
             movies::set_profile_language(&tx, *id, *language)?;
         }
         for m in &metadata {

@@ -590,8 +590,16 @@ async fn fetch_page(
     settings.parse(&answer.body).map_err(failure)
 }
 
-/// The generator's first request: how many pages the list has.
-async fn total_pages(client: &reqwest::Client, upstreams: &Upstreams, plan: &Plan) -> Result<i64, Failure> {
+/// The generator's first request: how many pages the list has. A count that
+/// cannot be read is a failure, where the original reads no page: an empty
+/// list lets Clean Library remove what it named. So a count of 0 is believed
+/// only from an answer that is an empty list.
+async fn total_pages(
+    client: &reqwest::Client,
+    upstreams: &Upstreams,
+    settings: &Settings,
+    plan: &Plan,
+) -> Result<i64, Failure> {
     let answer = send(
         client,
         upstreams,
@@ -602,7 +610,14 @@ async fn total_pages(client: &reqwest::Client, upstreams: &Upstreams, plan: &Pla
     )
     .await?;
     let json: Value = serde_json::from_slice(&answer.body).map_err(|e| failure(e.to_string()))?;
-    Ok(json["total_pages"].as_i64().unwrap_or(0))
+    let count = json["total_pages"]
+        .as_i64()
+        .filter(|n| *n >= 0)
+        .ok_or_else(|| failure("The answer has no valid number of pages".into()))?;
+    if count == 0 && !settings.parse(&answer.body).map_err(failure)?.is_empty() {
+        return Err(failure("The answer has movies but no pages".into()));
+    }
+    Ok(count)
 }
 
 fn log_start(settings: &Settings) {
@@ -617,20 +632,20 @@ fn log_start(settings: &Settings) {
 }
 
 /// The pages the list's requests name: `None` for its one page-less request.
+/// Lazy, as the original's: the count is the server's word.
 async fn pages(
     client: &reqwest::Client,
     upstreams: &Upstreams,
     settings: &Settings,
     plan: &Plan,
-) -> Result<Vec<Option<i64>>, Failure> {
+) -> Result<Box<dyn Iterator<Item = Option<i64>> + Send>, Failure> {
     log_start(settings);
-    Ok(match plan.pages {
-        Pages::One => vec![None],
-        Pages::Fixed(n) => (1..=n).map(Some).collect(),
-        Pages::Counted => (1..=total_pages(client, upstreams, plan).await?)
-            .map(Some)
-            .collect(),
-    })
+    let last = match plan.pages {
+        Pages::One => return Ok(Box::new(std::iter::once(None))),
+        Pages::Fixed(n) => n,
+        Pages::Counted => total_pages(client, upstreams, settings, plan).await?,
+    };
+    Ok(Box::new((1..=last).map(Some)))
 }
 
 /// `HttpImportListBase.FetchMovies`: every page, as long as the list has
@@ -667,11 +682,7 @@ pub async fn test(
     now: DateTime<Utc>,
 ) -> Result<Option<usize>, Failure> {
     let plan = settings.plan(now);
-    let Some(first) = pages(client, upstreams, settings, &plan)
-        .await?
-        .into_iter()
-        .next()
-    else {
+    let Some(first) = pages(client, upstreams, settings, &plan).await?.next() else {
         return Ok(None);
     };
     Ok(Some(
@@ -723,9 +734,75 @@ pub async fn action(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    /// A TMDb that answers `count` to the request without a page and `page`
+    /// to every other.
+    pub(in crate::movies) async fn serving(count: Value, page: Value) -> Upstreams {
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            let paged = uri.query().is_some_and(|q| q.contains("page="));
+            let answer = if paged { page.clone() } else { count.clone() };
+            async move { axum::Json(answer) }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Upstreams::mock(&format!("http://{address}"))
+    }
+
+    #[tokio::test]
+    async fn a_page_count_that_cannot_be_read_is_a_failure() {
+        let list = settings("TMDbListImport", json!({"listId": "8500"}));
+        let client = crate::http::shared();
+        let empty = json!({"total_pages": 1, "results": []});
+        for count in [
+            json!({"results": []}),
+            json!({"total_pages": null, "results": []}),
+            json!({"total_pages": "1", "results": []}),
+            json!({"total_pages": 1.5, "results": []}),
+            json!({"total_pages": -1, "results": []}),
+            json!({"total_pages": 0}),
+            json!({"total_pages": 0, "results": [
+                {"id": 1, "title": "One", "release_date": "2020-01-01", "media_type": "movie"}
+            ]}),
+        ] {
+            let upstreams = serving(count.clone(), empty.clone()).await;
+            let read = fetch_items(client, &upstreams, &list, now()).await;
+            assert!(read.is_err_and(|f| !f.connection), "{count} is no empty list");
+            assert!(
+                test(client, &upstreams, &list, now()).await.is_err(),
+                "{count} passes the test"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_empty_list_is_read() {
+        let list = settings("TMDbListImport", json!({"listId": "8500"}));
+        let client = crate::http::shared();
+        for (pages, tested) in [(0, None), (1, Some(0))] {
+            let empty = json!({"page": 1, "results": [], "total_pages": pages, "total_results": 0});
+            let upstreams = serving(empty.clone(), empty).await;
+            let read = fetch_items(client, &upstreams, &list, now()).await;
+            assert!(read.is_ok_and(|movies| movies.is_empty()), "{pages} pages");
+            let first = test(client, &upstreams, &list, now()).await;
+            assert!(first.is_ok_and(|found| found == tested), "{pages} pages");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_huge_page_count_stops_at_the_cap() {
+        let list = settings("TMDbListImport", json!({"listId": "8500"}));
+        let results: Vec<Value> = (1..=MAX_RESULTS)
+            .map(|id| json!({"id": id, "title": "A", "release_date": "2020-01-01", "media_type": "movie"}))
+            .collect();
+        let answer = json!({"total_pages": i64::MAX, "results": results});
+        let upstreams = serving(answer.clone(), answer).await;
+        let read = fetch_items(crate::http::shared(), &upstreams, &list, now()).await;
+        assert!(read.is_ok_and(|movies| movies.len() == MAX_RESULTS));
+    }
 
     fn settings(implementation: &str, v: Value) -> Settings {
         Settings::new(implementation, &v).unwrap()

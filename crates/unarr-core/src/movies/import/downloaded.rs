@@ -91,7 +91,10 @@ pub fn process_root_folder(
         out.results.extend(done.results);
         out.events.extend(done.events);
     }
-    for file in super::scan::video_files(path, false) {
+    let files = super::scan::video_files(path, false)
+        .inspect_err(|e| tracing::error!(error = %e, "Unable to read {path}"))
+        .unwrap_or_default();
+    for file in files {
         let done = process_file(db, env, &file, ImportMode::Auto, None, None, None, now);
         out.results.extend(done.results);
         out.events.extend(done.events);
@@ -129,11 +132,17 @@ pub fn process_path(
 /// `ShouldDeleteFolder`: nothing left in it but samples and small
 /// archives.
 pub fn should_delete_folder(folder: &str, movie: &Movie) -> bool {
-    let video_files = super::scan::video_files(folder, true);
-    let rar_files: Vec<String> = files_in(folder, true)
-        .into_iter()
-        .filter(|f| extension(f).eq_ignore_ascii_case(".rar"))
-        .collect();
+    let files = match crate::mediafiles::transfer::all_files_under(Path::new(folder)) {
+        Ok(files) => files,
+        Err(e) => {
+            tracing::debug!(error = %e, "Unable to determine whether folder {folder} should be removed");
+            return false;
+        }
+    };
+    let (video_files, others): (Vec<String>, Vec<String>) = files
+        .iter()
+        .map(|f| f.to_string_lossy().into_owned())
+        .partition(|f| is_media_extension(extension(f)));
     for video in &video_files {
         if parse_movie_title(file_name(video), false).is_none() {
             tracing::warn!("Unable to parse file on import: [{video}]");
@@ -145,10 +154,10 @@ pub fn should_delete_folder(folder: &str, movie: &Movie) -> bool {
             return false;
         }
     }
-    if rar_files
-        .iter()
-        .any(|f| std::fs::metadata(f).is_ok_and(|m| m.len() > 10 * 1024 * 1024))
-    {
+    if others.iter().any(|f| {
+        extension(f).eq_ignore_ascii_case(".rar")
+            && std::fs::metadata(f).map_or(true, |m| m.len() > 10 * 1024 * 1024)
+    }) {
         tracing::warn!("RAR file detected, will require manual cleanup");
         return false;
     }
@@ -173,7 +182,9 @@ pub async fn delete_imported_folder(folder: String, movie: Box<Movie>) {
 
 /// `CheckEmptyResultForIssue`: why a folder gave nothing to import.
 fn check_empty_result_for_issue(folder: &str) -> Option<MovieImportResult> {
-    let files = files_in(folder, true);
+    let files = files_in(folder, true)
+        .inspect_err(|e| tracing::error!(error = %e, "Unable to read {folder}"))
+        .ok()?;
     if files.iter().any(|f| has_extension(DANGEROUS_EXTENSIONS, f)) {
         return Some(rejection_result(
             None,
@@ -276,7 +287,13 @@ fn process_folder(
             "Import path is mapped to a movie folder",
         ));
     }
-    let video_files = super::scan::filter_paths(folder, &super::scan::video_files(folder, true), true);
+    let video_files = match super::scan::video_files(folder, true) {
+        Ok(files) => super::scan::filter_paths(folder, &files, true),
+        Err(e) => {
+            tracing::error!(error = %e, "Import failed, unable to read {folder}");
+            return ImportedMovies::default();
+        }
+    };
     let mut imported = decide_and_import(
         db,
         env,

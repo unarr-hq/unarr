@@ -563,7 +563,11 @@ async fn prowlarr_sync_into_unarr_matches_the_originals() {
         .await
         .expect("serve")
     });
-    state.applications().run_sync(false, chrono::Utc::now()).await;
+    state
+        .applications()
+        .run_sync(false, chrono::Utc::now())
+        .await
+        .expect("the sync");
 
     let mut failures = Vec::new();
     for (name, arr_state) in [("sonarr", &sonarr), ("radarr", &radarr)] {
@@ -649,5 +653,109 @@ async fn an_application_moved_to_another_server_forgets_its_mappings() {
     state.applications().wait_idle().await;
     assert!(mappings(1).await > 0, "the same server keeps its mappings");
     assert_eq!(mappings(2).await, 0, "another server's are forgotten");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Applications that hold any indexer they are asked for: every request
+/// they got, as `<method> <host><path>`.
+async fn holding_apps(state: &AppState) -> Arc<Mutex<Vec<String>>> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let log = asked.clone();
+    let apps = axum::Router::new().fallback(move |request: Request<Body>| async move {
+        let path = request.uri().path().to_string();
+        log.lock().unwrap().push(format!("{} {path}", request.method()));
+        let last = path.rsplit('/').next().unwrap_or("");
+        axum::Json(match last {
+            "indexer" => json!([]),
+            "schema" => json!([
+                { "implementation": "Newznab", "configContract": "NewznabSettings", "fields": [] },
+                { "implementation": "Torznab", "configContract": "TorznabSettings", "fields": [] },
+            ]),
+            id => json!({ "id": id.parse::<i64>().unwrap_or(0), "name": "held", "fields": [] }),
+        })
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, apps).await.unwrap() });
+    state.applications().set_upstream(Some(url));
+    asked
+}
+
+/// A sync that cannot read `what`, broken by `sql`, fails and asks the
+/// applications nothing.
+async fn unreadable_stops_the_sync(what: &str, sql: &'static str) {
+    let root = std::env::temp_dir().join(format!("unarr-prowlarr-unreadable-{what}-{}", std::process::id()));
+    let state = build_state(&root);
+    let asked = holding_apps(&state).await;
+    let broken = state.db().call(move |c| Ok(c.execute(sql, [])?)).await.unwrap();
+    assert_eq!(broken, 1, "one row is broken");
+    let outcome = state.applications().run_sync(false, chrono::Utc::now()).await;
+    assert_eq!(*asked.lock().unwrap(), Vec::<String>::new());
+    assert!(outcome.is_err(), "the failed read is reported");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unreadable_indexer_row_leaves_the_applications_untouched() {
+    unreadable_stops_the_sync(
+        "indexer",
+        "UPDATE providers SET settings = '{' WHERE kind = 'indexer' AND id = 9",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unreadable_sync_profile_leaves_the_applications_untouched() {
+    unreadable_stops_the_sync(
+        "profile",
+        "UPDATE app_sync_profiles SET minimum_seeders = 'x' WHERE id = 1",
+    )
+    .await;
+}
+
+/// An indexer whose definition cannot be read has no known categories: at
+/// full sync it stays in the applications.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_indexer_without_a_readable_definition_stays_in_the_applications() {
+    let root = std::env::temp_dir().join(format!("unarr-prowlarr-no-definition-{}", std::process::id()));
+    let state = build_state(&root);
+    let asked = holding_apps(&state).await;
+    let mapped = || {
+        state.db().call(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM application_indexer_mapping WHERE indexer_id = 9",
+                [],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+    };
+    // Alone, so that no other indexer is asked for its capabilities.
+    state
+        .db()
+        .call(|c| {
+            c.execute_batch(
+                "DELETE FROM providers WHERE kind = 'indexer' AND id <> 9;
+                 DELETE FROM application_indexer_mapping WHERE indexer_id <> 9;
+                 UPDATE providers SET settings = json_set(settings, '$.definitionFile', 'gone')
+                 WHERE kind = 'indexer' AND id = 9;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(mapped().await.unwrap(), 3, "in the three applications");
+    state
+        .applications()
+        .run_sync(true, chrono::Utc::now())
+        .await
+        .expect("the sync");
+    let asked = asked.lock().unwrap().clone();
+    let compared = asked
+        .iter()
+        .filter(|a| a.starts_with("GET ") && a.rsplit('/').next().is_some_and(|l| l.parse::<i64>().is_ok()))
+        .count();
+    assert_eq!(compared, 3, "each application was asked for it: {asked:?}");
+    assert!(asked.iter().all(|a| a.starts_with("GET ")), "{asked:?}");
+    assert_eq!(mapped().await.unwrap(), 3);
     let _ = std::fs::remove_dir_all(&root);
 }

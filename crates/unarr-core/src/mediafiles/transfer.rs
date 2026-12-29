@@ -304,7 +304,7 @@ pub fn recycle_folder(config: &MediaManagementConfig, path: &Path) -> Result<(),
     let destination = Path::new(bin).join(name);
     move_folder(path, &destination)?;
     set_last_write_time(&destination, Utc::now());
-    for file in files_under(&destination) {
+    for file in files_under(&destination)? {
         set_last_write_time(&file, Utc::now());
     }
     Ok(())
@@ -326,8 +326,15 @@ pub fn clean_up_recycle_bin(config: &MediaManagementConfig, now: DateTime<Utc>) 
         return 0;
     }
     tracing::info!("Removing items older than {days} days from the recycling bin");
+    let files = match files_under(Path::new(bin)) {
+        Ok(files) => files,
+        Err(e) => {
+            tracing::warn!(error = %e, "Unable to read the Recycling Bin {bin}");
+            return 0;
+        }
+    };
     let mut removed = 0;
-    for file in files_under(Path::new(bin)) {
+    for file in files {
         // The time it was put in the bin: `recycle_file` stamps it.
         let written: Option<DateTime<Utc>> = fs::metadata(&file)
             .and_then(|m| m.modified())
@@ -347,60 +354,120 @@ pub fn clean_up_recycle_bin(config: &MediaManagementConfig, now: DateTime<Utc>) 
     removed
 }
 
+/// What was there when its folder was listed and is not any more.
+fn gone(e: &io::Error) -> bool {
+    matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
+}
+
+/// Whether the folder is there. A disk that cannot say is an error: a scan
+/// that took it for "no" would forget every file below it.
+pub fn folder_exists(path: &Path) -> io::Result<bool> {
+    match fs::metadata(path) {
+        Ok(m) => Ok(m.is_dir()),
+        Err(e) if gone(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Every file under `root`, recursively, sorted. A link to a folder is a
-/// folder, as .NET lists them.
-pub fn files_under(root: &Path) -> Vec<PathBuf> {
+/// folder, as .NET lists them. A folder that denies access is passed over,
+/// as the originals do (`IgnoreInaccessible`). Any other error ends the
+/// walk: files out of reach for a moment are not files gone.
+pub fn files_under(root: &Path) -> io::Result<Vec<PathBuf>> {
+    walk(root, |e| e.kind() == io::ErrorKind::PermissionDenied)
+}
+
+/// [`files_under`] for who deletes a folder with nothing left in it: one
+/// that denies access is an error too.
+pub fn all_files_under(root: &Path) -> io::Result<Vec<PathBuf>> {
+    walk(root, |_| false)
+}
+
+fn walk(root: &Path, pass_over: fn(&io::Error) -> bool) -> io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     // Each folder with those the walk left through a link to reach it.
     let mut stack = vec![(root.to_path_buf(), Vec::new())];
     while let Some((dir, left)) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if pass_over(&e) || (dir != root && gone(&e)) => continue,
+            Err(e) => return Err(e),
         };
-        for entry in entries.flatten() {
+        for entry in entries {
+            let entry = entry?;
             let path = entry.path();
-            match entry.file_type() {
-                Ok(t) if t.is_dir() => stack.push((path, left.clone())),
-                Ok(t) if t.is_symlink() && path.is_dir() => {
-                    if let Some(left) = follow(&dir, &path, &left) {
-                        stack.push((path, left));
-                    }
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(e) if pass_over(&e) || gone(&e) => continue,
+                Err(e) => return Err(e),
+            };
+            if kind.is_dir() {
+                stack.push((path, left.clone()));
+            } else if kind.is_symlink() && links_to_folder(&path)? {
+                match follow(&dir, &path, &left) {
+                    Ok(Some(left)) => stack.push((path, left)),
+                    Ok(None) => {}
+                    Err(e) if pass_over(&e) || gone(&e) => {}
+                    Err(e) => return Err(e),
                 }
-                Ok(t) if t.is_file() || t.is_symlink() => out.push(path),
-                _ => {}
+            } else if kind.is_file() || kind.is_symlink() {
+                out.push(path);
             }
         }
     }
     out.sort();
-    out
+    Ok(out)
+}
+
+/// The files directly under `root`, links to one too, with the errors of
+/// [`files_under`].
+pub fn files_directly_under(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(root) {
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return Ok(Vec::new()),
+        entries => entries?.collect::<io::Result<Vec<_>>>()?,
+    };
+    Ok(entries.iter().map(|e| e.path()).filter(|p| p.is_file()).collect())
+}
+
+/// Whether a link leads to a folder: not when it leads nowhere, round in
+/// circles or where access is denied.
+fn links_to_folder(link: &Path) -> io::Result<bool> {
+    match folder_exists(link) {
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(libc::ELOOP) => {
+            Ok(false)
+        }
+        known => known,
+    }
 }
 
 /// The folders the walk left through a link on its way to `link`, `dir`, the
 /// one `link` is in, the last; `None` when it leads back to one above them.
-fn follow(dir: &Path, link: &Path, left: &[PathBuf]) -> Option<Vec<PathBuf>> {
+fn follow(dir: &Path, link: &Path, left: &[PathBuf]) -> io::Result<Option<Vec<PathBuf>>> {
     let mut left = left.to_vec();
-    left.push(fs::canonicalize(dir).ok()?);
-    let leads_to = fs::canonicalize(link).ok()?;
+    left.push(fs::canonicalize(dir)?);
+    let leads_to = fs::canonicalize(link)?;
     let leads_back = left.iter().any(|folder| folder.starts_with(&leads_to));
-    (!leads_back).then_some(left)
+    Ok((!leads_back).then_some(left))
 }
 
-/// Every directory directly under `root`, links to one too, sorted.
+/// Every directory directly under `root`, links to one too, sorted; none
+/// when `root` cannot be read.
 pub fn directories_under(root: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = fs::read_dir(root)
-        .map(|rd| {
-            rd.flatten()
-                .filter(|e| match e.file_type() {
-                    Ok(t) if t.is_symlink() => e.path().is_dir(),
-                    Ok(t) => t.is_dir(),
-                    Err(_) => false,
-                })
-                .map(|e| e.path())
-                .collect()
-        })
-        .unwrap_or_default();
+    subfolders(root).unwrap_or_default()
+}
+
+/// [`directories_under`], for who must not miss one.
+fn subfolders(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() || kind.is_symlink() && entry.path().is_dir() {
+            out.push(entry.path());
+        }
+    }
     out.sort();
-    out
+    Ok(out)
 }
 
 /// `FolderEmpty`. A folder that cannot be read is an error: a scan that took
@@ -416,7 +483,7 @@ pub fn remove_empty_subfolders(path: &Path) {
     while let Some((dir, left)) = stack.pop() {
         for sub in directories_under(&dir) {
             let left = if sub.is_symlink() {
-                follow(&dir, &sub, &left)
+                follow(&dir, &sub, &left).ok().flatten()
             } else {
                 Some(left.clone())
             };
@@ -629,7 +696,7 @@ fn move_into(source: &Path, destination: &Path) -> io::Result<()> {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default()
     };
-    for folder in directories_under(source) {
+    for folder in subfolders(source)? {
         if folder.is_symlink() {
             move_link(&folder, &destination.join(name(&folder)))?;
         } else if !name(&folder).starts_with(".nfs") {
@@ -674,6 +741,26 @@ fn move_into(source: &Path, destination: &Path) -> io::Result<()> {
         )));
     }
     fs::remove_dir_all(source)
+}
+
+/// Folders below `folder` nested until their path is longer than the system
+/// opens: reading the last ones fails, for root too, and not for want of
+/// permission.
+#[cfg(test)]
+pub(crate) fn nest_out_of_reach(folder: &Path) {
+    let name = "d".repeat(50);
+    let nest = |from: &Path| {
+        let mut end = from.to_path_buf();
+        while end.as_os_str().len() < libc::PATH_MAX as usize / 2 + 150 {
+            end.push(&name);
+        }
+        fs::create_dir_all(&end).unwrap();
+        end
+    };
+    let aside = folder.join("aside");
+    nest(&aside);
+    fs::rename(aside.join(&name), nest(folder).join(&name)).unwrap();
+    fs::remove_dir(&aside).unwrap();
 }
 
 #[cfg(test)]
@@ -837,7 +924,7 @@ mod tests {
         symlink(dir.join("nowhere"), dir.join("show/broken")).unwrap();
         let show = dir.join("show");
         assert_eq!(
-            files_under(&show),
+            files_under(&show).unwrap(),
             [
                 show.join("Season 01/a.mkv"),
                 show.join("Season 02/b.mkv"),
@@ -850,6 +937,25 @@ mod tests {
         );
         remove_empty_subfolders(&show);
         assert!(show.join("Season 02/b.mkv").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_read_is_not_an_empty_one() {
+        let dir = temp();
+        fs::write(dir.join("a.mkv"), b"v").unwrap();
+        nest_out_of_reach(&dir);
+        let error = files_under(&dir).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ENAMETOOLONG));
+        // What is passed over, as a folder that denies access is.
+        assert_eq!(
+            walk(&dir, |e| e.raw_os_error() == Some(libc::ENAMETOOLONG)).unwrap(),
+            [dir.join("a.mkv")]
+        );
+        assert!(files_under(&dir.join("missing")).is_err());
+        assert!(!folder_exists(&dir.join("missing")).unwrap());
+        assert!(!folder_exists(&dir.join("a.mkv/b")).unwrap());
+        assert!(folder_exists(&dir.join("d".repeat(300))).is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -941,6 +1047,7 @@ mod tests {
         move_folder(&dir.join("from"), &to).unwrap();
         assert!(!dir.join("from").exists());
         let found: Vec<(String, String)> = files_under(&to)
+            .unwrap()
             .iter()
             .map(|f| {
                 let name = f.strip_prefix(&to).unwrap().to_string_lossy().into_owned();
