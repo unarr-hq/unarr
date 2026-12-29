@@ -272,7 +272,7 @@
       6
     ]
   },
-  "recordedAt": "2026-12-21T20:46:00Z",
+  "recordedAt": "2026-12-29T10:27:53Z",
   "request": {
     "body": "bodies/indexer-update.json",
     "method": "PUT",

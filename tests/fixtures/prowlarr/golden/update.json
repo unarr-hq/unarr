@@ -20,7 +20,7 @@
       "hash": "70997b717873236879c997141d52d30f767aad8f5c0bdb230559262a7c675593",
       "installable": false,
       "installed": true,
-      "installedOn": "2026-12-22T08:19:07Z",
+      "installedOn": "2026-12-29T10:21:57Z",
       "latest": true,
       "releaseDate": "2026-12-20T19:57:10Z",
       "url": "https://github.com/Prowlarr/Prowlarr/releases/download/v3.2.1.5871/Prowlarr.master.3.2.1.5871.linux-core-x64.tar.gz",
@@ -123,7 +123,7 @@
       "version": "2.6.5.5623"
     }
   ],
-  "recordedAt": "2026-12-22T08:19:08Z",
+  "recordedAt": "2026-12-29T10:21:58Z",
   "request": {
     "method": "GET",
     "path": "/api/v1/update"
