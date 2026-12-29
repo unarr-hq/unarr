@@ -410,6 +410,11 @@ def alike(old: bytes, new: bytes, name: str) -> bool:
         for pattern in ANEW:
             text = pattern.sub("0", text)
         value = json.loads(text)
+        # A command just accepted answers before or after it starts.
+        command = value.get("body") if isinstance(value, dict) else None
+        if isinstance(command, dict) and "commandName" in command and command.get("status") in ("queued", "started"):
+            for key in ("status", "started", "stateChangeTime"):
+                command.pop(key, None)
         return bump.without_order(value) if name in APP.unordered else value
 
     return bump.compare_json(settled(old), settled(new))["kind"] in ALIKE

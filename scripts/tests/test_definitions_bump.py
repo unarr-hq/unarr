@@ -226,6 +226,16 @@ class Written(unittest.TestCase):
             "title.json": (tree, served(two, "Tue, 08 Dec 2026", "9", "y"), served(one, "Tue, 08 Dec 2026", "1")),
         }), (["title.json"], []))
 
+    def test_a_command_that_started_before_it_answered_is_no_change(self):
+        def command(status: str, **more) -> dict:
+            return {"status": 201, "body": {"commandName": "Sync", "status": status, **more}}
+
+        queued, started = command("queued"), command("started", started="2026-12-29T10:26:52Z")
+        self.assertEqual(self.written({
+            "sync.json": (queued, started, queued),
+            "done.json": (command("completed"), command("failed"), command("completed")),
+        }), (["done.json"], []))
+
     def test_a_link_is_read_back_and_what_is_none_is_left(self):
         one, two = self.LINKS
         self.assertNotEqual(one, two)
