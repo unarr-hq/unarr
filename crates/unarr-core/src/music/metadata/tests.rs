@@ -131,10 +131,12 @@ fn the_metadata_source_setting_replaces_the_server() {
         Some("https://mirror.example/api/v0.4"),
     );
     assert_eq!(c.base, "https://mirror.example/api/v0.4/");
+    assert!(c.is_custom());
     let d = LidarrMetadata::new(
         crate::http::build(std::time::Duration::from_secs(1)),
         Upstreams::real(),
         Some(" "),
     );
     assert_eq!(d.base, DEFAULT_METADATA_URL);
+    assert!(!d.is_custom());
 }

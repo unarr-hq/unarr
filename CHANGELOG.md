@@ -11,6 +11,13 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+**Fixed**
+
+- Lidarr: with a metadata server of your own, set through the API, a refresh
+  no longer removes the artists and albums without files that the server does
+  not find: a wrong address made it remove them all. The log names them.
+  *Differs* from the original, which removes them.
+
 ## 0.5.3 — 2026-12-29
 
 **Before you upgrade**
