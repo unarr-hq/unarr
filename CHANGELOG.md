@@ -17,6 +17,8 @@ an original (issue #9) is an entry of its own. How a version is cut:
   no longer removes the artists and albums without files that the server does
   not find: a wrong address made it remove them all. The log names them.
   *Differs* from the original, which removes them.
+- Lidarr: the keys in the answers of the indexers are hidden in the log, as in
+  the original.
 
 ## 0.5.3 — 2026-12-29
 
