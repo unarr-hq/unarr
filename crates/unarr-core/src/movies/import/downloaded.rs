@@ -13,6 +13,7 @@ use super::local::{
 };
 use super::sample;
 use crate::db::Db;
+use crate::downloadclients::download::may_delete_imported_folder;
 use crate::downloadclients::DownloadClientItem;
 use crate::mediafiles::decide::Probes;
 use crate::mediafiles::downloaded::{ARCHIVE_EXTENSIONS, DANGEROUS_EXTENSIONS, EXECUTABLE_EXTENSIONS};
@@ -166,9 +167,9 @@ pub fn should_delete_folder(folder: &str, movie: &Movie) -> bool {
 
 /// The folder of an import that is done, deleted if `ShouldDeleteFolder`
 /// says so by now. A failure leaves it there.
-pub async fn delete_imported_folder(folder: String, movie: Box<Movie>) {
+pub async fn delete_imported_folder(db: Db, folder: String, movie: Box<Movie>) {
     let deleted = tokio::task::spawn_blocking(move || {
-        if !should_delete_folder(&folder, &movie) {
+        if !may_delete_imported_folder(&db, &folder) || !should_delete_folder(&folder, &movie) {
             return Ok(());
         }
         tracing::debug!("Deleting folder after importing valid files");
@@ -217,13 +218,13 @@ fn decide_and_import(
     files: Vec<String>,
     movie: &Movie,
     item: Option<&DownloadClientItem>,
-    folder_title: Option<&str>,
+    folder: Option<(&str, &str)>,
     mode: ImportMode,
     tracked_flags: Option<i64>,
     now: DateTime<Utc>,
 ) -> ImportedMovies {
     let probes = Probes::probe_all_for(&files, crate::Personality::Radarr);
-    let folder_info = folder_title.and_then(|t| parse_movie_title(t, false));
+    let folder_info = folder.and_then(|(_, title)| parse_movie_title(title, false));
     let (env2, movie2, item2) = (env.clone(), movie.clone(), item.cloned());
     let decisions = db.call_blocking(move |conn| {
         decide::get_import_decisions(
@@ -240,7 +241,16 @@ fn decide_and_import(
         )
     });
     match decisions {
-        Ok(decisions) => approve::import(db, env, decisions, true, item, mode, now),
+        Ok(decisions) => approve::import(
+            db,
+            env,
+            decisions,
+            true,
+            item,
+            folder.map(|(path, _)| path),
+            mode,
+            now,
+        ),
         Err(e) => {
             tracing::error!(error = %e, "failed to decide the import of {}", movie.path);
             ImportedMovies::default()
@@ -300,7 +310,7 @@ fn process_folder(
         video_files,
         movie,
         item,
-        Some(&cleaned_up_name),
+        Some((folder, &cleaned_up_name)),
         mode,
         tracked_flags,
         now,

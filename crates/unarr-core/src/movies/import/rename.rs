@@ -110,12 +110,15 @@ pub fn rename_files(
                     original_path: previous_path.clone(),
                 };
                 let (ev2, config) = (ev.clone(), env.config.clone());
-                // The file has moved: a row that cannot be written is this
-                // file's failure, logged as the original logs any, and the
-                // other files still get their turn.
+                // The file has moved: when its row cannot be written, which
+                // is this file's failure, logged as the original logs any,
+                // it goes back where the row says it is, and the other files
+                // still get their turn.
                 let stored = db.call_blocking(move |conn| {
-                    store::update_movie_file(conn, &ev2.file)?;
-                    events::record_renamed(conn, &ev2, now)?;
+                    let tx = conn.transaction()?;
+                    store::update_movie_file(&tx, &ev2.file)?;
+                    events::record_renamed(&tx, &ev2, now)?;
+                    tx.commit()?;
                     // The subtitles and the other extras follow the file.
                     if let Err(e) = super::extras::move_after_rename(conn, &config, &ev2.movie, &ev2.file, now) {
                         tracing::warn!(error = %e, "failed to move the extra files of {}", ev2.file.relative_path);
@@ -124,6 +127,7 @@ pub fn rename_files(
                 });
                 if let Err(e) = stored {
                     tracing::error!("Failed to rename file: {previous_path}: {e:#}");
+                    transfer::undo_rename(&join(&movie.path, &file.relative_path), &previous_path);
                     continue;
                 }
                 tracing::debug!("Renamed movie file: {}", file.relative_path);

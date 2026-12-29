@@ -142,12 +142,9 @@ fn forget_missing(
     seen: &[String],
     answered: &[i64],
 ) {
-    cache.retain(|id, t| seen.contains(id) || !answered.contains(&t.download_client));
-    for t in cache.values_mut() {
-        if !seen.contains(&t.item.download_id) {
-            t.is_trackable = false;
-        }
-    }
+    crate::downloads::monitor::forget_missing(cache, seen, answered, |t| {
+        (t.download_client, &mut t.is_trackable)
+    });
 }
 
 /// `ParsingService.GetMovie(title)`.

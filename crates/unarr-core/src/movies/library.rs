@@ -1103,7 +1103,7 @@ pub fn delete_movie_folder(
             );
             return;
         }
-        if crate::mediafiles::path_equals(&movie.path, p) {
+        if crate::mediafiles::same_path(&movie.path, p) {
             tracing::error!(
                 "Movie path: '{}' is the same as another movie, not deleting files.",
                 movie.path

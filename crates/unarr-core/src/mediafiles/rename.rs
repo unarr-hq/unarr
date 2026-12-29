@@ -208,15 +208,22 @@ pub fn rename_files(
                     episodes,
                     original_path: previous_path.clone(),
                 };
-                let (file2, ev2) = (file.clone(), ev.clone());
-                db.call_blocking(move |conn| {
-                    store::episodes::update_file(conn, &file2)?;
-                    events::record_renamed(conn, &ev2, now)
-                })?;
-                tracing::debug!(
-                    "Renamed episode file: {}",
-                    super::join(&series.path, &file.relative_path)
-                );
+                let new_path = super::join(&series.path, &file.relative_path);
+                let ev2 = ev.clone();
+                let stored = db.call_blocking(move |conn| {
+                    let tx = conn.transaction()?;
+                    store::episodes::update_file(&tx, &ev2.file)?;
+                    events::record_renamed(&tx, &ev2, now)?;
+                    Ok(tx.commit()?)
+                });
+                if let Err(e) = stored {
+                    // The row still names the old path: the file goes back
+                    // there, and the other files still get their turn.
+                    tracing::error!("Failed to rename file {previous_path}: {e:#}");
+                    transfer::undo_rename(&new_path, &previous_path);
+                    continue;
+                }
+                tracing::debug!("Renamed episode file: {new_path}");
                 renamed.push(ev.clone());
                 events.push(ImportEvent::EpisodeFileRenamed(Box::new(ev)));
             }
