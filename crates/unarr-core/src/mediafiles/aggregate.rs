@@ -41,9 +41,7 @@ pub fn augment(
             local.path
         )));
     }
-    local.size = std::fs::metadata(&local.path)
-        .map(|m| m.len() as i64)
-        .unwrap_or(0);
+    local.size = super::transfer::file_size(&local.path).unwrap_or(0);
     local.scene_name = if local.scene_source {
         scene_name(local)
     } else {

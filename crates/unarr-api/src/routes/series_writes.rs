@@ -940,7 +940,8 @@ pub async fn filesystem_media_files(uri: Uri) -> ApiResult<Json<Value>> {
         if !std::path::Path::new(&path).is_dir() {
             return Ok(json!([]));
         }
-        let files = unarr_core::mediafiles::scan::video_files(&path, true)?;
+        let mut files = unarr_core::mediafiles::scan::video_files(&path, true)?;
+        files.sort();
         Ok(Value::Array(
             files
                 .iter()

@@ -19,7 +19,7 @@ use crate::db::Db;
 use crate::mediafiles::approve::best_root_folder_path;
 use crate::mediafiles::decide::Probes;
 use crate::mediafiles::local::{DeleteReason, ImportMode};
-use crate::mediafiles::scan::files_in;
+use crate::mediafiles::scan::{files_as_listed, files_in};
 use crate::mediafiles::{extension, file_name, join, mediainfo, path_equals, relative_path, transfer};
 use crate::movies::model::{Movie, MovieFile};
 use crate::movies::parser::quality::is_media_extension;
@@ -54,9 +54,9 @@ fn matches(re: &Regex, s: &str) -> bool {
     re.is_match(s).unwrap_or(false)
 }
 
-/// `GetVideoFiles(path, allDirectories)`.
+/// `GetVideoFiles(path, allDirectories)`, in the order the disk lists them.
 pub fn video_files(path: &str, all_directories: bool) -> std::io::Result<Vec<String>> {
-    let mut files = files_in(path, all_directories)?;
+    let mut files = files_as_listed(path, all_directories)?;
     files.retain(|f| is_media_extension(extension(f)));
     tracing::debug!("{} video files were found in {path}", files.len());
     Ok(files)
@@ -284,10 +284,9 @@ pub fn scan(
     let mut to_update = Vec::new();
     for mut file in movie_files {
         let path = join(&movie.path, &file.relative_path);
-        let Ok(meta) = std::fs::metadata(&path) else {
+        let Ok(size) = crate::mediafiles::transfer::file_size(&path) else {
             continue;
         };
-        let size = meta.len() as i64;
         if file.size == size {
             continue;
         }

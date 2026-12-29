@@ -17,6 +17,20 @@ an original (issue #9) is an entry of its own. How a version is cut:
   no longer removes the artists and albums without files that the server does
   not find: a wrong address made it remove them all. The log names them.
   *Differs* from the original, which removes them.
+- Sonarr and Radarr: when two files are equally good for an episode or a
+  movie, the first in the order of the disk is imported, and a file whose name
+  is the same as a known one in the other Unicode form is not added again.
+  *Differs* from the originals when only the other form is on the disk: Unarr
+  takes the file found, where their scan fails.
+- Sonarr and Radarr: a link that leads to itself has the size of the link.
+- Sonarr: a link that leads nowhere is not imported.
+- Sonarr: the permissions of the settings go to the subtitle or other extra
+  file that was in the download, not to its copy in the library, as in the
+  original.
+- Lidarr: a renamed file gets the permissions of the settings.
+- Lidarr: a link has its own size, not that of the file it leads to, hidden
+  files are not added, and of two equally good files the first in the order of
+  the disk is imported.
 
 ## 0.5.3 — 2026-12-29
 

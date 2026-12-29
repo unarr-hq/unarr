@@ -37,6 +37,8 @@ pub use local::{
     DeleteReason, ImportDecision, ImportMode, ImportRejection, ImportResult, LocalEpisode, RejectionReason,
 };
 
+use unicode_normalization::UnicodeNormalization;
+
 use crate::parser::media_extensions::path_extension;
 
 /// `Path.Combine` for the forward-slash paths the library keeps.
@@ -209,6 +211,14 @@ pub fn path_equals(a: &str, b: &str) -> bool {
         a.trim_end_matches('/').as_bytes(),
         b.trim_end_matches('/').as_bytes(),
     )
+}
+
+/// `PathEqualityComparer`: [`path_equals`], one letter written in either
+/// Unicode form being the same letter.
+pub fn path_equals_in_any_form(a: &str, b: &str) -> bool {
+    path_equals(a, b)
+        || (!(a.is_ascii() && b.is_ascii())
+            && path_equals(&a.nfc().collect::<String>(), &b.nfc().collect::<String>()))
 }
 
 /// Whether two paths name one folder once their `.` and `..` are resolved,

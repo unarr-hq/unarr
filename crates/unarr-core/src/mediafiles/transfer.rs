@@ -3,6 +3,7 @@
 //! need: move, hardlink-or-copy, copy, send to the recycling bin, set
 //! permissions, create and prune folders.
 
+use std::collections::VecDeque;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -374,20 +375,31 @@ pub fn folder_exists(path: &Path) -> io::Result<bool> {
 /// as the originals do (`IgnoreInaccessible`). Any other error ends the
 /// walk: files out of reach for a moment are not files gone.
 pub fn files_under(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut files = files_as_listed(root)?;
+    files.sort();
+    Ok(files)
+}
+
+/// [`files_under`] in the order the disk gives them, a folder's files before
+/// those of its subfolders, as .NET lists them: of two files that are equally
+/// good for an import, the originals take the first.
+pub fn files_as_listed(root: &Path) -> io::Result<Vec<PathBuf>> {
     walk(root, |e| e.kind() == io::ErrorKind::PermissionDenied)
 }
 
 /// [`files_under`] for who deletes a folder with nothing left in it: one
 /// that denies access is an error too.
 pub fn all_files_under(root: &Path) -> io::Result<Vec<PathBuf>> {
-    walk(root, |_| false)
+    let mut files = walk(root, |_| false)?;
+    files.sort();
+    Ok(files)
 }
 
 fn walk(root: &Path, pass_over: fn(&io::Error) -> bool) -> io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     // Each folder with those the walk left through a link to reach it.
-    let mut stack = vec![(root.to_path_buf(), Vec::new())];
-    while let Some((dir, left)) = stack.pop() {
+    let mut queue = VecDeque::from([(root.to_path_buf(), Vec::new())]);
+    while let Some((dir, left)) = queue.pop_front() {
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(e) if pass_over(&e) || (dir != root && gone(&e)) => continue,
@@ -402,10 +414,10 @@ fn walk(root: &Path, pass_over: fn(&io::Error) -> bool) -> io::Result<Vec<PathBu
                 Err(e) => return Err(e),
             };
             if kind.is_dir() {
-                stack.push((path, left.clone()));
+                queue.push_back((path, left.clone()));
             } else if kind.is_symlink() && links_to_folder(&path)? {
                 match follow(&dir, &path, &left) {
-                    Ok(Some(left)) => stack.push((path, left)),
+                    Ok(Some(left)) => queue.push_back((path, left)),
                     Ok(None) => {}
                     Err(e) if pass_over(&e) || gone(&e) => {}
                     Err(e) => return Err(e),
@@ -415,7 +427,6 @@ fn walk(root: &Path, pass_over: fn(&io::Error) -> bool) -> io::Result<Vec<PathBu
             }
         }
     }
-    out.sort();
     Ok(out)
 }
 
@@ -595,6 +606,16 @@ pub fn set_folder_last_write_time(path: &Path, at: DateTime<Utc>) {
     if cfg!(windows) {
         set_last_write_time(path, at);
     }
+}
+
+/// `GetFileSize`: that of the file a link leads to, and an error when it
+/// leads nowhere. A link that leads round in circles has its own.
+pub fn file_size(path: &str) -> io::Result<i64> {
+    match fs::metadata(path) {
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => fs::symlink_metadata(path),
+        known => known,
+    }
+    .map(|m| m.len() as i64)
 }
 
 /// `FileGetLastWrite`.
@@ -1136,6 +1157,40 @@ mod tests {
         remove_empty_subfolders(&dir.join("show"));
         assert!(!dir.join("show/Season 01/empty").exists());
         assert!(dir.join("show/Season 01").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn files_are_listed_in_the_order_of_the_disk() {
+        let dir = temp();
+        fs::create_dir_all(dir.join("A/B")).unwrap();
+        for name in ["A/B/1", "A/2", "z", "y", "x", "w"] {
+            fs::write(dir.join(name), b"").unwrap();
+        }
+        let mut listed: Vec<PathBuf> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.is_file())
+            .collect();
+        listed.extend([dir.join("A/2"), dir.join("A/B/1")]);
+        assert_eq!(files_as_listed(&dir).unwrap(), listed);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_size_of_a_link_is_that_of_its_file() {
+        use std::os::unix::fs::symlink;
+        let dir = temp();
+        let size = |name: &str| file_size(&dir.join(name).to_string_lossy());
+        fs::write(dir.join("file"), b"twelve bytes").unwrap();
+        symlink("file", dir.join("link")).unwrap();
+        symlink("nowhere", dir.join("broken")).unwrap();
+        symlink("circle", dir.join("circle")).unwrap();
+        assert_eq!(size("file").unwrap(), 12);
+        assert_eq!(size("link").unwrap(), 12);
+        assert_eq!(size("broken").unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(size("circle").unwrap(), "circle".len() as i64, "its own");
         fs::remove_dir_all(&dir).unwrap();
     }
 }
