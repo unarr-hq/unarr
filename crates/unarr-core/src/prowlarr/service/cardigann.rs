@@ -242,9 +242,13 @@ impl Service {
         let engine = match self.engine(indexer) {
             Ok(e) => e,
             Err(e) => {
-                tracing::error!("An error occurred while processing indexer feed: {e}");
-                self.record_failure(indexer.id, Duration::zero(), now).await;
-                return Ok(out);
+                // No definition: the original fails again after counting the
+                // failure, so the search is kept in the history. A search by
+                // ids fails before, at the capabilities, and is not counted.
+                if !criteria.unsupported_by(&Capabilities::default()) {
+                    self.record_failure(indexer.id, Duration::zero(), now).await;
+                }
+                return Err(FetchError::Unreadable(e));
             }
         };
         let caps = self

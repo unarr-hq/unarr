@@ -36,6 +36,8 @@ fn package() -> Vec<u8> {
         let options = zip::write::SimpleFileOptions::default();
         zip.start_file("unarrtest.yml", options).unwrap();
         zip.write_all(b"id: unarrtest\nname: Unarr Test\n").unwrap();
+        zip.start_file("limetorrents.yml", options).unwrap();
+        zip.write_all(b"id: limetorrents\nname: LimeTorrents\n").unwrap();
         zip.finish().unwrap();
     }
     buf.into_inner()
@@ -49,6 +51,7 @@ async fn the_update_fills_the_folder_and_the_checks_follow_it() {
         store::providers::insert_provider(c, &cardigann(1, "LimeTorrents", "limetorrents"))?;
         store::providers::insert_provider(c, &cardigann(2, "Unarr Test", "unarrtest"))?;
         store::providers::insert_provider(c, &cardigann(3, "HDBits (yml)", "hdbits"))?;
+        store::providers::insert_provider(c, &cardigann(5, "Removed", "removed"))?;
         // A native indexer the original marks obsolete.
         let mut rarbg = cardigann(4, "Rarbg", "");
         rarbg.implementation = "Rarbg".into();
@@ -73,6 +76,9 @@ async fn the_update_fills_the_folder_and_the_checks_follow_it() {
 
     let dir = std::env::temp_dir().join(format!("unarr-definitions-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    // A definition the server no longer gives, left by an earlier update.
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("removed.yml"), "id: removed\nname: Removed\n").unwrap();
     let clock: Clock = Arc::new(move || now);
     let runtime = Runtime::new_prowlarr(db.clone(), None, None, clock, Default::default())
         .await
@@ -124,9 +130,13 @@ async fn the_update_fills_the_folder_and_the_checks_follow_it() {
         .unwrap();
     assert_eq!(
         missing.message,
-        "Indexers have no definition and will not work: HDBits (yml). Please remove and (or) re-add to Prowlarr.",
-        "the definition the update brought is found"
+        "Indexers have no definition and will not work: HDBits (yml), Removed. Please remove and (or) re-add to Prowlarr.",
+        "the definition the update brought is found, the one the server removed is reported"
     );
+    // The removed one is no longer offered, and its indexer still reads it.
+    let definitions = unarr_core::prowlarr::definitions::Definitions::from_dir(&dir);
+    assert_eq!(definitions.files(), ["limetorrents", "unarrtest"]);
+    assert!(definitions.read("removed").is_ok());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
