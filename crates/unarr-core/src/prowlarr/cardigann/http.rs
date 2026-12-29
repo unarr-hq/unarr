@@ -37,10 +37,11 @@ pub struct Request {
     /// The definition's encoding, used for the form and the answer.
     pub encoding: &'static encoding_rs::Encoding,
     pub timeout: Option<Duration>,
-    /// The site the cookies belong to: sent only to its host and its
-    /// subdomains, a redirect elsewhere included (a deliberate difference,
-    /// DESIGN.md section 25). `None` sends them anywhere, as the original.
-    pub cookie_scope: Option<String>,
+    /// The hosts of the indexer's site ([`hosts_of`]): the cookies go to
+    /// them and their subdomains only, and a redirect elsewhere takes no
+    /// credential along (a deliberate difference, DESIGN.md section 25).
+    /// None named: everything goes anywhere, as in the original.
+    pub site: Vec<String>,
     /// The HTTP or SOCKS indexer proxy the request goes through, by its
     /// address (`HttpProxySettings`); `None` for Settings > General's.
     pub proxy: Option<String>,
@@ -59,7 +60,7 @@ impl Request {
             suppress_http_error: false,
             encoding: encoding_rs::UTF_8,
             timeout: None,
-            cookie_scope: None,
+            site: Vec::new(),
             proxy: None,
         }
     }
@@ -97,12 +98,8 @@ impl Request {
     /// The `Cookie` header the request's container gives, none to a host
     /// outside the cookies' site.
     pub fn cookie_header(&self) -> Option<String> {
-        if let Some(site) = &self.cookie_scope {
-            let host = self.host().to_ascii_lowercase();
-            let site = site.to_ascii_lowercase();
-            if host != site && !host.ends_with(&format!(".{site}")) {
-                return None;
-            }
+        if !self.on_site() {
+            return None;
         }
         let parts: Vec<String> = self
             .cookies
@@ -110,6 +107,36 @@ impl Request {
             .filter_map(|(k, v)| v.as_ref().map(|v| format!("{k}={v}")))
             .collect();
         (!parts.is_empty()).then(|| parts.join("; "))
+    }
+
+    /// Whether the address is the site's, or no site is named.
+    fn on_site(&self) -> bool {
+        let host = self.host();
+        self.site.is_empty() || self.site.iter().any(|site| within(&host, site))
+    }
+
+    /// To an address outside the site, the request says only what it wants
+    /// and in which program's name: no other header, no form.
+    pub fn keep_to_site(&mut self) {
+        const PLAIN: [&str; 3] = ["Accept", "Accept-Language", "User-Agent"];
+        if self.on_site() {
+            return;
+        }
+        self.headers
+            .retain(|(name, _)| PLAIN.iter().any(|p| name.eq_ignore_ascii_case(p)));
+        if self.body.take().is_some() {
+            self.method = Method::Get;
+        }
+    }
+
+    /// The request sent on to where its answer redirects. One that stays on
+    /// the host it was sent to is left whole.
+    pub fn redirect_to(&mut self, url: String) {
+        let from = self.host();
+        self.url = url;
+        if !within(&self.host(), &from) {
+            self.keep_to_site();
+        }
     }
 
     /// `AddFormParameter` for each pair, then `ApplyFormData`: url-encoded
@@ -232,6 +259,22 @@ impl Response {
         };
         resolve(&self.request.url, &target).unwrap_or(target)
     }
+}
+
+/// Whether `host` is the site's or one of its subdomains; a site's `www.`
+/// is the site.
+fn within(host: &str, site: &str) -> bool {
+    let (host, site) = (host.to_ascii_lowercase(), site.to_ascii_lowercase());
+    let site = site.strip_prefix("www.").unwrap_or(&site);
+    host.strip_suffix(site)
+        .is_some_and(|sub| !site.is_empty() && (sub.is_empty() || sub.ends_with('.')))
+}
+
+/// The hosts of some addresses.
+pub fn hosts_of<'a>(urls: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    urls.into_iter()
+        .filter_map(|u| reqwest::Url::parse(u).ok()?.host_str().map(str::to_string))
+        .collect()
 }
 
 /// `new Uri(baseUri, path)`.
@@ -398,6 +441,21 @@ mod tests {
         assert_eq!(web_url_encode("The Pitt's (2025)!~"), "The+Pitt%27s+(2025)!%7E");
         assert_eq!(url_decode("a+b%2Fc%zz", encoding_rs::UTF_8), "a b/c%zz");
         assert_eq!(url_encode("è", encoding_for("windows-1252")), "%E8");
+    }
+
+    #[test]
+    fn the_site_is_its_host_with_or_without_www_and_its_subdomains() {
+        for (host, site, is) in [
+            ("site.example", "site.example", true),
+            ("DL.site.example", "site.example", true),
+            ("site.example", "www.site.example", true),
+            ("evilsite.example", "site.example", false),
+            ("site.example.other", "site.example", false),
+            ("example", "site.example", false),
+            ("", "", false),
+        ] {
+            assert_eq!(within(host, site), is, "{host} {site}");
+        }
     }
 
     #[test]

@@ -118,7 +118,8 @@ async fn sonarr_and_radarr_search_and_grab_through_prowlarr() {
     let found = sonarr
         .search(&nzbgeek, &criteria, false)
         .await
-        .expect("Sonarr's search through Prowlarr");
+        .expect("Sonarr's search through Prowlarr")
+        .releases;
     let first = found.first().expect("an episode found");
     assert_eq!(first.title, "The.Pitt.S01E01.1080p.AMZN.WEB-DL.DDP5.1.H.264-FLUX");
     // The link is Prowlarr's, protected; the grab follows it to the NZB.
@@ -137,7 +138,8 @@ async fn sonarr_and_radarr_search_and_grab_through_prowlarr() {
     let torrents = sonarr
         .search(&therarbg, &criteria, false)
         .await
-        .expect("a torrent search");
+        .expect("a torrent search")
+        .releases;
     let link = torrents
         .first()
         .and_then(|r| r.download_url.clone())
@@ -171,7 +173,8 @@ async fn sonarr_and_radarr_search_and_grab_through_prowlarr() {
     let found = radarr
         .search_movie(&movies, &criteria, false)
         .await
-        .expect("Radarr's search through Prowlarr");
+        .expect("Radarr's search through Prowlarr")
+        .releases;
     assert!(!found.is_empty(), "the movie found");
 
     // Prowlarr's history names each client by its user agent.

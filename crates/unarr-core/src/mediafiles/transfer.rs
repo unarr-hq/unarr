@@ -3,7 +3,7 @@
 //! need: move, hardlink-or-copy, copy, send to the recycling bin, set
 //! permissions, create and prune folders.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -28,6 +28,8 @@ pub enum TransferError {
     SameFile(String),
     #[error("Destination already exists: {0}")]
     DestinationExists(String),
+    #[error("The file to import is the one already in the library: {0}")]
+    AlreadyInLibrary(String),
     #[error("Root folder '{0}' was not found.")]
     RootFolderMissing(String),
     #[error("Unable to move '{path}' to the recycling bin: '{destination}'")]
@@ -53,21 +55,51 @@ fn move_no_replace(source: &Path, target: &Path) -> Result<(), TransferError> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
             Err(TransferError::DestinationExists(target.display().to_string()))
         }
-        Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
-            // Another filesystem: copy, verify the size, then delete.
-            copy_verified(source, target)?;
-            fs::remove_file(source)?;
-            Ok(())
-        }
+        Err(e) if e.raw_os_error() == Some(libc::EXDEV) => move_by_copy(source, target),
         Err(_) => match fs::rename(source, target) {
             Ok(()) => Ok(()),
-            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
-                copy_verified(source, target)?;
-                fs::remove_file(source)?;
-                Ok(())
-            }
+            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => move_by_copy(source, target),
             Err(e) => Err(e.into()),
         },
+    }
+}
+
+/// A move to another file system: a copy, its size verified, that is on the
+/// disk before the source goes, so that a power cut leaves one of the two.
+fn move_by_copy(source: &Path, target: &Path) -> Result<(), TransferError> {
+    copy_verified(source, target)?;
+    if let Err(e) = sync_to_disk(target) {
+        let _ = fs::remove_file(target);
+        return Err(e.into());
+    }
+    fs::remove_file(source)?;
+    Ok(())
+}
+
+/// The file written through to the disk, with its name in its folder. A file
+/// system that cannot do it (some network and FUSE ones) is taken as it is.
+fn sync_to_disk(file: &Path) -> io::Result<()> {
+    match fs::File::open(file)?.sync_all() {
+        Err(e)
+            if !matches!(
+                e.raw_os_error(),
+                Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
+            ) =>
+        {
+            return Err(e)
+        }
+        _ => {}
+    }
+    if let Some(folder) = file.parent() {
+        let _ = fs::File::open(folder).and_then(|f| f.sync_all());
+    }
+    Ok(())
+}
+
+/// A renamed file put back under the name its row still has.
+pub fn undo_rename(renamed: &str, previous: &str) {
+    if let Err(e) = transfer_file(Path::new(renamed), Path::new(previous), TransferMode::Move) {
+        tracing::error!(error = %e, "Failed to move {renamed} back to {previous}");
     }
 }
 
@@ -217,7 +249,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
 
 /// Whether two paths lead to one file or folder, through a link or a second
 /// mount.
-fn same_file(a: &Path, b: &Path) -> bool {
+pub fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -226,6 +258,52 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
     #[cfg(not(unix))]
     same_path(a, b)
+}
+
+/// An import is refused when one of its `sources` is one of the library files
+/// it would replace, by another path or under another name. Two links to one
+/// file are two: to remove the library's leaves the other.
+pub fn ensure_not_in_library<'a>(
+    sources: impl IntoIterator<Item = &'a str>,
+    library_files: impl IntoIterator<Item = &'a str>,
+) -> Result<(), TransferError> {
+    #[cfg(unix)]
+    let id = |found: io::Result<fs::Metadata>, _: &str| {
+        use std::os::unix::fs::MetadataExt;
+        found.ok().map(|m| (m.dev(), m.ino()))
+    };
+    #[cfg(not(unix))]
+    let id = |_: io::Result<fs::Metadata>, path: &str| fs::canonicalize(path).ok();
+    let sources: HashSet<_> = sources
+        .into_iter()
+        .flat_map(|path| [id(fs::symlink_metadata(path), path), id(fs::metadata(path), path)])
+        .flatten()
+        .collect();
+    for file in library_files {
+        if id(fs::symlink_metadata(file), file).is_some_and(|file| sources.contains(&file)) {
+            return Err(TransferError::AlreadyInLibrary(file.to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `file`, listed under `folder`, is in a folder that a link leads to
+/// outside of it: such a file is not the download's to give away. The way to
+/// `folder` itself may go through links; a link to a file moves as a link.
+pub fn is_linked_from_outside(folder: Option<&str>, file: &str) -> bool {
+    let Some(folder) = folder.map(Path::new) else {
+        return false;
+    };
+    let Some(parent) = Path::new(file)
+        .parent()
+        .filter(|parent| parent.starts_with(folder))
+    else {
+        return false;
+    };
+    match (fs::canonicalize(folder), fs::canonicalize(parent)) {
+        (Ok(folder), Ok(parent)) => !parent.starts_with(folder),
+        _ => true,
+    }
 }
 
 /// `RecycleBinProvider.DeleteFile(path, subfolder)`: to the recycling bin
@@ -818,6 +896,77 @@ mod tests {
         assert!(result.is_err(), "reading /proc/self/mem from offset 0 fails");
         assert!(!target.exists(), "the partial copy was left behind");
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_move_by_copy_leaves_one_file_and_a_failed_one_the_source() {
+        let dir = temp();
+        let (source, target) = (dir.join("a.flv"), dir.join("b.flv"));
+        fs::write(&source, b"film").unwrap();
+        assert!(move_by_copy(&source, &dir.join("missing/b.flv")).is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"film");
+        move_by_copy(&source, &target).unwrap();
+        assert!(!source.exists());
+        assert_eq!(fs::read(&target).unwrap(), b"film");
+        assert!(
+            sync_to_disk(&source).is_err(),
+            "a file that is not there is not synced"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_leads_outside_of_a_download() {
+        use std::os::unix::fs::symlink;
+        let dir = temp();
+        for folder in ["download/sub", "other"] {
+            fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        symlink(dir.join("other"), dir.join("download/out")).unwrap();
+        symlink(dir.join("download/sub"), dir.join("download/in")).unwrap();
+        symlink(dir.join("download"), dir.join("linked")).unwrap();
+        let path = |relative: &str| dir.join(relative).to_string_lossy().into_owned();
+        let outside = |folder: &str, file: &str| is_linked_from_outside(Some(&path(folder)), &path(file));
+        assert!(outside("download", "download/out/a.flv"));
+        assert!(outside("linked", "linked/out/a.flv"));
+        assert!(!outside("download", "download/a.flv"));
+        assert!(!outside("download", "download/in/a.flv"));
+        assert!(
+            !outside("linked", "linked/sub/a.flv"),
+            "the way to the download may be a link"
+        );
+        assert!(!outside("download", "other/a.flv"), "not listed in the download");
+        assert!(!is_linked_from_outside(None, &path("download/out/a.flv")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_library_file_is_not_its_own_replacement() {
+        use std::os::unix::fs::symlink;
+        let dir = temp();
+        let path = |relative: &str| dir.join(relative).to_string_lossy().into_owned();
+        for file in ["library.flv", "other.flv", "remote.flv"] {
+            fs::write(dir.join(file), file).unwrap();
+        }
+        symlink(&dir, dir.join("folder")).unwrap();
+        symlink(dir.join("library.flv"), dir.join("link.flv")).unwrap();
+        fs::hard_link(dir.join("library.flv"), dir.join("hard.flv")).unwrap();
+        let own = |source: &str, library: &str| {
+            ensure_not_in_library([path(source).as_str()], [path(library).as_str()]).is_err()
+        };
+        for source in ["library.flv", "folder/library.flv", "link.flv", "hard.flv"] {
+            assert!(own(source, "library.flv"), "{source}");
+        }
+        assert!(!own("other.flv", "library.flv"));
+        assert!(!own("missing.flv", "missing.flv"));
+        // A library of links: another link to the same file replaces one.
+        symlink(dir.join("remote.flv"), dir.join("in-library.flv")).unwrap();
+        symlink(dir.join("remote.flv"), dir.join("in-download.flv")).unwrap();
+        assert!(!own("in-download.flv", "in-library.flv"));
+        assert!(own("folder/in-library.flv", "in-library.flv"));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

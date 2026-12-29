@@ -167,10 +167,6 @@ pub fn artists_by_ids(conn: &Connection, ids: &[i64]) -> anyhow::Result<Vec<Arti
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-pub fn count_artists(conn: &Connection) -> anyhow::Result<i64> {
-    Ok(conn.query_row("SELECT count(*) FROM artists", [], |r| r.get(0))?)
-}
-
 /// An artist's metadata by its id (an album's or a track's credit).
 pub fn get_metadata(conn: &Connection, id: i64) -> anyhow::Result<Option<ArtistMetadata>> {
     let sql = format!("SELECT {METADATA_COLUMNS} FROM artist_metadata m WHERE m.id = ?1");
@@ -696,12 +692,6 @@ pub fn save_metadata_profile(conn: &Connection, p: &MetadataProfile) -> anyhow::
 pub fn delete_metadata_profile(conn: &Connection, id: i64) -> anyhow::Result<()> {
     conn.execute("DELETE FROM metadata_profiles WHERE id = ?1", [id])?;
     Ok(())
-}
-
-pub fn get_import_list_exclusion(conn: &Connection, id: i64) -> anyhow::Result<Option<ImportListExclusion>> {
-    Ok(list_import_list_exclusions(conn)?
-        .into_iter()
-        .find(|e| e.id == id))
 }
 
 /// An exclusion written under its id, new or not.

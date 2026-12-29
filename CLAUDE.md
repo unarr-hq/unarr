@@ -181,13 +181,11 @@ applications the change touches and no others:
   shared code measures every personality that uses it. A Lidarr change
   measures Lidarr alone (`APPS=lidarr`). It does not run the Sonarr and
   Radarr comparison or touch its tables;
-- how, for Sonarr and Radarr: `make ui` (after a new pin, remove
-  `.cache/sonarr/Sonarr` or `.cache/radarr/Radarr`, under `UNARR_CACHE`
-  when it is set, first: `make ui` keeps a binary it already has),
-  then `make compare-originals` (the real library). For a change to the
-  speed or the memory of routes, also run `make scale-fixture` and
-  `make compare-originals LIBRARY=scaled`. For Lidarr: the same with
-  `APPS=lidarr` (after a new pin, remove `.cache/lidarr/Lidarr`). For Prowlarr:
+- how, for Sonarr and Radarr: `make ui` (it replaces an original
+  extracted for an older pin), then `make compare-originals` (the real
+  library). For a change to the speed or the memory of routes, also run
+  `make scale-fixture` and `make compare-originals LIBRARY=scaled`. For
+  Lidarr: the same with `APPS=lidarr`. For Prowlarr:
   `make compare-prowlarr`. Use `REPEAT=3` or more when the
   numbers will be cited outside the repository; a single run is enough
   otherwise;

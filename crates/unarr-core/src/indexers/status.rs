@@ -6,7 +6,9 @@
 
 use chrono::{DateTime, Duration, Utc};
 
-use crate::store::provider_status::ProviderStatus;
+use crate::db::Db;
+use crate::model::ProviderKind;
+use crate::store::provider_status::{self, ProviderStatus};
 
 /// `EscalationBackOff.Periods`, in seconds: none, a minute, 5, 15, 30
 /// minutes, 1, 3, 6, 12 and 24 hours.
@@ -28,6 +30,29 @@ pub fn record_success(status: &mut ProviderStatus) -> bool {
     status.escalation_level -= 1;
     status.disabled_till = None;
     true
+}
+
+/// A provider's status read, changed and written back in one call to the
+/// database, so two changes at once both count. `change` says whether there
+/// is something to store.
+pub(crate) async fn update(
+    db: &Db,
+    kind: ProviderKind,
+    id: i64,
+    change: impl FnOnce(&mut ProviderStatus) -> bool + Send + 'static,
+) {
+    let saved = db
+        .call(move |c| {
+            let mut status = provider_status::provider_status(c, kind, id)?;
+            if change(&mut status) {
+                provider_status::upsert_provider_status(c, kind, id, &status)?;
+            }
+            Ok(())
+        })
+        .await;
+    if let Err(e) = saved {
+        tracing::error!("{} {id}: status not saved: {e:#}", kind.as_str());
+    }
 }
 
 /// How a kind of provider escalates: indexers go all the way to a day and
@@ -128,6 +153,28 @@ pub fn record_failure_with(
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    /// Failures and successes recorded together all count.
+    #[tokio::test]
+    async fn changes_at_once_all_count() {
+        let db = Db::open_in_memory().unwrap();
+        let level = |delta: i64| {
+            let db = db.clone();
+            async move {
+                update(&db, ProviderKind::Indexer, 7, move |s| {
+                    s.escalation_level += delta;
+                    true
+                })
+                .await
+            }
+        };
+        tokio::join!(level(1), level(1), level(1), level(1), level(-1));
+        let status = db
+            .call(|c| provider_status::provider_status(c, ProviderKind::Indexer, 7))
+            .await
+            .unwrap();
+        assert_eq!(status.escalation_level, 3);
+    }
 
     fn at(minute: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 11, 7, 12, minute, 0).unwrap()

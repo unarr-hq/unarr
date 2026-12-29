@@ -60,16 +60,12 @@ jobs:
         run: |
           sudo scripts/run-unprivileged.sh unarr-checks \
             make -s -C /srv/checks/work compare-unusual-new APP="$APP" UNARRD=target/release/unarrd
-      # The reports and the logs alone, and of those what is a plain file: a
-      # link could name a file of the runner.
+      # The reports and the logs alone, and of those what is a plain file.
       - name: The results
         if: ${{ !cancelled() }}
         run: |
-          out="$RUNNER_TEMP/reports"
-          mkdir -p "$out"
-          cd /srv/checks/work/.cache
-          sudo find compare-unusual* -type f \( -path 'compare-unusual-new/*' -o -name 'report.*' -o -name '*.log' \) -exec cp --parents --no-dereference -t "$out" {} +
-          sudo chown -R "$(id -u):$(id -g)" "$out"
+          sudo scripts/copy-plain-files.sh /srv/checks/work/.cache "$RUNNER_TEMP/reports" \
+            -path './compare-unusual-new/*' -o -path './compare-unusual*' \( -name 'report.*' -o -name '*.log' \)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

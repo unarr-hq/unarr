@@ -95,10 +95,15 @@ download() {
         tar -xzf "$tarball" -C "$CACHE" Prowlarr/UI
         return
     fi
-    if [ ! -x "$CACHE/Prowlarr/Prowlarr" ]; then
+    # The stamp says which version was extracted: after a new pin the binary
+    # in the cache is another one's.
+    local stamp="$CACHE/Prowlarr/.unarr-version"
+    if [ ! -x "$CACHE/Prowlarr/Prowlarr" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$PROWLARR_VERSION" ]; then
         fetch_tarball "$tarball"
         log "extracting"
+        rm -rf "$CACHE/Prowlarr"
         tar -xzf "$tarball" -C "$CACHE"
+        echo "$PROWLARR_VERSION" >"$stamp"
     fi
 }
 

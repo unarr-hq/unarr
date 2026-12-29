@@ -278,7 +278,7 @@ pub fn scan(
             conn, &env2, &probes, &unmapped2, &movie2, None, None, false, false, None,
         )
     })?;
-    let imported = approve::import(db, env, decisions, false, None, ImportMode::Auto, now);
+    let imported = approve::import(db, env, decisions, false, None, None, ImportMode::Auto, now);
     events.extend(imported.events);
     // Known files whose size changed get their size and media info back.
     let mut to_update = Vec::new();

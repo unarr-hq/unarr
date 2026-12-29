@@ -715,6 +715,26 @@ async fn an_unreadable_sync_profile_leaves_the_applications_untouched() {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unreadable_application_row_stops_the_sync_with_an_error() {
+    unreadable_stops_the_sync(
+        "application",
+        "UPDATE providers SET settings = '{' WHERE kind = 'application' AND id = 1",
+    )
+    .await;
+}
+
+/// Without its mappings the sync would add every indexer a second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unreadable_mapping_adds_no_indexer_twice() {
+    unreadable_stops_the_sync(
+        "mapping",
+        "UPDATE application_indexer_mapping SET remote_indexer_id = 'x'
+         WHERE id = (SELECT MIN(id) FROM application_indexer_mapping)",
+    )
+    .await;
+}
+
 /// The indexer `id` alone, changed by `sql`, synced by force at full sync:
 /// it stays in its three applications. Answers with what they were asked.
 async fn stays_in_the_applications(id: i64, sql: &str) -> Vec<String> {

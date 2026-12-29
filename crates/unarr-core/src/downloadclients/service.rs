@@ -15,15 +15,9 @@ use crate::db::Db;
 use crate::indexers::{status, IndexerDefinition};
 use crate::model::{Protocol, ProviderKind};
 use crate::store;
-use crate::store::provider_status::ProviderStatus;
 use crate::validation::ValidationFailure;
 
 const KIND: ProviderKind = ProviderKind::DownloadClient;
-
-/// `DownloadClientStatusService.MaximumEscalationLevel`: an hour at most.
-pub const MAXIMUM_ESCALATION_LEVEL: i64 = 5;
-/// `MinimumTimeSinceInitialFailure` before the health check reports it.
-pub const MINIMUM_TIME_SINCE_INITIAL_FAILURE: Duration = Duration::minutes(5);
 
 /// `DownloadClientUnavailableException`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -279,44 +273,17 @@ impl DownloadClientService {
 
     // --- status
 
-    async fn status(&self, id: i64) -> Option<ProviderStatus> {
-        self.db
-            .call(move |conn| store::provider_status::provider_status(conn, KIND, id))
-            .await
-            .ok()
-    }
-
-    async fn store_status(&self, id: i64, status: ProviderStatus) {
-        if let Err(e) = self
-            .db
-            .call(move |conn| store::provider_status::upsert_provider_status(conn, KIND, id, &status))
-            .await
-        {
-            tracing::error!(client = id, error = %e, "failed to store the download client status");
-        }
-    }
-
     pub async fn record_success(&self, id: i64) {
-        let Some(mut s) = self.status(id).await else {
-            return;
-        };
-        if status::record_success(&mut s) {
-            self.store_status(id, s).await;
-        }
+        status::update(&self.db, KIND, id, status::record_success).await;
     }
 
     pub async fn record_failure(&self, id: i64, now: DateTime<Utc>) {
-        let Some(mut s) = self.status(id).await else {
-            return;
-        };
-        status::record_failure_with(
-            &mut s,
-            now,
-            Duration::zero(),
-            true,
-            &status::Policy::download_client(Some(crate::time::process_start())),
-        );
-        self.store_status(id, s).await;
+        let policy = status::Policy::download_client(Some(crate::time::process_start()));
+        status::update(&self.db, KIND, id, move |s| {
+            status::record_failure_with(s, now, Duration::zero(), true, &policy);
+            true
+        })
+        .await;
     }
 
     /// `DownloadClientFactory.Test`: the connection test, recorded as a
