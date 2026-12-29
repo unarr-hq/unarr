@@ -11,6 +11,15 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+**Fixed**
+
+- Sonarr, Radarr, Lidarr and Prowlarr: when the restore of a backup is
+  interrupted, the next start completes it, and the copy of the previous
+  database is kept. That start used to delete the copy.
+- Sonarr, Radarr and Lidarr: an import after a first start with no library
+  brings your quality profiles, quality sizes, delay profiles and metadata
+  settings, not Unarr's defaults. Lidarr did not start any more in this case.
+
 ## 0.5.2 — 2026-12-28
 
 **Before you upgrade**
