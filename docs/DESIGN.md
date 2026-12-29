@@ -1077,7 +1077,8 @@ been 20 MB since 20 November 2026 (section 21.11).
     two components, and one that is, holds or is inside a library root
     folder, with a warning. The originals delete whatever path the client
     reports; this is a deliberate deviation, since one click could remove a
-    library when a client sorts into it.
+    library when a client sorts into it. The folder left after an import is
+    deleted by the same rules.
   - Hostile input no longer ends the daemon: bencode nesting is capped at
     128, `size_suffix` saturates on `i64::MIN`, an NZB with an `<!ENTITY`
     declaration is invalid (a 130 KB one expanded to a gigabyte), every
@@ -1175,7 +1176,10 @@ been 20 MB since 20 November 2026 (section 21.11).
   the same SEI itself (`mediainfo::encoder_tag`: the first packet's bytes,
   or the HEVC extradata), so any ffprobe gives the originals' names. It
   costs one more ffprobe run, without stream analysis (about 50 ms), for
-  an H.264 or HEVC file the ffprobe in use did not tag.
+  an H.264 or HEVC file the ffprobe in use did not tag. The runs for one
+  file have five minutes together, Radarr's limit, in every application;
+  then ffprobe is stopped and the file counts as one that could not be
+  read.
 - **The import pipeline is a port, step for step.** `mediafiles::{decide,
   specs, aggregate, approve, downloaded, completed, scan, deletion, rename,
   manual}` follow `MediaFiles/EpisodeImport` and its neighbours: the
@@ -1187,10 +1191,17 @@ been 20 MB since 20 November 2026 (section 21.11).
   as data; the sample detection and scene-name rules likewise.
 - **Imports run on blocking threads; the database is asked, not held.**
   Each import or scan runs under `spawn_blocking`; every database touch is
-  one `call_blocking` on the single writer, and ffprobe runs on every file
-  before the database phase starts, so the writer never waits on a
-  process. A command's result reports the originals' messages (`Failed to
+  one `call_blocking` on the single writer, and ffprobe runs outside of
+  them, for the known files a scan reads again too, so the writer never
+  waits on a process. A command's result reports the originals' messages (`Failed to
   import`, `Manually imported N files`).
+- **What an import may move.** A download is walked through its links to
+  folders, as the originals walk it. A file found through one that leads
+  outside of the download's folder is hard linked or copied, never moved;
+  the way to the download's own folder may go through links. An import whose
+  source is the library file it would replace, by whatever path or name, is
+  refused before anything is removed; in Lidarr, with *Replace existing
+  files*, the whole album is. Both differ from the originals.
 - **Events are returned, not published.** The pipeline hands the runtime a
   list of `ImportEvent`s (`EpisodeImported`, `EpisodeFileDeleted`,
   `DownloadCompleted`, `SeriesRenamed`, `ManualInteractionRequired`...)
@@ -1470,7 +1481,11 @@ been 20 MB since 20 November 2026 (section 21.11).
   `action` work for every implementation's settings; `ImportListSync`
   fetches Simkl lists and nothing else, the others keep round-tripping
   untested. Clean Library runs once every list has synced and one lost an
-  item, matching ids as the originals do. The health checks tied to
+  item, matching ids as the originals do. In Radarr it also waits when a
+  list's movie could not be looked up (one the server does not have is no
+  failure) or a TMDb list ended before the pages it had counted, and what the
+  list named before is kept; the originals take such a movie as gone. A TMDb
+  list is read to its first empty page, 500 pages at most. The health checks tied to
   provider statuses run before the command that changed them is recorded
   as ended; the replay still runs one `RefreshMonitoredDownloads` by hand
   before `health-after-importlist-sync`, where the recorder's scheduler
@@ -2327,7 +2342,9 @@ been 20 MB since 20 November 2026 (section 21.11).
   `Basic Og==`), keep the version six hours instead of asking
   `session-get` before each `torrent-get`, read the session's seed limits
   only for a stopped torrent, and fold the doubled separator of a
-  download-dir ending in `/`. Not recorded: a completed SABnzbd job with
+  download-dir ending in `/`. A finished SABnzbd job's folder is the path it
+  reports when that is named like the job, else the nearest parent that is;
+  the originals take the outermost parent. Not recorded: a completed SABnzbd job with
   par2 repair or unpacking, an authenticated Transmission, a magnet
   added to Transmission, and Transmission before 4.0 (without labels).
 - The memory figures in section 9 come from a glibc build, where
@@ -4210,11 +4227,13 @@ could not settle it. What changed, and what was decided on the way:
   titles as well.
 - **A move never replaces a file**: a link then an unlink, as .NET's
   `File.Move` does on Unix, so two moves to one destination cannot
-  overwrite each other; a rename where links are not supported.
+  overwrite each other; a rename where links are not supported. To another
+  file system it is a copy, its size verified and written through to the
+  disk before the source is removed, in every application.
 - **A move that fails costs nothing**: the folders are checked and made
   before an upgrade recycles the old files, a recycle that fails keeps
   the file's row, and a rename whose row cannot be written puts the file
-  back.
+  back, in Sonarr and Radarr too.
 - **The retag preview reads, never writes** (decision 5): the file's tags
   against those the library gives, diffed as `AudioTag.Diff` does. No
   cover is embedded, as none is on disk for the original either.

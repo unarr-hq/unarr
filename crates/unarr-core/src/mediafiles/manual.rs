@@ -757,12 +757,13 @@ pub fn execute(
         let decision = ImportDecision::new(local, Vec::new());
         match tracked {
             None => {
-                let result = approve::import(db, env, vec![decision], !existing_file, None, mode, now);
+                let result = approve::import(db, env, vec![decision], !existing_file, None, None, mode, now);
                 outcome.events.extend(result.events);
                 imported.extend(result.results);
             }
             Some(t) => {
-                let result = approve::import(db, env, vec![decision], true, Some(&t.item), mode, now);
+                let folder = t.item.output_path.as_deref();
+                let result = approve::import(db, env, vec![decision], true, Some(&t.item), folder, mode, now);
                 outcome.events.extend(result.events);
                 if let Some(r) = result.results.into_iter().next() {
                     tracked_at.push(imported.len());

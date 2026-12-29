@@ -17,6 +17,7 @@ use super::decide::{self, DecisionConfig, DecisionEnv, DecisionOverrides};
 use super::events::{ImportIncomplete, MusicImportEvent};
 use super::local::TrackImportResult;
 use crate::db::Db;
+use crate::downloadclients::download::may_delete_imported_folder;
 use crate::downloadclients::{Client, DownloadClientItem, DownloadItemStatus};
 use crate::downloads::grab::file_flag_names;
 use crate::downloads::{StatusMessage, TrackedDownloadState, TrackedDownloadStatus};
@@ -150,9 +151,9 @@ fn should_delete_folder(folder: &str) -> bool {
 
 /// The folder of an import that is done, deleted if `ShouldDeleteFolder`
 /// says so by now. A failure leaves it there.
-pub async fn delete_imported_folder(folder: String) {
+pub async fn delete_imported_folder(db: Db, folder: String) {
     let deleted = tokio::task::spawn_blocking(move || {
-        if !should_delete_folder(&folder) {
+        if !may_delete_imported_folder(&db, &folder) || !should_delete_folder(&folder) {
             return Ok(());
         }
         tracing::debug!("Deleting folder after importing valid files");
@@ -201,7 +202,7 @@ pub fn process_path(
             }
         };
         let decisions = decide::import_decisions(env, files, &overrides, item, folder_info.as_ref(), &config);
-        let (mut results, mut events) = approve::import(env, decisions, true, item, mode);
+        let (mut results, mut events) = approve::import(env, decisions, true, item, Some(path), mode);
         let mode = match mode {
             ImportMode::Auto if item.is_none_or(|i| i.can_move_files) => ImportMode::Move,
             ImportMode::Auto => ImportMode::Copy,
@@ -231,7 +232,7 @@ pub fn process_path(
         }
         let decisions =
             decide::import_decisions(env, vec![path.to_string()], &overrides, item, None, &config);
-        return approve::import(env, decisions, true, item, mode);
+        return approve::import(env, decisions, true, item, None, mode);
     }
     tracing::error!(
         "Import failed, path does not exist or is not accessible by Lidarr: {path}. Ensure the path exists and the user running Lidarr has the correct permissions to access this file/folder"

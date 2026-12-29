@@ -565,12 +565,11 @@ pub fn movies_by_ids(conn: &Connection, ids: &[i64]) -> anyhow::Result<Vec<Movie
 
 /// `MovieService.MoviePathExists`: a movie whose folder is `path`.
 pub fn movie_path_exists(conn: &Connection, path: &str) -> anyhow::Result<bool> {
-    let wanted = path.trim_end_matches('/');
     let mut stmt = conn.prepare("SELECT path FROM movies")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let folder: String = row.get(0)?;
-        if crate::mediafiles::path_equals(folder.trim_end_matches('/'), wanted) {
+        if crate::mediafiles::same_path(&folder, path) {
             return Ok(true);
         }
     }
