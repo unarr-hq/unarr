@@ -93,7 +93,9 @@ fn artist_path_exists(db: &Db, path: &str) -> bool {
 
 /// `CheckEmptyResultForIssue`.
 fn empty_result_issue(folder: &str) -> Option<TrackImportResult> {
-    let files = crate::mediafiles::transfer::files_under(Path::new(folder));
+    let files = crate::mediafiles::transfer::files_under(Path::new(folder))
+        .inspect_err(|e| tracing::error!(error = %e, "Unable to read {folder}"))
+        .ok()?;
     let has = |exts: &[&str]| {
         files.iter().any(|f| {
             let ext = f
@@ -124,18 +126,21 @@ fn should_delete_folder(folder: &str) -> bool {
     if !Path::new(folder).is_dir() {
         return false;
     }
-    if !decide::audio_files(Path::new(folder), true).is_empty() {
+    let files = match crate::mediafiles::transfer::all_files_under(Path::new(folder)) {
+        Ok(files) => files,
+        Err(e) => {
+            tracing::debug!(error = %e, "Unable to determine whether folder {folder} should be removed");
+            return false;
+        }
+    };
+    if files.iter().any(|f| decide::is_audio_file(&f.to_string_lossy())) {
         tracing::warn!("Audio file detected in {folder}");
         return false;
     }
-    let big_rar = crate::mediafiles::transfer::files_under(Path::new(folder))
-        .iter()
-        .any(|f| {
-            f.extension().is_some_and(|e| e.eq_ignore_ascii_case("rar"))
-                && std::fs::metadata(f)
-                    .map(|m| m.len() > 10 * 1024 * 1024)
-                    .unwrap_or(false)
-        });
+    let big_rar = files.iter().any(|f| {
+        f.extension().is_some_and(|e| e.eq_ignore_ascii_case("rar"))
+            && std::fs::metadata(f).map_or(true, |m| m.len() > 10 * 1024 * 1024)
+    });
     if big_rar {
         tracing::warn!("RAR file detected, will require manual cleanup");
         return false;
@@ -188,7 +193,13 @@ pub fn process_path(
             );
         }
         let folder_info = crate::music::parser::parse_album_title(crate::mediafiles::file_name(path));
-        let files = decide::filter_files(path, decide::audio_files(Path::new(path), true));
+        let files = match decide::audio_files(Path::new(path), true) {
+            Ok(files) => decide::filter_files(path, files),
+            Err(e) => {
+                tracing::error!(error = %e, "Import failed, unable to read {path}");
+                return (Vec::new(), Vec::new());
+            }
+        };
         let decisions = decide::import_decisions(env, files, &overrides, item, folder_info.as_ref(), &config);
         let (mut results, mut events) = approve::import(env, decisions, true, item, mode);
         let mode = match mode {

@@ -75,6 +75,14 @@ impl TrackedMovieDownload {
         }];
     }
 
+    /// `Fail()`: failed, for the failed download handling to take up, and
+    /// free to leave its client.
+    pub fn fail(&mut self) {
+        self.status = TrackedDownloadStatus::Error;
+        self.state = TrackedDownloadState::FailedPending;
+        self.item.can_be_removed = true;
+    }
+
     pub fn download_id(&self) -> &str {
         &self.item.download_id
     }

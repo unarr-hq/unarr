@@ -205,7 +205,10 @@ pub fn media_files(
             .and_then(|r| r.artist.as_ref())
             .map(|a| (**a).clone());
     }
-    let files = decide::audio_files(Path::new(&path), true);
+    // Only shown: a folder that cannot be read shows nothing.
+    let files = decide::audio_files(Path::new(&path), true)
+        .inspect_err(|e| tracing::error!(error = %e, "Unable to read {path}"))
+        .unwrap_or_default();
     if artist.is_none() && files.len() > 100 {
         tracing::warn!(
             "Unable to determine artist from folder name and found more than 100 files. Skipping parsing"
@@ -933,6 +936,21 @@ mod tests {
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(other.join("a.mp3"), b"a").unwrap();
         library.scan(Some(vec![other.to_string_lossy().into_owned()]));
+        assert_eq!(library.files_of_tracks(), [1]);
+    }
+
+    #[test]
+    fn a_rescan_that_cannot_read_a_folder_forgets_nothing() {
+        let library = Library::new("unreadable");
+        let artist = library.root.join("music/Artist");
+        std::fs::write(artist.join("b.mp3"), b"b").unwrap();
+        std::fs::remove_file(artist.join("old.mp3")).unwrap();
+        crate::mediafiles::transfer::nest_out_of_reach(&artist);
+        let options = super::super::scan::ScanOptions {
+            filter: super::super::decide::FilterFiles::Known,
+            ..Default::default()
+        };
+        assert!(super::super::scan::scan(&library.env, &options).is_err());
         assert_eq!(library.files_of_tracks(), [1]);
     }
 }
