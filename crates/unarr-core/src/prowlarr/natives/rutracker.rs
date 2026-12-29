@@ -10,6 +10,7 @@ use super::html::Page;
 use super::util::{self, Nvc, ACCEPT_HTML};
 use super::{map_all, params, Chain, Login, LoginState, ParseError, Side, Site, Spec};
 use crate::prowlarr::caps::Capabilities;
+use crate::prowlarr::cardigann::budget;
 use crate::prowlarr::cardigann::http::{Method, Request, Response};
 use crate::prowlarr::cardigann::parseutil;
 use crate::prowlarr::categories::IndexerCategory;
@@ -324,33 +325,21 @@ pub(super) fn replace(pattern: &str, text: &str, with: &str) -> String {
 /// `open` whose bracket closes, the brackets nested inside it balanced, in
 /// order and not overlapping, as (char index, text).
 pub(super) fn balanced(text: &str, open: char, close: char) -> Vec<(usize, String)> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == open {
-            let mut depth = 0usize;
-            let mut end = None;
-            for (j, &c) in chars.iter().enumerate().skip(i + 1) {
-                if c == open {
-                    depth += 1;
-                } else if c == close {
-                    if depth == 0 {
-                        end = Some(j);
-                        break;
-                    }
-                    depth -= 1;
-                }
-            }
-            if let Some(end) = end {
-                out.push((i, chars[i..=end].iter().collect()));
-                i = end + 1;
-                continue;
+    // One pass: a bracket that closes drops the matches found inside it.
+    // Each open bracket as (char index, byte index, matches before it).
+    let mut opened: Vec<(usize, usize, usize)> = Vec::new();
+    let mut found: Vec<(usize, std::ops::Range<usize>)> = Vec::new();
+    for (i, (at, c)) in text.char_indices().enumerate() {
+        if c == open {
+            opened.push((i, at, found.len()));
+        } else if c == close {
+            if let Some((index, start, before)) = opened.pop() {
+                found.truncate(before);
+                found.push((index, start..at + c.len_utf8()));
             }
         }
-        i += 1;
     }
-    out
+    found.into_iter().map(|(i, r)| (i, text[r].to_string())).collect()
 }
 
 /// `MoveFirstTagsToEndOfReleaseTitle`: the tags the title starts with, in
@@ -360,6 +349,9 @@ pub(super) fn move_first_tags(input: &str) -> String {
     for (open, close) in [('(', ')'), ('[', ']')] {
         let mut expected = 0usize;
         for (index, tag) in balanced(&output.clone(), open, close) {
+            if budget::passed() {
+                break;
+            }
             if index > expected {
                 let chars: Vec<char> = output.chars().collect();
                 let substring: String = chars
@@ -386,6 +378,9 @@ fn move_all_tags(input: &str) -> String {
     let mut output = input.to_string();
     for (open, close) in [('(', ')'), ('[', ']')] {
         for (_, tag) in balanced(input, open, close) {
+            if budget::passed() {
+                break;
+            }
             output = format!("{} {tag}", output.replace(&tag, "")).trim().to_string();
         }
     }
@@ -2967,5 +2962,13 @@ mod tests {
             parse_title(title, &tv, true, false, true, false),
             "The Pitt / S1E1-2 of 15 + Original + ) [2025, WEB-DL 1080p]"
         );
+    }
+
+    #[test]
+    fn a_long_title_of_open_brackets_is_read_in_one_pass() {
+        let title = format!("{}(a (b))", "(".repeat(200_000));
+        let started = std::time::Instant::now();
+        assert_eq!(balanced(&title, '(', ')'), [(200_000, "(a (b))".to_string())]);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }

@@ -3756,6 +3756,15 @@ could not settle it. What changed, and what was decided on the way:
   original reads any size. A `Retry-After` counts at most a year, and an
   age filter past what a date holds keeps every release (`maxage`) or
   none (`minage`), where the original would throw.
+- **A page of a site has limits on its size and on the time to read it**,
+  which the original has not; past one the request fails with an error. An
+  HTML page, or the XML of a Cardigann definition, is read up to 8 MiB and
+  200,000 nodes (`cardigann::dom`), XML with entity declarations is
+  refused, and the native classes that write a group's texts in each of its
+  releases stop at 128 MiB of releases (`natives::util::Releases`). Anidub
+  reads at most 200 release pages for an answer, 64 MiB in all. Every page
+  is read under the request's timeout (`bounded`), native classes and
+  download pages included.
 - **A query or grab limit, when set, is above zero**, as the original's
   `IndexerCommonSettingsValidator` asks on save; one of zero already
   stored is read as no limit.

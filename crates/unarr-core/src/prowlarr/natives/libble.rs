@@ -146,7 +146,7 @@ impl Site for Libble {
         static YEAR: util::Re = util::Re::new(|| util::regex(r"\[(\d{4})\]$"));
         let page = Page::parse(&r.content());
         let root = page.root();
-        let mut out = Vec::new();
+        let mut out = util::Releases::default();
         for group in page.qa(
             root,
             "table#torrent_table > tbody > tr.group:has(strong > a[href*=\"torrents.php?id=\"])",
@@ -281,10 +281,10 @@ impl Site for Libble {
                         ))
                     }
                 };
-                out.push(rel);
+                out.push(rel)?;
             }
         }
-        Ok(out)
+        Ok(out.list)
     }
 
     fn login_needed(&self, r: &Response) -> bool {

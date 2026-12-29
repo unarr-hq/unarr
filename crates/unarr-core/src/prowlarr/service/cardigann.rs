@@ -75,15 +75,33 @@ pub(crate) async fn bounded<T: Send + 'static>(
     let step = tokio::task::spawn_blocking(move || {
         budget::within(deadline, || {
             let out = f();
-            (out, budget::passed())
+            (out, budget::passed(), budget::refused())
         })
     });
     // A little past the deadline: the step's own check comes first.
     match tokio::time::timeout(timeout + StdDuration::from_secs(1), step).await {
-        Ok(Ok((out, false))) => Ok(out),
-        Ok(Ok((_, true))) | Err(_) => Err(timed_out(timeout)),
+        Ok(Ok((_, _, true))) => Err(FetchError::Unreadable(budget::TOO_LARGE.into())),
+        Ok(Ok((out, false, _))) => Ok(out),
+        Ok(Ok((_, true, _))) | Err(_) => Err(timed_out(timeout)),
         Ok(Err(e)) => Err(FetchError::Unreadable(format!("The parser failed: {e}"))),
     }
+}
+
+/// `MatchSelector` on a page of a download, under the request's timeout.
+async fn match_page(
+    engine: &Engine,
+    indexer: &NabIndexer,
+    page: &Response,
+    field: &crate::prowlarr::cardigann::model::SelectorField,
+    vars: &crate::prowlarr::cardigann::template::Vars,
+) -> Result<Option<String>, String> {
+    let (engine, content, field, vars) = (engine.clone(), page.content(), field.clone(), vars.clone());
+    bounded(request_timeout(indexer), move || {
+        engine.match_selector(&content, &field, &vars)
+    })
+    .await
+    .map_err(|e| e.message())?
+    .map_err(|e| e.message().to_string())
 }
 
 impl Service {
@@ -625,12 +643,16 @@ impl Service {
                     c.kind.as_deref().unwrap_or("")
                 )));
             }
-            let doc = Document::parse_html(&landing.content());
-            let sel =
-                css::Selector::parse(c.selector.as_deref().unwrap_or("")).map_err(FetchError::Unreadable)?;
-            match css::query_selector(&doc, doc.root(), &sel) {
-                Some(img) => {
-                    let src = doc.attr(img, "src").unwrap_or("").to_string();
+            let (content, selector) = (landing.content(), c.selector.clone().unwrap_or_default());
+            let image = bounded(request_timeout(indexer), move || {
+                let doc = Document::parse_html(&content);
+                let sel = css::Selector::parse(&selector).map_err(FetchError::Unreadable)?;
+                let image = css::query_selector(&doc, doc.root(), &sel);
+                Ok(image.map(|i| doc.attr(i, "src").unwrap_or("").to_string()))
+            })
+            .await??;
+            match image {
+                Some(src) => {
                     let image_url = engine.resolve(&src, Some(&url)).map_err(engine_error)?;
                     let mut r = Request::new(Method::Get, image_url);
                     r.encoding = engine.encoding;
@@ -811,9 +833,7 @@ impl Service {
                     .execute_proxied(page_request.clone(), &ctx)
                     .await
                     .map_err(|e| e.message())?;
-                block.path = engine
-                    .match_selector(&page.content(), ps, &vars)
-                    .map_err(|e| e.message().to_string())?;
+                block.path = match_page(engine, indexer, &page, ps, &vars).await?;
             }
             response = Some(
                 self.handle_request(engine, &ctx, &block, &vars, &cookies, link)
@@ -832,13 +852,11 @@ impl Service {
                 let field = |f: &Option<crate::prowlarr::cardigann::model::SelectorField>| {
                     f.clone().unwrap_or_default()
                 };
-                let hash = engine
-                    .match_selector(&page.content(), &field(&infohash.hash), &vars)
-                    .map_err(|e| e.message().to_string())?
+                let hash = match_page(engine, indexer, &page, &field(&infohash.hash), &vars)
+                    .await?
                     .ok_or_else(|| "InfoHash selectors didn't match hash.".to_string())?;
-                let title = engine
-                    .match_selector(&page.content(), &field(&infohash.title), &vars)
-                    .map_err(|e| e.message().to_string())?
+                let title = match_page(engine, indexer, &page, &field(&infohash.title), &vars)
+                    .await?
                     .ok_or_else(|| "InfoHash selectors didn't match title.".to_string())?;
                 let magnet = magnet::build_public_magnet_link(&hash, &title)?;
                 Ok::<String, String>(magnet)
@@ -864,10 +882,7 @@ impl Service {
                             r
                         }
                     };
-                    let Some(href) = engine
-                        .match_selector(&page.content(), selector, &vars)
-                        .map_err(|e| e.message().to_string())?
-                    else {
+                    let Some(href) = match_page(engine, indexer, &page, selector, &vars).await? else {
                         return Ok(None);
                     };
                     let target = engine
@@ -1405,6 +1420,46 @@ mod tests {
             service.stored_cookies(9, now).await,
             None,
             "the cookies are forgotten"
+        );
+    }
+
+    /// A download's page is read in a bounded step: past the limits it
+    /// fails with a message of its own.
+    #[tokio::test]
+    async fn a_download_page_past_the_limits_is_refused() {
+        let engine = engine_with_delay("2");
+        let provider = crate::model::Provider {
+            kind: crate::model::ProviderKind::Indexer,
+            id: 1,
+            name: "Slow".into(),
+            implementation: "Cardigann".into(),
+            config_contract: "CardigannSettings".into(),
+            settings: serde_json::json!({"definitionFile": "slow", "extraFieldData": {}}),
+            tags: Vec::new(),
+            attributes: serde_json::json!({"enable": true}),
+        };
+        let indexer = NabIndexer::from_provider(&provider).unwrap();
+        let field = crate::prowlarr::cardigann::model::SelectorField {
+            selector: Some("a".into()),
+            ..Default::default()
+        };
+        let vars = engine.base_vars().unwrap();
+        let page = |body: String| {
+            crate::prowlarr::natives::testing::response(
+                "https://slow.example/t/1",
+                "text/html",
+                body.into_bytes(),
+            )
+        };
+        let small = page("<p><a>link</a></p>".into());
+        assert_eq!(
+            match_page(&engine, &indexer, &small, &field, &vars).await,
+            Ok(Some("link".into()))
+        );
+        let large = page("<i>".repeat(250_000));
+        assert_eq!(
+            match_page(&engine, &indexer, &large, &field, &vars).await,
+            Err(budget::TOO_LARGE.into())
         );
     }
 }

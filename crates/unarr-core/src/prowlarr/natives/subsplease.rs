@@ -162,9 +162,9 @@ impl Site for SubsPlease {
             )));
         }
         let content = r.content();
-        let mut out = Vec::new();
+        let mut out = util::Releases::default();
         if content.trim().is_empty() || content == "[]" {
-            return Ok(out);
+            return Ok(Vec::new());
         }
         let shows: Ordered = serde_json::from_str(content.trim_start_matches('\u{feff}'))
             .map_err(|e| ParseError::Other(e.to_string()))?;
@@ -203,9 +203,9 @@ impl Site for SubsPlease {
                     upload_volume_factor: Some(1.0),
                     ..Torrent::default()
                 });
-                out.push(rel);
+                out.push(rel)?;
             }
         }
-        Ok(out)
+        Ok(out.list)
     }
 }

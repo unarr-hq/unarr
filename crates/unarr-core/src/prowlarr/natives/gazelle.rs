@@ -230,9 +230,9 @@ impl Gazelle {
 
     /// `GazelleParser.ParseResponse`.
     fn parse_gazelle(&self, json: &Value, caps: &Capabilities) -> Result<Vec<Release>, ParseError> {
-        let mut out = Vec::new();
+        let mut out = util::Releases::default();
         let Some(results) = success_results(json) else {
-            return Ok(out);
+            return Ok(Vec::new());
         };
         for result in results {
             let poster = self.poster_url(util::text(result, "cover"));
@@ -281,7 +281,7 @@ impl Gazelle {
                         upload_volume_factor: Some(if util::flag(t, "isNeutralLeech") { 0.0 } else { 1.0 }),
                         ..Torrent::default()
                     });
-                    out.push(r);
+                    out.push(r)?;
                 }
             } else {
                 let free = util::flag(result, "isFreeLeech")
@@ -321,17 +321,17 @@ impl Gazelle {
                     }),
                     ..Torrent::default()
                 });
-                out.push(r);
+                out.push(r)?;
             }
         }
-        Ok(by_date_desc(out))
+        Ok(by_date_desc(out.list))
     }
 
     /// `GreatPosterWallParser.ParseResponse`.
     fn parse_gpw(&self, json: &Value) -> Result<Vec<Release>, ParseError> {
-        let mut out = Vec::new();
+        let mut out = util::Releases::default();
         let Some(results) = success_results(json) else {
-            return Ok(out);
+            return Ok(Vec::new());
         };
         for result in results {
             for t in util::items(result, "torrents") {
@@ -394,10 +394,10 @@ impl Gazelle {
                     minimum_seed_time: Some(172800),
                     ..Torrent::default()
                 });
-                out.push(r);
+                out.push(r)?;
             }
         }
-        Ok(by_date_desc(out))
+        Ok(by_date_desc(out.list))
     }
 
     /// `SecretCinemaParser.ParseResponse`.
@@ -405,9 +405,9 @@ impl Gazelle {
         static YEAR: util::Re = util::Re::new(|| util::regex(r"(\b|[-._ ])((?:19|20)\d{2})(\b|[-._ ])"));
         static BDMV: util::Re = util::Re::new(|| util::regex(r"(?i)\bBDMV\b"));
         static SD: util::Re = util::Re::new(|| util::regex(r"(?i)\bSD\b"));
-        let mut out = Vec::new();
+        let mut out = util::Releases::default();
         let Some(results) = success_results(json) else {
-            return Ok(out);
+            return Ok(Vec::new());
         };
         for result in results {
             let group = util::text(result, "groupId").unwrap_or_default();
@@ -471,7 +471,7 @@ impl Gazelle {
                         full.push_str(" [Cue]");
                     }
                     r.title = Some(full);
-                    out.push(r);
+                    out.push(r)?;
                 }
             } else {
                 let id = util::int(result, "torrentId");
@@ -506,10 +506,10 @@ impl Gazelle {
                     }),
                     ..Torrent::default()
                 });
-                out.push(r);
+                out.push(r)?;
             }
         }
-        Ok(by_date_desc(out))
+        Ok(by_date_desc(out.list))
     }
 }
 

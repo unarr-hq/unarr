@@ -14,9 +14,10 @@
 //! for serialization and for the `*-of-type` pseudo-classes, which compare
 //! qualified names. Attributes keep the name as written (`prefix:local`).
 
-use std::fmt::Write as _;
-
 use std::borrow::Cow;
+use std::cell::Cell;
+use std::fmt::Write as _;
+use std::rc::Rc;
 
 use html5ever::interface::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
 use html5ever::tendril::{StrTendril, TendrilSink};
@@ -80,7 +81,16 @@ const ROOT: NodeId = 0;
 /// Corsaro Blu's pages kept a core busy for good). AngleSharp, which the
 /// original parses with, has no `selectedcontent`, and no definition reads
 /// one: the clone is left out, and the walk with it.
-struct Sink(RcDom);
+///
+/// It also counts what it makes ([`MAX_NODES`]), and leaves out the parse
+/// errors, which nothing reads.
+struct Sink(RcDom, Rc<Cell<usize>>);
+
+impl Sink {
+    fn count(&self, made: usize) {
+        self.1.set(self.1.get() + made);
+    }
+}
 
 impl TreeSink for Sink {
     type Handle = Handle;
@@ -93,9 +103,7 @@ impl TreeSink for Sink {
     fn finish(self) -> Self {
         self
     }
-    fn parse_error(&self, msg: Cow<'static, str>) {
-        self.0.parse_error(msg)
-    }
+    fn parse_error(&self, _msg: Cow<'static, str>) {}
     fn get_document(&self) -> Handle {
         self.0.get_document()
     }
@@ -103,9 +111,11 @@ impl TreeSink for Sink {
         self.0.elem_name(target)
     }
     fn create_element(&self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> Handle {
+        self.count(1 + attrs.len());
         self.0.create_element(name, attrs, flags)
     }
     fn create_comment(&self, text: StrTendril) -> Handle {
+        self.count(1);
         self.0.create_comment(text)
     }
     fn create_pi(&self, target: StrTendril, data: StrTendril) -> Handle {
@@ -144,6 +154,7 @@ impl TreeSink for Sink {
         self.0.append_before_sibling(sibling, new_node)
     }
     fn add_attrs_if_missing(&self, target: &Handle, attrs: Vec<Attribute>) {
+        self.count(attrs.len());
         self.0.add_attrs_if_missing(target, attrs)
     }
     fn associate_with_form(&self, target: &Handle, form: &Handle, nodes: (&Handle, Option<&Handle>)) {
@@ -170,9 +181,20 @@ impl TreeSink for Sink {
     fn maybe_clone_an_option_into_selectedcontent(&self, _option: &Handle) {}
 }
 
-/// The bytes of a page the parser is given at a time, between two looks at
-/// the deadline.
-const PARSE_CHUNK: usize = 64 * 1024;
+/// The largest page read. A tracker's listing has some hundreds of KiB.
+const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
+
+/// The most elements, comments and attributes a page may have. A listing
+/// of a hundred releases has some thousands.
+const MAX_NODES: usize = 200_000;
+
+/// The most namespace declarations an XML page may have: each is kept
+/// again for the elements under it.
+const MAX_NAMESPACES: usize = 2_000;
+
+/// The most bytes of a page the parser is given at a time, between two
+/// looks at the limits.
+const PARSE_CHUNK: usize = 4 * 1024;
 
 /// Elements whose text children are serialized without escaping.
 const RAW_TEXT: &[&str] = &[
@@ -220,6 +242,9 @@ impl Document {
     /// Parses an HTML document the way a browser (and AngleSharp) does.
     /// Scripting is off, as in AngleSharp's default `HtmlParser`, so the
     /// content of `<noscript>` is parsed as markup.
+    ///
+    /// A page past [`MAX_PAGE_BYTES`] or [`MAX_NODES`] ends the step it is
+    /// read in ([`super::budget::refuse`]).
     pub fn parse_html(html: &str) -> Document {
         let opts = html5ever::ParseOpts {
             tree_builder: html5ever::tree_builder::TreeBuilderOpts {
@@ -228,21 +253,36 @@ impl Document {
             },
             ..Default::default()
         };
-        // Fed in pieces, the step's deadline checked between them: a page
-        // the tree builder is slow on stops being parsed when its request
-        // has timed out (see `budget`), what is left unread.
-        let mut parser = html5ever::parse_document(Sink(RcDom::default()), opts);
+        if html.len() > MAX_PAGE_BYTES {
+            super::budget::refuse();
+            return Document::empty(true);
+        }
+        // Fed a tag at a time, the step's deadline and the page's nodes
+        // checked between them (one tag can make many nodes: the open
+        // formatting elements again): a page the tree builder is slow on
+        // stops being parsed when its request has timed out (see
+        // `budget`), what is left unread.
+        let nodes = Rc::new(Cell::new(0));
+        let mut parser = html5ever::parse_document(Sink(RcDom::default(), nodes.clone()), opts);
         let mut rest = html;
         while !rest.is_empty() {
             if super::budget::passed() {
                 break;
             }
-            let mut end = rest.len().min(PARSE_CHUNK);
+            let most = rest.len().min(PARSE_CHUNK);
+            let mut end = rest.as_bytes()[..most]
+                .iter()
+                .position(|b| *b == b'>')
+                .map_or(most, |i| i + 1);
             while !rest.is_char_boundary(end) {
                 end += 1;
             }
             parser.process(StrTendril::from_slice(&rest[..end]));
             rest = &rest[end..];
+            if nodes.get() > MAX_NODES {
+                super::budget::refuse();
+                return Document::empty(true);
+            }
         }
         let dom = parser.finish().0;
         let mut doc = Document::empty(true);
@@ -293,18 +333,37 @@ impl Document {
 
     /// Parses an XML document. Element and attribute names are case-sensitive
     /// here, as they are in AngleSharp.Xml, which also trims attribute values.
-    /// Malformed XML is an error, as AngleSharp.Xml throws on it.
+    /// Malformed XML is an error, as AngleSharp.Xml throws on it; so is one
+    /// past the limits of a page or with entity declarations, which can make
+    /// a text many times its size.
     pub fn parse_xml(xml: &str) -> Result<Document, String> {
         let opts = roxmltree::ParsingOptions {
             allow_dtd: true,
+            nodes_limit: MAX_NODES as u32,
             ..Default::default()
         };
         let xml = xml.strip_prefix('\u{feff}').unwrap_or(xml);
-        let tree = roxmltree::Document::parse_with_options(xml, opts).map_err(|e| e.to_string())?;
+        if xml.contains("<!ENTITY") {
+            return Err("Entity declarations are not allowed.".into());
+        }
+        // The attributes are bounded by their `=`.
+        if xml.len() > MAX_PAGE_BYTES
+            || xml.bytes().filter(|b| *b == b'=').count() > MAX_NODES
+            || xml.matches("xmlns").count() > MAX_NAMESPACES
+        {
+            return Err(super::budget::TOO_LARGE.into());
+        }
+        let tree = roxmltree::Document::parse_with_options(xml, opts).map_err(|e| match e {
+            roxmltree::Error::NodesLimitReached => super::budget::TOO_LARGE.to_string(),
+            e => e.to_string(),
+        })?;
         let mut doc = Document::empty(false);
         let mut stack: Vec<(roxmltree::Node, NodeId)> =
             tree.root().children().rev().map(|n| (n, ROOT)).collect();
         while let Some((node, parent)) = stack.pop() {
+            if super::budget::expired() {
+                return Err(super::budget::EXPIRED.into());
+            }
             let kind = if node.is_element() {
                 let tag = node.tag_name();
                 let local = tag.name().to_string();
@@ -856,5 +915,37 @@ mod tests {
         assert_eq!(doc.attr(attr, "NAME"), None);
         assert_eq!(doc.text_content(first(&doc, "item")), "T");
         assert!(Document::parse_xml("<a><b></a>").is_err());
+    }
+
+    #[test]
+    fn a_page_past_the_limits_ends_its_step() {
+        use crate::prowlarr::cardigann::budget;
+        let refused = |html: String| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            budget::within(deadline, || {
+                let doc = Document::parse_html(&html);
+                (budget::refused(), doc.document_element().is_some())
+            })
+        };
+        assert_eq!(refused("<i>".repeat(MAX_NODES + 1)), (true, false));
+        assert_eq!(refused(" ".repeat(MAX_PAGE_BYTES + 1)), (true, false));
+        let row = "<tr><td class=a><a href=/t>Name</a></td><td>1 GB</td></tr>";
+        assert_eq!(
+            refused(format!("<table>{}</table>", row.repeat(1000))),
+            (false, true)
+        );
+    }
+
+    #[test]
+    fn an_xml_page_has_the_same_limits_and_no_entities() {
+        let doc = Document::parse_xml("<!DOCTYPE rss><rss><a>1</a></rss>").unwrap();
+        assert_eq!(doc.text_content(first(&doc, "a")), "1");
+        let entity = "<!DOCTYPE rss [<!ENTITY a \"1\">]><rss><a>&a;</a></rss>";
+        assert!(Document::parse_xml(entity).unwrap_err().contains("Entity"));
+        let nodes = format!("<a>{}</a>", "<b/>".repeat(MAX_NODES));
+        assert_eq!(
+            Document::parse_xml(&nodes).unwrap_err(),
+            crate::prowlarr::cardigann::budget::TOO_LARGE
+        );
     }
 }

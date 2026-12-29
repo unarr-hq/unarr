@@ -167,13 +167,13 @@ impl Site for PassThePopcorn {
             )));
         }
         let json = util::json_of(&r.data).map_err(ParseError::Other)?;
-        let mut out = Vec::new();
+        let mut out = util::Releases::default();
         let total = util::text(&json, "totalResults").unwrap_or_default();
         let Some(movies) = util::prop(&json, "movies").and_then(Value::as_array) else {
-            return Ok(out);
+            return Ok(Vec::new());
         };
         if total == "0" || total.trim().is_empty() {
-            return Ok(out);
+            return Ok(Vec::new());
         }
         for movie in movies {
             for t in util::items(movie, "torrents") {
@@ -246,10 +246,10 @@ impl Site for PassThePopcorn {
                     minimum_seed_time: Some(345600),
                     ..Torrent::default()
                 });
-                out.push(rel);
+                out.push(rel)?;
             }
         }
-        Ok(out)
+        Ok(out.list)
     }
 
     fn download_request(

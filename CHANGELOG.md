@@ -11,6 +11,13 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+**Fixed**
+
+- Prowlarr: a page of an indexer's site that is very large or slow to read
+  fails its own request with an error, and no longer slows down or stops
+  Unarr. *Differs* from the original, which has no limits: `docs/DESIGN.md`,
+  section 24.
+
 ## 0.5.2 — 2026-12-28
 
 **Before you upgrade**

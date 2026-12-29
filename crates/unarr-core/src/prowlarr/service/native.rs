@@ -8,9 +8,11 @@ use std::time::Duration as StdDuration;
 
 use chrono::{DateTime, Duration, Utc};
 
+use super::cardigann::{bounded, request_timeout};
 use super::net::{answer_of, is_cloudflare_protected, ProxyContext};
 use super::{valid, Answer, AnswerError, DownloadError, FetchError, Fetched, NabIndexer, Query, Service};
 use crate::prowlarr::caps::Capabilities;
+use crate::prowlarr::cardigann::budget;
 use crate::prowlarr::cardigann::http::{Request, Response};
 use crate::prowlarr::natives::{self, Login, LoginState, ParseError, Side, Site};
 use crate::prowlarr::release::{FeedError, Release};
@@ -19,6 +21,21 @@ use crate::store::prowlarr::{HistoryEventType, HistoryRow};
 
 /// The cookies a request or a login leaves are kept 30 days.
 const COOKIE_DAYS: i64 = 30;
+
+/// Most the pages a class reads one by one for an answer may be: Anidub's
+/// front page lists some tens.
+const MAX_FOLLOWED: usize = 200;
+
+/// A step of a class that reads a site's answer: all of them run here, off
+/// the runtime's workers and under the request's timeout.
+async fn read<T: Send + 'static>(
+    site: &Arc<dyn Site>,
+    indexer: &NabIndexer,
+    f: impl FnOnce(&dyn Site) -> T + Send + 'static,
+) -> Result<T, FetchError> {
+    let site = site.clone();
+    bounded(request_timeout(indexer), move || f(site.as_ref())).await
+}
 
 fn parse_error(answer: Answer, e: ParseError) -> FetchError {
     match e {
@@ -82,8 +99,8 @@ fn keeps_answer(e: &FetchError) -> bool {
 
 impl Service {
     /// The site of a native indexer.
-    pub(crate) fn native_site(indexer: &NabIndexer) -> Option<Box<dyn Site>> {
-        natives::site(&indexer.implementation, &indexer.settings_json)
+    pub(crate) fn native_site(indexer: &NabIndexer) -> Option<Arc<dyn Site>> {
+        natives::site(&indexer.implementation, &indexer.settings_json).map(Arc::from)
     }
 
     pub fn native_capabilities(&self, indexer: &NabIndexer) -> Result<Arc<Capabilities>, FetchError> {
@@ -138,14 +155,7 @@ impl Service {
                     let mut page_size = spec.page_size;
                     for request in pageable {
                         let (answer, page) = self
-                            .native_page(
-                                site.as_ref(),
-                                indexer,
-                                &caps,
-                                request,
-                                criteria.short_timeout(),
-                                now,
-                            )
+                            .native_page(&site, indexer, &caps, request, criteria.short_timeout(), now)
                             .await?;
                         if page_size == 1 {
                             page_size = page.len();
@@ -203,16 +213,16 @@ impl Service {
     /// `FetchPage` and `FetchIndexerResponse`.
     async fn native_page(
         &self,
-        site: &dyn Site,
+        site: &Arc<dyn Site>,
         indexer: &NabIndexer,
         caps: &Capabilities,
         request: &Request,
         short: bool,
         now: DateTime<Utc>,
     ) -> Result<(Answer, Vec<Release>), FetchError> {
-        let ctx = Self::native_context(indexer, site);
+        let ctx = Self::native_context(indexer, site.as_ref());
         let original_url = request.url.clone();
-        let mut request = scoped(site, request.clone());
+        let mut request = scoped(site.as_ref(), request.clone());
         let cookies = site.cookies(self.stored_cookies(indexer.id, now).await);
         if let Some(c) = &cookies {
             for (k, v) in c {
@@ -225,8 +235,13 @@ impl Service {
                 request.timeout = Some(StdDuration::from_secs(t.clamp(2, 600) as u64));
             }
         }
-        let mut response = self.execute_with_retries(&request, &ctx, short).await?;
-        if site.check_login(&response).map_err(bare_error)? {
+        let response = self.execute_with_retries(&request, &ctx, short).await?;
+        let (mut response, needed) = read(site, indexer, move |site| {
+            let needed = site.check_login(&response);
+            (response, needed)
+        })
+        .await?;
+        if needed.map_err(bare_error)? {
             tracing::trace!("Attempting to re-auth based on indexer search response");
             let cookies = self.native_login(site, indexer, now).await?;
             request.url = original_url;
@@ -263,24 +278,45 @@ impl Service {
         self.store_cookies(indexer.id, Some(&sent), Some(now + Duration::days(COOKIE_DAYS)))
             .await;
         let answer = answer_of(&response);
-        let looked_up = match site.lookup(&response) {
+        let (response, lookup, follow_ups) = read(site, indexer, move |site| {
+            let (lookup, follow_ups) = (site.lookup(&response), site.follow_ups(&response));
+            (response, lookup, follow_ups)
+        })
+        .await?;
+        let looked_up = match lookup {
             Some(lookup) => {
-                let mut lookup = scoped(site, lookup);
+                let mut lookup = scoped(site.as_ref(), lookup);
                 lookup.suppress_http_error = true;
                 Some(self.execute_proxied(lookup, &ctx).await?)
             }
             None => None,
         };
-        let mut side = Side::default();
-        let mut followed = Vec::new();
-        let parsed = match site.follow_ups(&response) {
+        let (side, parsed) = match follow_ups {
             Ok(requests) => {
-                for request in requests {
-                    followed.push(self.execute_proxied(scoped(site, request), &ctx).await?);
+                let too_large = || FetchError::Unreadable(budget::TOO_LARGE.into());
+                if requests.len() > MAX_FOLLOWED {
+                    return Err(too_large());
                 }
-                site.parse_followed(&response, caps, &mut side, looked_up.as_ref(), &followed)
+                let mut followed = Vec::new();
+                let mut bytes = 0;
+                for request in requests {
+                    let page = self.execute_proxied(scoped(site.as_ref(), request), &ctx).await?;
+                    bytes += page.data.len();
+                    if bytes > crate::http::MAX_RESPONSE_BYTES {
+                        return Err(too_large());
+                    }
+                    followed.push(page);
+                }
+                let caps = caps.clone();
+                read(site, indexer, move |site| {
+                    let mut side = Side::default();
+                    let parsed =
+                        site.parse_followed(&response, &caps, &mut side, looked_up.as_ref(), &followed);
+                    (side, parsed)
+                })
+                .await?
             }
-            Err(e) => Err(e),
+            Err(e) => (Side::default(), Err(e)),
         };
         if side.forget_cookies {
             self.store_cookies(indexer.id, None, None).await;
@@ -298,19 +334,22 @@ impl Service {
     /// `DoLogin`, step by step; the cookies it leaves are kept.
     pub(crate) async fn native_login(
         &self,
-        site: &dyn Site,
+        site: &Arc<dyn Site>,
         indexer: &NabIndexer,
         now: DateTime<Utc>,
     ) -> Result<Option<Vec<(String, String)>>, FetchError> {
-        let ctx = Self::native_context(indexer, site);
+        let ctx = Self::native_context(indexer, site.as_ref());
         let mut answers: Vec<Response> = Vec::new();
         loop {
-            let step = site
-                .login(&LoginState { answers: &answers })
-                .map_err(bare_error)?;
-            match step {
+            let (step, read_answers) = read(site, indexer, move |site| {
+                let step = site.login(&LoginState { answers: &answers });
+                (step, answers)
+            })
+            .await?;
+            answers = read_answers;
+            match step.map_err(bare_error)? {
                 Login::Send { request, auth } => {
-                    let mut request = scoped(site, request);
+                    let mut request = scoped(site.as_ref(), request);
                     let response = if auth {
                         request.encoding = site.spec().encoding;
                         if request.timeout.is_none() {
@@ -404,8 +443,9 @@ impl Service {
                 .execute_proxied(scoped(site.as_ref(), lookup), &ctx)
                 .await
                 .map_err(|_| DownloadError::Failed("Download failed".into()))?;
-            link = site
-                .download_link(&link, &answer)
+            link = read(&site, indexer, move |site| site.download_link(&link, &answer))
+                .await
+                .map_err(|e| DownloadError::Failed(e.message()))?
                 .map_err(|e| DownloadError::Failed(e.message()))?;
         }
         let link = link.as_str();
@@ -421,7 +461,7 @@ impl Service {
         {
             Ok(done) => Ok(done),
             Err((_, Some(401))) if site.relogin_on_unauthorized_download() => {
-                self.native_login(site.as_ref(), indexer, now)
+                self.native_login(&site, indexer, now)
                     .await
                     .map_err(|_| DownloadError::Failed("Download failed".into()))?;
                 let cookies = site.cookies(self.stored_cookies(indexer.id, now).await);
@@ -461,7 +501,7 @@ impl Service {
         let Some(first) = chain.first() else {
             return vec!["No rss feed query available. This may be an issue with the indexer or your indexer category settings.".into()];
         };
-        match self.native_page(site.as_ref(), indexer, &caps, first, false, now).await {
+        match self.native_page(&site, indexer, &caps, first, false, now).await {
             Ok((_, releases)) if releases.is_empty() => vec!["Query successful, but no results were returned from your indexer. This may be an issue with the indexer, your indexer category settings, or other indexer settings such as search freeleech only etc. See the FAQ for details.".into()],
             Ok(_) => Vec::new(),
             Err(FetchError::Answered(_, AnswerError::Feed(FeedError::RequestLimit))) => Vec::new(),
@@ -497,5 +537,42 @@ mod tests {
         let mut sub = own.clone();
         sub.url = format!("https://dl.{host}/file.torrent");
         assert_eq!(sub.cookie_header().as_deref(), Some("uid=1"));
+    }
+
+    /// A native class reads its pages in a bounded step too.
+    #[tokio::test]
+    async fn a_native_page_past_the_limits_fails_its_request() {
+        let app = axum::Router::new()
+            .fallback(|| async { ([("Content-Type", "text/html")], "<i>".repeat(250_000)) });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let provider = crate::model::Provider {
+            kind: crate::model::ProviderKind::Indexer,
+            id: 9,
+            name: "Anidex".into(),
+            implementation: "Anidex".into(),
+            config_contract: "AnidexSettings".into(),
+            settings: serde_json::json!({"baseUrl": base}),
+            tags: Vec::new(),
+            attributes: serde_json::json!({"enable": true}),
+        };
+        let indexer = NabIndexer::from_provider(&provider).unwrap();
+        let db = crate::Db::open_in_memory_for(crate::Personality::Prowlarr).unwrap();
+        let http = crate::http::Clients::new(crate::Personality::Prowlarr);
+        let service = Service::new(db, http.client, http.no_redirect);
+        service.set_rate_limit(StdDuration::ZERO);
+        let site = Service::native_site(&indexer).expect("the class");
+        let caps = site.capabilities();
+        let chain = site.requests(&Criteria::default(), &caps);
+        let err = service
+            .native_page(&site, &indexer, &caps, chain.first().unwrap(), false, Utc::now())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, FetchError::Unreadable(m) if m == budget::TOO_LARGE),
+            "{err:?}"
+        );
     }
 }

@@ -225,10 +225,10 @@ impl Site for Redacted {
             )));
         }
         let json = util::json_of(&r.data).map_err(ParseError::Other)?;
-        let mut out = Vec::new();
+        let mut out = util::Releases::default();
         let status = util::text(&json, "status").unwrap_or_default();
         let Some(response) = util::prop(&json, "response").filter(|_| status == "success") else {
-            return Ok(out);
+            return Ok(Vec::new());
         };
         for result in util::items(response, "results") {
             let group = util::text(result, "groupId").unwrap_or_default();
@@ -275,7 +275,7 @@ impl Site for Redacted {
                         }),
                         ..Torrent::default()
                     });
-                    out.push(rel);
+                    out.push(rel)?;
                 }
             } else {
                 let can_token = util::flag(result, "canUseToken");
@@ -330,10 +330,10 @@ impl Site for Redacted {
                     }),
                     ..Torrent::default()
                 });
-                out.push(rel);
+                out.push(rel)?;
             }
         }
-        Ok(by_date_desc(out))
+        Ok(by_date_desc(out.list))
     }
 
     fn download_request(

@@ -12,6 +12,7 @@ use super::gazelle::{by_date_desc, status_name};
 use super::util::{self, Nvc, ACCEPT_JSON};
 use super::{map_all, params, std_cat, Chain, ParseError, Side, Site, Spec};
 use crate::prowlarr::caps::Capabilities;
+use crate::prowlarr::cardigann::budget;
 use crate::prowlarr::cardigann::http::Response;
 use crate::prowlarr::categories::IndexerCategory;
 use crate::prowlarr::release::{Protocol, Release, Torrent};
@@ -144,6 +145,9 @@ fn extension(name: &str) -> &str {
 }
 
 fn push_unique(list: &mut Vec<String>, value: String, ignore_case: bool) {
+    if budget::passed() {
+        return;
+    }
     let present = list.iter().any(|v| {
         if ignore_case {
             v.to_lowercase() == value.to_lowercase()
@@ -393,9 +397,9 @@ impl Site for AnimeBytes {
                 "Unexpected response from indexer request: {e}"
             )));
         }
-        let mut out = Vec::new();
+        let mut out = util::Releases::default();
         if util::int(&json, "Matches") == 0 {
-            return Ok(out);
+            return Ok(Vec::new());
         }
         static SEASON: util::Re = util::Re::new(|| util::regex(r"\bSeason (\d+)\b"));
         static EPISODE: util::Re = util::Re::new(|| util::regex(r"\bEpisode (\d+)\b"));
@@ -439,6 +443,9 @@ impl Site for AnimeBytes {
             }
             let mut categories: Option<Vec<IndexerCategory>> = None;
             for torrent in util::items(group, "Torrents") {
+                if budget::passed() {
+                    return Err(ParseError::Other(budget::EXPIRED.into()));
+                }
                 if self.freeleech_only && util::float(torrent, "RawDownMultiplier").unwrap_or(0.0) != 0.0 {
                     continue;
                 }
@@ -639,7 +646,7 @@ impl Site for AnimeBytes {
                             &description,
                             Some(published),
                             minimum_seed_time,
-                        ));
+                        ))?;
                     }
                 }
                 let year_text = year.map(|y| y.to_string()).unwrap_or_default();
@@ -668,11 +675,11 @@ impl Site for AnimeBytes {
                         &description,
                         Some(published),
                         minimum_seed_time,
-                    ));
+                    ))?;
                 }
             }
         }
-        Ok(by_date_desc(out))
+        Ok(by_date_desc(out.list))
     }
 
     fn cleanup(&self, releases: Vec<Release>, c: &Criteria) -> Vec<Release> {
@@ -788,6 +795,39 @@ mod tests {
             33,
             24,
             529200,
+        );
+    }
+
+    /// Each release has its group's description: the releases of an answer
+    /// are bounded by the memory they take, whatever their number.
+    #[test]
+    fn the_releases_of_an_answer_are_bounded() {
+        let settings = serde_json::json!({"baseUrl": "https://animebytes.tv/", "username": "someuser", "passkey": "somepass"});
+        let site = site("AnimeBytes", &settings).expect("the class");
+        let parse = |description: usize| {
+            let torrents: Vec<Value> = (0..20)
+                .map(|id| serde_json::json!({"ID": id, "UploadTime": "2026-12-01 10:00:00", "Size": 1}))
+                .collect();
+            let synonyms: Vec<String> = (0..19).map(|i| format!("Name {i}x")).collect();
+            let body = serde_json::json!({"Matches": 1, "Groups": [{
+                "CategoryName": "Anime",
+                "GroupName": "TV Series",
+                "FullName": "A Name",
+                "Description": "d".repeat(description),
+                "SynonymnsV2": {"Alternative": synonyms.join(",")},
+                "Torrents": torrents,
+            }]});
+            let answer = testing::response(
+                "https://animebytes.tv/scrape.php",
+                "application/json",
+                body.to_string().into_bytes(),
+            );
+            site.parse(&answer, &site.capabilities(), &mut Side::default())
+        };
+        assert_eq!(parse(1000).expect("read").len(), 400);
+        assert_eq!(
+            parse(1024 * 1024).unwrap_err(),
+            ParseError::Other(budget::TOO_LARGE.into())
         );
     }
 }
