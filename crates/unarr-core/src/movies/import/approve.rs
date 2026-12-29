@@ -42,6 +42,7 @@ pub enum Failure {
     RootFolderMissing(String),
     DestinationExists(String),
     SameFile(String),
+    AlreadyInLibrary(String),
     RecycleBin,
     /// `UnauthorizedAccessException` (Radarr 7): the file or a folder could
     /// not be written for want of permissions.
@@ -57,6 +58,7 @@ impl Failure {
             | Failure::Other(m)
             | Failure::DestinationExists(m)
             | Failure::PermissionDenied(m)
+            | Failure::AlreadyInLibrary(m)
             | Failure::SameFile(m) => m.clone(),
             other => other.message().to_string(),
         }
@@ -83,6 +85,9 @@ impl Failure {
             Failure::DestinationExists(_) => "Failed to import movie, Destination already exists.",
             Failure::RecycleBin => "Failed to import movie, unable to move existing file to the Recycle Bin.",
             Failure::PermissionDenied(_) => "Failed to import movie due to permission issues.",
+            Failure::AlreadyInLibrary(_) => {
+                "Failed to import movie, the file to import is the one already in the library."
+            }
             Failure::Other(_) | Failure::SameFile(_) => "Failed to import movie",
         }
     }
@@ -93,6 +98,7 @@ impl From<TransferError> for Failure {
         match e {
             TransferError::DestinationExists(p) => Failure::DestinationExists(p),
             TransferError::SameFile(p) => Failure::SameFile(p),
+            TransferError::AlreadyInLibrary(p) => Failure::AlreadyInLibrary(p),
             TransferError::RootFolderMissing(m) => Failure::RootFolderMissing(m),
             TransferError::RecycleBin { .. } => Failure::RecycleBin,
             TransferError::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
@@ -334,6 +340,7 @@ fn upgrade(
     if let Some(old) = existing {
         let path = join(&movie.path, &old.relative_path);
         let subfolder = relative_path(&root_folder, parent_path(&path).unwrap_or("")).to_string();
+        transfer::ensure_not_in_library([local.path.as_str()], [path.as_str()])?;
         let mut recycle_bin_path = None;
         if Path::new(&path).is_file() {
             tracing::debug!("Removing existing movie file: {}", path);
@@ -378,6 +385,7 @@ fn import_one(
     local: &mut LocalMovie,
     new_download: bool,
     item: Option<&DownloadClientItem>,
+    folder: Option<&str>,
     mode: ImportMode,
     now: DateTime<Utc>,
     events: &mut MovieEvents,
@@ -405,7 +413,7 @@ fn import_one(
         ImportMode::Auto => item.is_some_and(|i| !i.can_move_files),
         ImportMode::Move => false,
         ImportMode::Copy => true,
-    };
+    } || transfer::is_linked_from_outside(folder, &local.path);
     let metadata_id = movie.metadata.id;
     let translations = db.call_blocking(move |conn| store::translation_titles(conn, metadata_id))?;
     let mut old_files = Vec::new();
@@ -485,12 +493,16 @@ fn best_quality_first(
 }
 
 /// `Import(decisions, newDownload, downloadClientItem, importMode)`.
+/// `folder` is the download's, when it is one: a file that a link in it leads
+/// to outside of it stays there, whatever the mode.
+#[allow(clippy::too_many_arguments)]
 pub fn import(
     db: &Db,
     env: &MovieEnvironment,
     decisions: Vec<MovieImportDecision>,
     new_download: bool,
     item: Option<&DownloadClientItem>,
+    folder: Option<&str>,
     mode: ImportMode,
     now: DateTime<Utc>,
 ) -> ImportedMovies {
@@ -550,6 +562,7 @@ pub fn import(
             &mut local,
             new_download,
             item,
+            folder,
             mode,
             now,
             &mut imported.events,
@@ -724,6 +737,7 @@ mod tests {
                 vec![decision],
                 true,
                 Some(item),
+                item.output_path.as_deref(),
                 ImportMode::Auto,
                 Utc::now(),
             )
@@ -876,6 +890,7 @@ mod tests {
             vec![lesser, better],
             true,
             Some(&lib.item(BETTER, true)),
+            None,
             ImportMode::Auto,
             Utc::now(),
         );
@@ -930,5 +945,104 @@ mod tests {
             other.errors(),
             vec!["Failed to import movie".to_string(), "disk full".to_string()]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_of_a_linked_folder_stays_there() {
+        let lib = library("linked");
+        let (source, mut decision) = lib.download(NAME, WEBDL1080P);
+        let job = lib.root.join("downloads").join("job");
+        std::fs::create_dir(&job).unwrap();
+        std::os::unix::fs::symlink(lib.root.join("downloads").join(NAME), job.join("more")).unwrap();
+        decision.local_movie.as_mut().unwrap().path = job
+            .join("more")
+            .join(format!("{NAME}.mkv"))
+            .to_string_lossy()
+            .into_owned();
+        let imported = lib.import(decision, &lib.item("job", true));
+        assert_eq!(imported.results[0].errors, Vec::<String>::new());
+        assert_eq!(lib.files().len(), 1);
+        assert!(Path::new(&source).is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_library_file_is_not_imported_over_itself() {
+        let lib = library("itself");
+        let (_, first) = lib.download(NAME, WEBDL1080P);
+        lib.import(first, &lib.item(NAME, true));
+        let file = lib.files().remove(0);
+        let (_, mut second) = lib.download(BETTER, BLURAY1080P);
+        let link = lib.root.join("downloads").join(BETTER).join("link");
+        std::os::unix::fs::symlink(&lib.movie.path, &link).unwrap();
+        second.local_movie.as_mut().unwrap().path =
+            link.join(&file.relative_path).to_string_lossy().into_owned();
+        let imported = lib.import(second, &lib.item(BETTER, true));
+        assert_eq!(
+            imported.results[0].errors[0],
+            "Failed to import movie, the file to import is the one already in the library."
+        );
+        assert_eq!(lib.files(), std::slice::from_ref(&file));
+        assert!(Path::new(&join(&lib.movie.path, &file.relative_path)).is_file());
+    }
+
+    #[test]
+    fn a_rename_the_database_refuses_is_undone() {
+        let mut lib = library("rename");
+        let (_, decision) = lib.download(NAME, WEBDL1080P);
+        lib.import(decision, &lib.item(NAME, true));
+        let file = lib.files().remove(0);
+        lib.env.naming.standard_movie_format = "Renamed {Movie Title}".into();
+        lib.db
+            .call_blocking(|conn| {
+                conn.execute_batch(
+                    "CREATE TRIGGER full BEFORE INSERT ON history BEGIN SELECT RAISE(ABORT, 'full'); END;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let rename = |lib: &Library| {
+            let files = vec![file.clone()];
+            crate::movies::import::rename::rename_files(&lib.db, &lib.env, &lib.movie, files, Utc::now())
+                .unwrap()
+                .0
+                .len()
+        };
+        assert_eq!(rename(&lib), 0);
+        assert_eq!(lib.files(), std::slice::from_ref(&file));
+        assert!(Path::new(&join(&lib.movie.path, &file.relative_path)).is_file());
+        lib.db
+            .call_blocking(|conn| Ok(conn.execute_batch("DROP TRIGGER full")?))
+            .unwrap();
+        assert!(rename(&lib) > 0);
+        assert_eq!(lib.files()[0].relative_path, "Renamed The Movie.mkv");
+    }
+
+    #[tokio::test]
+    async fn only_a_folder_outside_the_library_goes_after_the_import() {
+        let lib = library("folder-goes");
+        for (folder, goes) in [("downloads/job", true), ("movies/job", false), ("movies", false)] {
+            let path = lib.root.join(folder);
+            std::fs::create_dir_all(&path).unwrap();
+            crate::movies::import::downloaded::delete_imported_folder(
+                lib.db.clone(),
+                path.to_string_lossy().into_owned(),
+                Box::new(lib.movie.clone()),
+            )
+            .await;
+            assert_eq!(!path.exists(), goes, "{folder}");
+        }
+    }
+
+    #[test]
+    fn a_movie_folder_is_known_by_a_path_with_a_step_up() {
+        let lib = library("known-folder");
+        let path = lib.root.join("movies/x/../The Movie (2018)");
+        let path = path.to_string_lossy().into_owned();
+        assert!(lib
+            .db
+            .call_blocking(move |conn| store::movie_path_exists(conn, &path))
+            .unwrap());
     }
 }

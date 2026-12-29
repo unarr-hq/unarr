@@ -46,6 +46,9 @@ const RATE_LIMIT: StdDuration = StdDuration::from_secs(2);
 /// `HttpImportListBase.MaxNumResultsPerQuery`.
 const MAX_RESULTS: usize = 1000;
 
+/// The most pages of a list that are asked for: TMDb's own limit.
+const MAX_PAGES: i64 = 500;
+
 /// `TMDbPopularRequestGenerator.MaxPages`.
 const POPULAR_PAGES: i64 = 3;
 
@@ -557,14 +560,15 @@ async fn send(
 }
 
 /// `HttpImportListBase.FetchPage`: the page asked, through `PreProcess`
-/// and the list's parser.
+/// and the list's parser, and whether it had no results at all, before any
+/// was left out.
 async fn fetch_page(
     client: &reqwest::Client,
     upstreams: &Upstreams,
     settings: &Settings,
     plan: &Plan,
     page: Option<i64>,
-) -> Result<Vec<ListMovie>, Failure> {
+) -> Result<(Vec<ListMovie>, bool), Failure> {
     let url = plan.address(page);
     tracing::debug!("Downloading List {url}");
     let answer = send(
@@ -587,7 +591,11 @@ async fn fetch_page(
             "TMDb responded with html content. Site is likely blocked or unavailable.".into(),
         ));
     }
-    settings.parse(&answer.body).map_err(failure)
+    let movies = settings.parse(&answer.body).map_err(failure)?;
+    let empty = movies.is_empty()
+        && serde_json::from_slice::<Value>(&answer.body)
+            .is_ok_and(|json| json["results"].as_array().is_some_and(Vec::is_empty));
+    Ok((movies, empty))
 }
 
 /// The generator's first request: how many pages the list has. A count that
@@ -649,27 +657,37 @@ async fn pages(
 }
 
 /// `HttpImportListBase.FetchMovies`: every page, as long as the list has
-/// fewer than a thousand movies, two seconds apart.
+/// fewer than a thousand movies, two seconds apart, and whether that is all
+/// the list has. The original asks for as many pages as the server counts;
+/// here an empty page ends the list, and so does [`MAX_PAGES`]. A list that
+/// counted more pages is then not whole: Clean Library must not take what is
+/// missing for gone.
 pub async fn fetch_items(
     client: &reqwest::Client,
     upstreams: &Upstreams,
     settings: &Settings,
     now: DateTime<Utc>,
-) -> Result<Vec<ListMovie>, Failure> {
+) -> Result<(Vec<ListMovie>, bool), Failure> {
     let plan = settings.plan(now);
     let mut movies = Vec::new();
     let mut last: Option<Instant> = None;
-    for page in pages(client, upstreams, settings, &plan).await? {
+    let mut pages = pages(client, upstreams, settings, &plan).await?.peekable();
+    while let Some(page) = pages.next() {
         if let Some(at) = last {
             tokio::time::sleep(RATE_LIMIT.saturating_sub(at.elapsed())).await;
         }
         last = Some(Instant::now());
-        movies.extend(fetch_page(client, upstreams, settings, &plan, page).await?);
+        let (found, empty) = fetch_page(client, upstreams, settings, &plan, page).await?;
+        movies.extend(found);
         if movies.len() >= MAX_RESULTS {
             break;
         }
+        if empty || page >= Some(MAX_PAGES) {
+            // Popular's pages are the original's number, not the server's.
+            return Ok((movies, plan.pages != Pages::Counted || pages.peek().is_none()));
+        }
     }
-    Ok(movies)
+    Ok((movies, true))
 }
 
 /// `HttpImportListBase.TestConnection`: the first page's movies, or `None`
@@ -686,7 +704,10 @@ pub async fn test(
         return Ok(None);
     };
     Ok(Some(
-        fetch_page(client, upstreams, settings, &plan, first).await?.len(),
+        fetch_page(client, upstreams, settings, &plan, first)
+            .await?
+            .0
+            .len(),
     ))
 }
 
@@ -786,7 +807,10 @@ pub(super) mod tests {
             let empty = json!({"page": 1, "results": [], "total_pages": pages, "total_results": 0});
             let upstreams = serving(empty.clone(), empty).await;
             let read = fetch_items(client, &upstreams, &list, now()).await;
-            assert!(read.is_ok_and(|movies| movies.is_empty()), "{pages} pages");
+            assert!(
+                read.is_ok_and(|(movies, whole)| movies.is_empty() && whole),
+                "{pages} pages"
+            );
             let first = test(client, &upstreams, &list, now()).await;
             assert!(first.is_ok_and(|found| found == tested), "{pages} pages");
         }
@@ -801,7 +825,26 @@ pub(super) mod tests {
         let answer = json!({"total_pages": i64::MAX, "results": results});
         let upstreams = serving(answer.clone(), answer).await;
         let read = fetch_items(crate::http::shared(), &upstreams, &list, now()).await;
-        assert!(read.is_ok_and(|movies| movies.len() == MAX_RESULTS));
+        assert!(read.is_ok_and(|(movies, whole)| movies.len() == MAX_RESULTS && whole));
+    }
+
+    #[tokio::test]
+    async fn an_empty_page_ends_the_list() {
+        let client = crate::http::shared();
+        let empty = json!({"total_pages": i64::MAX, "results": []});
+        let upstreams = serving(empty.clone(), empty).await;
+        let list = settings("TMDbListImport", json!({"listId": "8500"}));
+        let (movies, whole) = fetch_items(client, &upstreams, &list, now()).await.ok().unwrap();
+        assert!(
+            movies.is_empty() && !whole,
+            "pages were counted that are not there"
+        );
+        let popular = settings("TMDbPopularImport", json!({}));
+        let (movies, whole) = fetch_items(client, &upstreams, &popular, now())
+            .await
+            .ok()
+            .unwrap();
+        assert!(movies.is_empty() && whole);
     }
 
     fn settings(implementation: &str, v: Value) -> Settings {
