@@ -9,7 +9,7 @@
           "grabTitle": "Demons.1985.UNCUT.MULTi.1080p.BluRay.DTS-HDMA.x264-ZombiE",
           "host": "unarr",
           "source": "Radarr",
-          "url": "https://ninjacentral.co.za/getnzb/a2386fe0029bdfc1697f77e71f6add50.nzb&i=102654&r=058a1b0fd666aa81281a3fbce0b4b0bb"
+          "url": "https://ninjacentral.co.za/getnzb/a2386fe0029bdfc1697f77e71f6add50.nzb&i=000000&r=058a1b0fd666aa81281a3fbce0b4b0bb"
         },
         "date": "2026-12-01T19:09:15Z",
         "eventType": "releaseGrabbed",
@@ -107,7 +107,7 @@
           "grabTitle": "Sicario Day of the Soldado 2018 BDMux ITA ENG 1080p x265 Paso77",
           "host": "unarr",
           "source": "Radarr",
-          "url": "https://www.usenet-crawler.com/getnzb/40b402031602548fca90007c07a5a33f.nzb&i=468038&r=a9872075ffca57b732fe9acec4d82777"
+          "url": "https://www.usenet-crawler.com/getnzb/40b402031602548fca90007c07a5a33f.nzb&i=000000&r=a9872075ffca57b732fe9acec4d82777"
         },
         "date": "2026-12-01T07:04:25Z",
         "eventType": "releaseGrabbed",
@@ -135,7 +135,7 @@
           "grabTitle": "Amiche.Di.Sangue.2017.ITA.ENG.1080p.BDMux.DD5.1.x265-DiClonius",
           "host": "unarr",
           "source": "Radarr",
-          "url": "https://www.miatrix.com/getnzb/36459c3142a3e1a9e5e98a7fd85cbd6b.nzb&i=143748&r=ad1a4a1cf706130fa65abb82231b4889"
+          "url": "https://www.miatrix.com/getnzb/36459c3142a3e1a9e5e98a7fd85cbd6b.nzb&i=000000&r=ad1a4a1cf706130fa65abb82231b4889"
         },
         "date": "2026-12-01T07:03:53Z",
         "eventType": "releaseGrabbed",
