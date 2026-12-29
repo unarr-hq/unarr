@@ -13,6 +13,11 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 **Fixed**
 
+- Sonarr, Radarr, Lidarr and Prowlarr: a forwarded header with unusual
+  characters is read like the originals do.
+- Sonarr, Radarr, Lidarr and Prowlarr: limits on feeds, torrents, covers and
+  probe output, far above what real ones need. *Differs* from the originals:
+  what is larger is refused or left as it is, and the log says so.
 - Sonarr, Radarr and Lidarr: a folder that cannot be read for a moment, as on
   a network share, is no longer taken for an empty one: the scan stops and
   nothing is forgotten or deleted. *Differs* from the originals, which take

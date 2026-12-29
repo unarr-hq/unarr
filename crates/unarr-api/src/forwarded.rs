@@ -141,14 +141,15 @@ pub struct Forwarded {
 }
 
 /// The values of a header, over all its lines, split on commas and trimmed.
-fn values<'a>(headers: &'a HeaderMap, name: &str) -> Vec<&'a str> {
-    headers
-        .get_all(name)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .map(str::trim)
-        .collect()
+/// Every entry counts, whatever its characters: one that is not text is an
+/// entry that is no address, no scheme and no host.
+fn values(headers: &HeaderMap, name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in headers.get_all(name) {
+        let line = String::from_utf8_lossy(line.as_bytes());
+        out.extend(line.split(',').map(|v| v.trim().to_string()));
+    }
+    out
 }
 
 /// ASP.NET's forwarded-headers middleware, with `X-Forwarded-For`,
@@ -217,8 +218,8 @@ pub fn walk(remote: Option<IpAddr>, headers: &HeaderMap, trusted: &TrustedNetwor
 }
 
 /// The `i`-th value from the end.
-fn nth_back<'a>(list: &[&'a str], i: usize) -> Option<&'a str> {
-    list.len().checked_sub(i + 1).map(|at| list[at])
+fn nth_back(list: &[String], i: usize) -> Option<&str> {
+    list.len().checked_sub(i + 1).map(|at| list[at].as_str())
 }
 
 /// The client alone: [`walk`]'s.
@@ -271,6 +272,8 @@ fn valid_host(host: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use axum::http::HeaderValue;
+
     use super::*;
 
     fn ip(s: &str) -> IpAddr {
@@ -399,6 +402,50 @@ mod tests {
                 forwarded_left: true
             }
         );
+    }
+
+    /// An entry of characters other than ASCII counts like any other that is
+    /// not an address, wherever it stands and whatever line it is on.
+    #[test]
+    fn an_entry_of_unusual_characters_counts() {
+        let trusted = TrustedNetworks::parse("172.29.4.0/22");
+        let proxy = Some(ip("172.29.4.2"));
+        let lines = |lines: &[&[u8]]| {
+            let mut h = HeaderMap::new();
+            for line in lines {
+                h.append("x-forwarded-for", HeaderValue::from_bytes(line).unwrap());
+            }
+            client(proxy, &h, &trusted)
+        };
+        let left = |address: &str| Client {
+            address: Some(ip(address)),
+            forwarded_left: true,
+        };
+        // Alone, as UTF-8 or not.
+        assert_eq!(lines(&[b"\xff"]), left("172.29.4.2"));
+        assert_eq!(lines(&["é".as_bytes()]), left("172.29.4.2"));
+        // Before and after the proxy's entry.
+        assert_eq!(lines(&[b"\xff, 203.0.113.9"]), left("203.0.113.9"));
+        assert_eq!(lines(&[b"10.0.0.1\xff, 203.0.113.9"]), left("203.0.113.9"));
+        assert_eq!(lines(&[b"203.0.113.9, \xff"]), left("172.29.4.2"));
+        // On lines of their own.
+        assert_eq!(lines(&[b"\xff", b"203.0.113.9"]), left("203.0.113.9"));
+        assert_eq!(lines(&[b"203.0.113.9", b"\xff"]), left("172.29.4.2"));
+        assert_eq!(
+            lines(&[b"\xff", b"192.168.4.128", b"172.29.4.9"]),
+            left("192.168.4.128")
+        );
+        // In a scheme or a host, the request stays as it came.
+        for name in ["x-forwarded-proto", "x-forwarded-host"] {
+            let mut h = headers(&["203.0.113.9"]);
+            h.append(name, HeaderValue::from_bytes(b"https\xff").unwrap());
+            let w = walk(proxy, &h, &trusted);
+            assert_eq!(
+                (w.client, w.host, w.scheme),
+                (left("172.29.4.2"), None, None),
+                "{name}"
+            );
+        }
     }
 
     fn forwarded(pairs: &[(&'static str, &str)]) -> HeaderMap {
