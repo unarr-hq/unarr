@@ -30,7 +30,7 @@
     "label": "tv",
     "notificationIds": []
   },
-  "recordedAt": "2026-12-29T10:22:09Z",
+  "recordedAt": "2026-12-29T11:02:16Z",
   "request": {
     "method": "GET",
     "path": "/api/v1/tag/detail/6"

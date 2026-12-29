@@ -6,109 +6,109 @@
       {
         "data": {
           "cached": "0",
-          "categories": "5000,5020,5040",
-          "elapsedTime": "56",
+          "categories": "2000,2010,2020",
+          "elapsedTime": "231",
           "host": "unarr",
           "limit": "100",
           "offset": "0",
           "query": "",
           "queryResults": "1",
           "queryType": "search",
-          "source": "Sonarr",
+          "source": "Radarr",
           "url": "http://indexer.invalid:8940"
         },
-        "date": "2026-11-29T10:30:47Z",
+        "date": "2026-11-29T11:29:20Z",
         "eventType": "indexerRss",
-        "id": 377089,
+        "id": 377114,
         "indexerId": 32,
         "successful": true
       },
       {
         "data": {
           "cached": "0",
-          "categories": "5000,5050,5040,5045",
-          "elapsedTime": "250",
+          "categories": "2000",
+          "elapsedTime": "427",
           "host": "unarr",
           "limit": "100",
           "offset": "0",
           "query": "",
           "queryResults": "50",
-          "queryType": "tvsearch",
-          "source": "Sonarr",
-          "url": "https://apibay.org/precompiled/data_top100_recent.json"
-        },
-        "date": "2026-11-29T10:30:47Z",
-        "eventType": "indexerRss",
-        "id": 377090,
-        "indexerId": 11,
-        "successful": true
-      },
-      {
-        "data": {
-          "cached": "0",
-          "categories": "5000",
-          "elapsedTime": "158",
-          "host": "unarr",
-          "limit": "100",
-          "offset": "0",
-          "query": "",
-          "queryResults": "50",
-          "queryType": "tvsearch",
-          "source": "Sonarr",
+          "queryType": "movie",
+          "source": "Radarr",
           "url": "https://kkickass.com/new/"
         },
-        "date": "2026-11-29T10:30:47Z",
+        "date": "2026-11-29T11:29:20Z",
         "eventType": "indexerRss",
-        "id": 377091,
+        "id": 377115,
         "indexerId": 17,
         "successful": true
       },
       {
         "data": {
           "cached": "0",
-          "categories": "5000,5050,5070",
-          "elapsedTime": "344",
+          "categories": "2000,2020,2040,2060,2030,2045",
+          "elapsedTime": "297",
+          "host": "unarr",
+          "limit": "100",
+          "offset": "0",
+          "query": "",
+          "queryResults": "50",
+          "queryType": "movie",
+          "source": "Radarr",
+          "url": "https://apibay.org/precompiled/data_top100_recent.json"
+        },
+        "date": "2026-11-29T11:29:20Z",
+        "eventType": "indexerRss",
+        "id": 377117,
+        "indexerId": 11,
+        "successful": true
+      },
+      {
+        "data": {
+          "cached": "0",
+          "categories": "2000",
+          "elapsedTime": "220",
           "host": "unarr",
           "limit": "100",
           "offset": "0",
           "query": "",
           "queryResults": "64",
-          "queryType": "tvsearch",
-          "source": "Sonarr",
+          "queryType": "movie",
+          "source": "Radarr",
           "url": "https://www.torrentdownload.info/"
         },
-        "date": "2026-11-29T10:30:47Z",
+        "date": "2026-11-29T11:29:20Z",
         "eventType": "indexerRss",
-        "id": 377092,
+        "id": 377116,
         "indexerId": 9,
         "successful": true
       },
       {
         "data": {
           "cached": "0",
-          "categories": "5000,5040,5050,5030,5045,5020,5070",
-          "elapsedTime": "353",
+          "categories": "2000,2040,2030,2045,2070,2010,2060,2020",
+          "elapsedTime": "608",
           "host": "unarr",
           "limit": "100",
           "offset": "0",
           "query": "",
-          "queryResults": "100",
-          "queryType": "search",
-          "source": "Sonarr",
-          "url": "https://www.usenet-crawler.com/api"
+          "queryResults": "51",
+          "queryType": "movie",
+          "source": "Radarr",
+          "url": "https://api.knaben.org/v1"
         },
-        "date": "2026-11-29T10:30:47Z",
+        "date": "2026-11-29T11:29:21Z",
         "eventType": "indexerRss",
-        "id": 377093,
-        "indexerId": 28,
+        "id": 377123,
+        "indexerId": 13,
         "successful": true
       }
     ],
     "sortDirection": "ascending",
     "sortKey": "date",
-    "totalRecords": 2527
+    "totalRecords": 2503
   },
-  "recordedAt": "2026-12-29T10:23:03Z",
+  "recordedAt": "2026-12-29T11:03:09Z",
   "request": {
     "method": "GET",
     "path": "/api/v1/history?page=1&pageSize=5&sortKey=date&sortDirection=ascending"

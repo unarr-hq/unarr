@@ -1,6 +1,6 @@
 {
   "body": null,
-  "recordedAt": "2026-12-29T10:21:58Z",
+  "recordedAt": "2026-12-29T11:02:06Z",
   "request": {
     "method": "GET",
     "path": "/api/v1/system/task/99"

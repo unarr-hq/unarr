@@ -17,7 +17,7 @@
       "name": "Search only"
     }
   ],
-  "recordedAt": "2026-12-29T10:32:40Z",
+  "recordedAt": "2026-12-29T11:12:36Z",
   "request": {
     "method": "GET",
     "path": "/api/v1/appprofile"

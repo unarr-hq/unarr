@@ -19236,7 +19236,7 @@
       "status": 200
     }
   ],
-  "recordedAt": "2026-12-29T10:29:54Z",
+  "recordedAt": "2026-12-29T11:09:50Z",
   "request": {
     "method": "GET",
     "path": "/mock/exchanges",

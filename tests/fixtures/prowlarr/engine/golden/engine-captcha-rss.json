@@ -1,6 +1,6 @@
 {
-  "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<error code=\"429\" description=\"Indexer is disabled till 12/29/2026 10:25:35 due to recent failures.\" />",
-  "recordedAt": "2026-12-29T10:24:35Z",
+  "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<error code=\"429\" description=\"Indexer is disabled till 12/29/2026 11:05:38 due to recent failures.\" />",
+  "recordedAt": "2026-12-29T11:04:38Z",
   "request": {
     "method": "GET",
     "path": "/105/api?t=search&apikey=0123456789abcdef0123456789abcdef"

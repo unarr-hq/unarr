@@ -1,6 +1,6 @@
 {
   "body": {
-    "added": "2026-12-29T10:32:54Z",
+    "added": "2026-12-29T11:12:47Z",
     "appProfileId": 1,
     "capabilities": {
       "bookSearchParams": [
@@ -827,7 +827,7 @@
     "supportsSearch": true,
     "tags": []
   },
-  "recordedAt": "2026-12-29T10:32:54Z",
+  "recordedAt": "2026-12-29T11:12:47Z",
   "request": {
     "body": "bodies/indexer-create-warning-forced.json",
     "method": "POST",

@@ -8,7 +8,7 @@
       "severity": "error"
     }
   ],
-  "recordedAt": "2026-12-29T10:32:53Z",
+  "recordedAt": "2026-12-29T11:12:46Z",
   "request": {
     "body": "bodies/indexer-create-native-invalid.json",
     "method": "POST",

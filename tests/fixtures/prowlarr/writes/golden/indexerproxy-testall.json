@@ -6,7 +6,7 @@
       "validationFailures": []
     }
   ],
-  "recordedAt": "2026-12-29T10:32:51Z",
+  "recordedAt": "2026-12-29T11:12:45Z",
   "request": {
     "method": "POST",
     "path": "/api/v1/indexerproxy/testall"

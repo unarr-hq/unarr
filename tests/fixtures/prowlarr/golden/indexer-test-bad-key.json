@@ -7,7 +7,7 @@
       "severity": "error"
     }
   ],
-  "recordedAt": "2026-12-29T10:22:44Z",
+  "recordedAt": "2026-12-29T11:02:50Z",
   "request": {
     "body": "bodies/indexer-test-bad-key.json",
     "method": "POST",

@@ -1,6 +1,6 @@
 {
   "body": [],
-  "recordedAt": "2026-12-29T10:22:39Z",
+  "recordedAt": "2026-12-29T11:02:46Z",
   "request": {
     "method": "GET",
     "path": "/api/v1/search?query=x&type=search&indexerIds=23&categories=8000"

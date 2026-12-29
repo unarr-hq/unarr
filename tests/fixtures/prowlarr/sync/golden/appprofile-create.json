@@ -7,7 +7,7 @@
     "minimumSeeders": 3,
     "name": "RSS only"
   },
-  "recordedAt": "2026-12-29T10:32:10Z",
+  "recordedAt": "2026-12-29T11:12:05Z",
   "request": {
     "body": "bodies/appprofile-create.json",
     "method": "POST",

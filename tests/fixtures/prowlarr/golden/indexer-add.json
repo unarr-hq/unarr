@@ -1,6 +1,6 @@
 {
   "body": {
-    "added": "2026-12-29T10:22:44Z",
+    "added": "2026-12-29T11:02:50Z",
     "appProfileId": 1,
     "capabilities": {
       "bookSearchParams": [],
@@ -270,7 +270,7 @@
       6
     ]
   },
-  "recordedAt": "2026-12-29T10:22:44Z",
+  "recordedAt": "2026-12-29T11:02:51Z",
   "request": {
     "body": "bodies/indexer-add.json",
     "method": "POST",

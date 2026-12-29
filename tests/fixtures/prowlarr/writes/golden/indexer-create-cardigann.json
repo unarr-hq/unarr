@@ -1,6 +1,6 @@
 {
   "body": {
-    "added": "2026-12-29T10:32:52Z",
+    "added": "2026-12-29T11:12:46Z",
     "appProfileId": 1,
     "capabilities": {
       "bookSearchParams": [
@@ -795,7 +795,7 @@
     "supportsSearch": true,
     "tags": []
   },
-  "recordedAt": "2026-12-29T10:32:52Z",
+  "recordedAt": "2026-12-29T11:12:46Z",
   "request": {
     "body": "bodies/indexer-create-cardigann.json",
     "method": "POST",
