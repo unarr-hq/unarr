@@ -394,7 +394,11 @@ pub fn copy_definitions(source_dir: &Path, target: &Path) -> anyhow::Result<usiz
             if dest.exists() {
                 continue;
             }
-            std::fs::copy(&path, &dest).with_context(|| format!("copying {}", path.display()))?;
+            // Under its name only once whole: a file there is not copied again.
+            let partial = dest.with_extension("yml.partial");
+            std::fs::copy(&path, &partial)
+                .and_then(|_| std::fs::rename(&partial, &dest))
+                .with_context(|| format!("copying {}", path.display()))?;
             copied += 1;
         }
     }

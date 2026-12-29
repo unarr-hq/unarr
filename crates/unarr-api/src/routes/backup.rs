@@ -120,7 +120,7 @@ pub async fn restore_upload(State(state): State<AppState>, mut form: Multipart) 
     let target = state.runtime().app_data.join(".restore-upload.zip");
     let written: anyhow::Result<()> = async {
         use tokio::io::AsyncWriteExt;
-        let mut out = tokio::fs::File::create(&target).await?;
+        let mut out = tokio::fs::File::from_std(backup::create_file(&state.backup_context(), &target)?);
         while let Some(chunk) = field.chunk().await? {
             out.write_all(&chunk).await?;
         }

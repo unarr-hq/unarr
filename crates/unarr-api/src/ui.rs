@@ -496,7 +496,7 @@ pub async fn login(
         | unarr_core::Personality::Prowlarr => form.remember_me == "on",
     };
     let secure = over_https(&state, remote, &headers);
-    let cookie = issue_cookie(&state, &user.identifier, persistent, secure);
+    let cookie = issue_cookie(&state, &user, persistent, secure);
     // Only a local path: not another host (`//host`), no backslash, which
     // browsers read as a slash (`/\host`), and no control character, which
     // browsers strip (`/<tab>/host` would become `//host`).
@@ -644,6 +644,12 @@ fn signing_key(state: &AppState) -> Vec<u8> {
     Sha256::digest([b"unarr-cookie:".as_slice(), state.session_secret()].concat()).to_vec()
 }
 
+/// The signature of a session of `user`: it covers the stored password, so
+/// a new password ends the sessions there are.
+fn sign_session(state: &AppState, payload: &str, user: &User) -> String {
+    sign(&signing_key(state), &format!("{payload}|{}", user.password))
+}
+
 fn sign(key: &[u8], payload: &str) -> String {
     use hmac::{Hmac, KeyInit, Mac};
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("hmac accepts any key length");
@@ -657,7 +663,7 @@ const SESSION_SECONDS: i64 = 7 * 86_400;
 
 /// A valid session, as its cookie says.
 struct Session {
-    identifier: String,
+    user: User,
     /// "Remember Me": the cookie outlives the browser.
     persistent: bool,
     expires: i64,
@@ -673,14 +679,14 @@ fn cookie_path(state: &AppState) -> String {
     }
 }
 
-/// The session cookie for `identifier`, good for seven days from now.
+/// The session cookie for `user`, good for seven days from now.
 /// Without "Remember Me" it carries no lifetime and goes with the browser,
 /// though the session inside still ends after seven idle days. `secure`
 /// when the request came over HTTPS (`CookieSecurePolicy.SameAsRequest`).
-fn issue_cookie(state: &AppState, identifier: &str, persistent: bool, secure: bool) -> String {
+fn issue_cookie(state: &AppState, user: &User, persistent: bool, secure: bool) -> String {
     let expires = state.now().timestamp() + SESSION_SECONDS;
-    let payload = format!("{identifier}|{}|{expires}", u8::from(persistent));
-    let token = format!("{payload}|{}", sign(&signing_key(state), &payload));
+    let payload = format!("{}|{}|{expires}", user.identifier, u8::from(persistent));
+    let token = format!("{payload}|{}", sign_session(state, &payload, user));
     let mut cookie = format!(
         "{}={}; Path={}; HttpOnly; SameSite=Lax",
         cookie_name(state),
@@ -697,8 +703,9 @@ fn issue_cookie(state: &AppState, identifier: &str, persistent: bool, secure: bo
 }
 
 /// The session the request's cookie holds, when it is signed by this
-/// installation and not expired.
-fn session(state: &AppState, headers: &HeaderMap) -> Option<Session> {
+/// installation for a user it has, with the password they have now, and
+/// not expired.
+async fn session(state: &AppState, headers: &HeaderMap) -> Option<Session> {
     let name = cookie_name(state);
     let cookies = headers.get(header::COOKIE).and_then(|v| v.to_str().ok())?;
     let token = cookies
@@ -706,17 +713,23 @@ fn session(state: &AppState, headers: &HeaderMap) -> Option<Session> {
         .map(str::trim)
         .find_map(|c| c.strip_prefix(&format!("{name}=")))?;
     let (payload, signature) = token.rsplit_once('|')?;
-    if !key_matches(&sign(&signing_key(state), payload), signature) {
-        return None;
-    }
     let (rest, expires) = payload.rsplit_once('|')?;
     let expires: i64 = expires.parse().ok()?;
     if expires <= state.now().timestamp() {
         return None;
     }
     let (identifier, persistent) = rest.rsplit_once('|')?;
+    let users = state
+        .db()
+        .call(|conn| store::providers::list_users(conn))
+        .await
+        .ok()?;
+    let user = users.into_iter().find(|u| u.identifier == identifier)?;
+    if !key_matches(&sign_session(state, payload, &user), signature) {
+        return None;
+    }
     Some(Session {
-        identifier: identifier.to_string(),
+        user,
         persistent: persistent == "1",
         expires,
     })
@@ -880,18 +893,13 @@ pub async fn require_ui_auth(State(state): State<AppState>, request: Request, ne
     }
     let mut renewed = None;
     let session_ok = match host.authentication_method {
-        AuthenticationMethod::Forms => match session(&state, headers) {
+        AuthenticationMethod::Forms => match session(&state, headers).await {
             Some(session) => {
                 // `SlidingExpiration`: past half its life, the session
                 // starts a new one.
                 if session.expires - state.now().timestamp() < SESSION_SECONDS / 2 {
                     let secure = over_https(&state, remote, headers);
-                    renewed = Some(issue_cookie(
-                        &state,
-                        &session.identifier,
-                        session.persistent,
-                        secure,
-                    ));
+                    renewed = Some(issue_cookie(&state, &session.user, session.persistent, secure));
                 }
                 true
             }
@@ -917,6 +925,7 @@ pub async fn require_ui_auth(State(state): State<AppState>, request: Request, ne
         let mut response = next.run(request).await;
         if let Some(cookie) = renewed.and_then(|c| HeaderValue::from_str(&c).ok()) {
             response.headers_mut().append(header::SET_COOKIE, cookie);
+            crate::http::signed_in_or_out(&mut response);
         }
         return response;
     }

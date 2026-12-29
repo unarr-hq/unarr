@@ -31,6 +31,7 @@ pub mod relay;
 pub mod resources;
 pub mod routes;
 pub mod schemas;
+pub mod server;
 pub mod state;
 pub mod ui;
 

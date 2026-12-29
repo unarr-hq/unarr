@@ -13,6 +13,27 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 **Fixed**
 
+- Sonarr, Radarr, Lidarr and Prowlarr: a backup made by a newer version of
+  Unarr is refused, with a message that says so. If a restored database does
+  not open, the previous one comes back by itself.
+- Sonarr, Radarr, Lidarr and Prowlarr: after a failed write, for example with
+  the disk full, the log file goes on by itself within 30 seconds.
+- Sonarr, Radarr, Lidarr and Prowlarr: a new password ends the sessions that
+  are open, and so does the restore of a backup. After this update you log in
+  once more. *Differs* from the originals, where they last until they expire.
+- Sonarr, Radarr, Lidarr and Prowlarr: a connection that sends no complete
+  request within 30 seconds is closed, similar to the originals.
+- Sonarr, Radarr, Lidarr and Prowlarr: in the log files, the lines of a message
+  after the first are indented. *Differs* from the originals, which write them
+  as they are.
+- Sonarr, Radarr, Lidarr and Prowlarr: an answer that renews your session is
+  not kept by the browser, as in the originals.
+- Sonarr, Radarr, Lidarr and Prowlarr: backups and restored files follow the
+  permissions of your `config.xml` and database.
+- Sonarr, Radarr and Lidarr: the group named in the settings is looked up for
+  one file at a time.
+- Prowlarr: an import whose custom definitions cannot be copied is tried again
+  at the next start, instead of going on without them.
 - Lidarr: with a metadata server of your own, set through the API, a refresh
   no longer removes the artists and albums without files that the server does
   not find: a wrong address made it remove them all. The log names them.

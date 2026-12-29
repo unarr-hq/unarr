@@ -1368,7 +1368,11 @@ been 20 MB since 20 November 2026 (section 21.11).
   and the password; the API key it carries is ignored, as the originals
   ignore it (recorded), and changes only with `ResetApiKey`. Sessions
   last seven days from their last use and are signed with a random key
-  kept in the database, not one derived from the API key.
+  kept in the database, not one derived from the API key. A backup does not
+  hold the key, as the originals' (a file of its own) is not in theirs: a
+  restore makes a new one, and everyone logs in again. A new password ends
+  the sessions opened with the previous one, since the signature covers the
+  stored hash; the originals keep theirs until they expire.
 - **A database started from nothing gets the originals' defaults.** At
   every start, as the originals do: a quality definition for every
   quality, the six quality profiles of a new installation when there is
@@ -1480,7 +1484,11 @@ been 20 MB since 20 November 2026 (section 21.11).
   backup or an uploaded zip, is staged under `<data>/restore` and applied
   at the next start: an Unarr database is moved into place, an original
   Sonarr backup goes through the importer, and the previous files are set
-  aside as `*.before-restore` and put back if the import fails. A start cut
+  aside as `*.before-restore` and put back if the import fails or the
+  restored database does not open. A backup made by a newer Unarr, whose
+  database this one does not open, is refused when it is staged. The zip and
+  the staged files can be read by whoever can read both `config.xml` and the
+  database, and a restored file takes the mode of the one it replaces. A start cut
   short on the way is taken up by the next: empty marks in the `restore`
   folder say whether the files are being set aside, are aside, or are being
   put back, and the folder leaves in one rename at the end. The
@@ -1503,7 +1511,11 @@ been 20 MB since 20 November 2026 (section 21.11).
   path where the original's is `/api/v1//<name>`. Lines are not passed
   through the originals' `CleanseLogMessage`: Unarr keeps secrets out of
   what it logs in the first place (section 12). `system/routes` is not
-  implemented, the UI does not ask for it.
+  implemented, the UI does not ask for it. In the files the lines of a
+  message or an error after the first are indented by three spaces, as the
+  originals' stacks are, and other control characters are spaces: a line
+  that starts with a date is a record's first. The originals write the text
+  as it is. A file that cannot be written is tried again after 30 seconds.
 - **A resized cover that was not made is the full cover**
   (`MediaCoverMapper.MapPath`): `/MediaCover/<id>/poster-1000.jpg`, which
   the series page asks for on a screen with a pixel ratio of two, is
@@ -2475,8 +2487,8 @@ accepted, or its loss ends the process on purpose.
 | Command workers (three per personality) | `Runtime::start` | **Start again** (`panics::supervised`), after one second. A command's own panic never reaches them |
 | Scheduler tick, which is also the eviction timer of the compiled patterns and the allocator trim | `Runtime::scheduler_loop` | **Starts again**; the tick that panicked is skipped, the next comes thirty seconds later |
 | Memory release timer of a personality without commands | `unarrd::serve` | **Starts again** |
-| HTTP server (the accept loop) | `unarrd::serve` | **Not started again**, and no way for it to end is known: the loop holds none of Unarr's code, every request runs in its connection's task, and axum (0.8) retries a failed accept itself and never returns. Should it panic all the same, the panic is logged (`panics::spawn_logged`) and that personality accepts no connection until the restart |
-| A connection, and the requests on it | axum, one task each | Lost with its connection, if the panic is outside both catch layers (hyper itself); the client connects again |
+| HTTP server (the accept loop) | `unarrd::serve` | **Not started again**, and no way for it to end is known: the loop (`unarr_api::server`) only accepts, every request runs in its connection's task, and axum's accept (0.8) tries again by itself after an error. Should it panic all the same, the panic is logged (`panics::spawn_logged`) and that personality accepts no connection until the restart |
+| A connection, and the requests on it | `unarr_api::server`, one task each | Lost with its connection, if the panic is outside both catch layers (hyper itself); the client connects again |
 | Relay of the runtime's events to the hub | `AppState::start_runtime` | **Goes on**: the event that panicked is not sent, the next is |
 | Radarr's movie relay | `routes::radarr::movies::relay_movie_events` | **Goes on**, the same way, with its context read again |
 | The download monitor | a scheduled command (`RefreshMonitoredDownloads`, `ProcessMonitoredDownloads`) | A command like the others: failed, and run again at its next turn |
@@ -3567,12 +3579,19 @@ could not settle it. What changed, and what was decided on the way:
   while starting, the cache headers, the action (`api/lib.rs`). The request
   log sits after the host filter and before the path rewrite, as
   `LoggingMiddleware` sits after `UseHostFiltering`.
+- **The limits of a connection.** The head of a request has 30 seconds to
+  arrive (`unarr_api::server`), as Kestrel's `RequestHeadersTimeout`; the
+  connection is then closed, without Kestrel's 408. The same 30 seconds hold
+  for a connection kept open between two requests, where Kestrel waits 130.
+  Uploads, answers and SignalR's WebSockets have no such limit, and TCP
+  keepalive finds the clients that are gone.
 - **Static files are kept a year.** `CacheableSpecification` is applied as
   written (`http::cacheable`): every answer outside the API is
   `max-age=31536000, public` with `Last-Modified`, except the bootstrap,
   `index.js`, SignalR, the feed and the log files; under the API only the
   covers, and anything asked with `?h=`. An action that sets its own
-  headers keeps them: pages (`no-cache, no-store`), a sign-in or sign-out
+  headers keeps them: pages (`no-cache, no-store`), a sign-in or sign-out,
+  or any answer that renews the session
   (the cookie handler's `no-cache,no-store` and an `Expires` of 1970) and
   the exception handler's answers. `Last-Modified` is the build time of the
   release Unarr emulates (`compat::emulated_build_time`), as the originals

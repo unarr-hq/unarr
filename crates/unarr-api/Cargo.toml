@@ -37,11 +37,16 @@ hmac = "0.13"
 pbkdf2 = { version = "0.13", features = ["hmac"] }
 base64 = "0.22"
 futures-util = "0.3"
+# The HTTP server's limits (`server`), which axum does not let one set; all
+# four are what axum and tokio are built on.
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+socket2 = { version = "0.6", features = ["all"] }
+tower = { version = "0.5", features = ["util"] }
 
 [dev-dependencies]
 # The progress handler counts the database's work in a test (issue #143).
 rusqlite = { workspace = true, features = ["hooks"] }
 unarr-mock.workspace = true
-tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 tokio-tungstenite = "0.30"
