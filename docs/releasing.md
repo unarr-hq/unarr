@@ -39,11 +39,15 @@ not before 7 January 2027.
 
 The workflow is `.github/workflows/ci.yml`, the same as for `main`:
 
-1. `check`: first the tag itself, whose version must be the one in
+1. `tested`: first the tag itself, whose version must be the one in
    `Cargo.toml` and have an entry in `CHANGELOG.md`, or nothing is built and
-   nothing published; then `make check`, `make panic-test` and
-   `make armv7-smoke` (the armv7 build under `qemu-arm`). Beside it,
-   `deny`: `make deny`.
+   nothing published. Then whether the commit's run on `main` is green: if
+   it is, `check` and `builds` are left out, and the tag is out in minutes.
+   `main` leaves them out too after a merge, when the pull request's branch
+   held all of `main` and its run is green. In doubt, everything runs.
+   `check` is `make check`; `builds`, beside it, `make ui-smoke`,
+   `make panic-test`, the musl build and `make armv7-smoke` (the armv7 build
+   under `qemu-arm`); `deny`, always, `make deny`.
 2. `image`: the image for linux/amd64 and linux/arm64, each built natively,
    and linux/arm/v7, cross-compiled on amd64 with zig (no runner runs
    32-bit ARM), with the OCI labels (source, licence, version, revision).

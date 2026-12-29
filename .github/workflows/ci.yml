@@ -45,10 +45,18 @@ env:
   IMAGE: ghcr.io/unarr-hq/unarr
 
 jobs:
-  check:
+  # Whether these very files have passed already: `check` and `builds` are
+  # then left out. A tag's commit has, when its run on `main` is green. So
+  # has a merge into `main`, when the pull request's branch held all of
+  # `main` and its run is green: that run tested this same tree. In doubt
+  # (no such run, one not over, no answer) everything runs.
+  tested:
     runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read }
+    outputs: { tested: "${{ steps.look.outputs.tested }}" }
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 2 }
       # A tag is a release: its version must be Cargo.toml's and have an
       # entry in CHANGELOG.md, or nothing is built and nothing published.
       - name: The tag's version
@@ -57,38 +65,55 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           grep -qx "version = \"$version\"" Cargo.toml || { echo "Cargo.toml is not at $version"; exit 1; }
           python3 -I scripts/release-notes.py "$version" --check
+      - name: A green run of the same files
+        id: look
+        if: github.event_name == 'push'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          green() { # commit, event
+            n=$(gh api "$api/actions/workflows/ci.yml/runs?head_sha=$1&event=$2&status=success&per_page=1" --jq .total_count) || n=0
+            [ "$n" -gt 0 ]
+          }
+          tested=false
+          head=$(git rev-parse HEAD)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            if green "$head" push; then tested=true; fi
+          elif branch=$(git rev-parse --verify --quiet 'HEAD^2'); then
+            behind=$(gh api "$api/compare/$(git rev-parse 'HEAD^1')...$branch" --jq .behind_by) || behind=
+            if [ "$behind" = 0 ] && git diff --quiet "$branch" HEAD && green "$branch" pull_request; then tested=true; fi
+          fi
+          echo "tested=$tested" | tee -a "$GITHUB_OUTPUT"
+
+  check:
+    needs: tested
+    if: needs.tested.outputs.tested != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with: { components: "rustfmt, clippy" }
       - uses: Swatinem/rust-cache@v2
-      # The embedded web UIs come from the pinned Sonarr, Radarr and Prowlarr
-      # releases, and Prowlarr's definitions from their pinned copy; the tests
-      # need them (login pages, HTML goldens, Prowlarr's indexers). Cache the tarballs
-      # between runs, each keyed by its pin and the script that fetches it.
-      - uses: actions/cache@v4
-        with:
-          path: .cache/sonarr/*.tar.gz
-          key: sonarr-release-${{ hashFiles('scripts/sonarr-fixture.sh', 'upstream/sonarr.pin') }}
-      - uses: actions/cache@v4
-        with:
-          path: .cache/radarr/*.tar.gz
-          key: radarr-release-${{ hashFiles('scripts/radarr-fixture.sh', 'upstream/radarr.pin') }}
-      - uses: actions/cache@v4
-        with:
-          path: |
-            .cache/prowlarr/*.tar.gz
-            .cache/prowlarr/Indexers
-          key: prowlarr-release-${{ hashFiles('scripts/prowlarr-fixture.sh', 'upstream/prowlarr.pin', 'upstream/prowlarr-definitions.pin') }}
-      - uses: actions/cache@v4
-        with:
-          path: .cache/lidarr/*.tar.gz
-          key: lidarr-release-${{ hashFiles('scripts/lidarr-fixture.sh', 'upstream/lidarr.pin') }}
-      - run: make ui
+      # The tests need them: login pages, HTML goldens, Prowlarr's indexers.
+      - uses: ./.github/actions/uis
       # The Radarr goldens' FreeSpace rule needs ~9 GB free on /, more than
       # the runner has left after the build: drop toolchains nothing here uses.
       - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
       - run: make check
-      # Every page of both embedded UIs in a headless browser, over the
-      # unarrd make check built (scripts/ui-smoke.py). The runner's Google
+
+  # Beside `check`, for the time: what is tried on a running unarrd, and the
+  # builds that are not the tests'.
+  builds:
+    needs: tested
+    if: needs.tested.outputs.tested != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/uis
+      # Every page of the embedded UIs in a headless browser, over an
+      # unarrd it builds (scripts/ui-smoke.py). The runner's Google
       # Chrome: only the Python package is downloaded, no browser.
       - run: make ui-smoke
         env: { UI_SMOKE_CHANNEL: chrome }
@@ -109,7 +134,7 @@ jobs:
       # code that no other build compiles: only the image job, after a
       # merge. Built here too, and started: a settings string jemalloc does
       # not take is no compile error, only a line on stderr and its defaults.
-      # Without debug information: half the disk, at the end of a job short of it.
+      # Without debug information: half the disk, in a job short of it.
       - name: The musl build, with jemalloc
         env: { CARGO_PROFILE_DEV_DEBUG: "0" }
         run: |
@@ -144,8 +169,11 @@ jobs:
   # an hour: amd64 and arm64 natively, armv7 cross-compiled on amd64 with
   # zig (Dockerfile), since no runner runs 32-bit ARM.
   image:
-    needs: check
-    if: github.event_name == 'push'
+    needs: [tested, check, builds]
+    # Said in full: the implicit success() is false when `check` is left out.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && needs.tested.result == 'success'
+      && (needs.tested.outputs.tested == 'true' || (needs.check.result == 'success' && needs.builds.result == 'success')) }}
     strategy:
       matrix:
         include:
@@ -157,25 +185,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # The UIs are part of the build context: the image embeds the four.
-      - uses: actions/cache@v4
-        with:
-          path: .cache/sonarr/*.tar.gz
-          key: sonarr-release-${{ hashFiles('scripts/sonarr-fixture.sh', 'upstream/sonarr.pin') }}
-      - uses: actions/cache@v4
-        with:
-          path: .cache/radarr/*.tar.gz
-          key: radarr-release-${{ hashFiles('scripts/radarr-fixture.sh', 'upstream/radarr.pin') }}
-      - uses: actions/cache@v4
-        with:
-          path: |
-            .cache/prowlarr/*.tar.gz
-            .cache/prowlarr/Indexers
-          key: prowlarr-release-${{ hashFiles('scripts/prowlarr-fixture.sh', 'upstream/prowlarr.pin', 'upstream/prowlarr-definitions.pin') }}
-      - uses: actions/cache@v4
-        with:
-          path: .cache/lidarr/*.tar.gz
-          key: lidarr-release-${{ hashFiles('scripts/lidarr-fixture.sh', 'upstream/lidarr.pin') }}
-      - run: make ui
+      - uses: ./.github/actions/uis
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
@@ -289,7 +299,8 @@ jobs:
   # CHANGELOG.md entry as its notes.
   release:
     needs: [manifest, deny]
-    if: github.ref_type == 'tag'
+    # Said in full, as in `image`.
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.manifest.result == 'success' && needs.deny.result == 'success' }}
     runs-on: ubuntu-latest
     permissions: { contents: write, packages: read }
     steps:
