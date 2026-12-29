@@ -19,11 +19,6 @@ use crate::validation::ValidationFailure;
 
 const KIND: ProviderKind = ProviderKind::DownloadClient;
 
-/// `DownloadClientStatusService.MaximumEscalationLevel`: an hour at most.
-pub const MAXIMUM_ESCALATION_LEVEL: i64 = 5;
-/// `MinimumTimeSinceInitialFailure` before the health check reports it.
-pub const MINIMUM_TIME_SINCE_INITIAL_FAILURE: Duration = Duration::minutes(5);
-
 /// `DownloadClientUnavailableException`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadClientUnavailable(pub String);

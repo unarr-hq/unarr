@@ -8,10 +8,11 @@
 #            x86_64 release's under qemu, and requires the pinned SHA-256
 #   publish  on request only (workflow_dispatch): the same, then each
 #            binary and its .sha256 as assets of the release
-#            `fpcalc-<version>`, created if missing (its title and notes
-#            set again if not); an asset already there is replaced
-#            (--clobber), and the pin check makes the new bytes the
-#            pinned ones
+#            `fpcalc-<version>`, created if missing, as a draft until its
+#            files are there (its title and notes set again if not); an
+#            asset already there is replaced (--clobber), and the pin check
+#            makes the new bytes the pinned ones. Never the repository's
+#            latest release: that is Unarr's own
 #
 # Kept apart from ci.yml: it needs no Rust and runs for minutes, on the
 # recipe's changes only. Nothing of Unarr's image changes: fpcalc stays
@@ -90,6 +91,7 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release edit "$tag" --title "$title" --notes "$notes"
           else
-            gh release create "$tag" --target "$GITHUB_SHA" --title "$title" --notes "$notes"
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes "$notes"
           fi
           gh release upload "$tag" "${assets[@]}" --clobber
+          gh release edit "$tag" --draft=false --latest=false

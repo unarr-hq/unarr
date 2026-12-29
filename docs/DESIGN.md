@@ -1116,7 +1116,7 @@ been 20 MB since 20 November 2026 (section 21.11).
     inside the text, ignoring ASCII case.
   - Removed: `IndexerClient::download`, `store::pending::delete_by_series`
     and `added_at`, `CommandQueue::set_result`, the weaker magnet parser in
-    `rss` and the second `remove_file_extension`. `scheduler::refresh_intervals`
+    `rss` and the second `remove_file_extension`. `scheduler::refresh_intervals_for`
     had no caller because the hook was missing, not because it was dead: it
     runs on every scheduler tick now, so a changed interval setting applies
     within thirty seconds. `torrent::summary` and `magnet_display_name` stay

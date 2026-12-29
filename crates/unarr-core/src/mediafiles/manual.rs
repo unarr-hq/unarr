@@ -5,7 +5,6 @@
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use super::aggregate;
 use super::approve;
@@ -907,11 +906,6 @@ fn untracked_downloads_completed(
             )))
         })
         .collect()
-}
-
-/// A connection-level helper for the API: the series a manual import names.
-pub fn series_exists(conn: &Connection, id: i64) -> anyhow::Result<bool> {
-    Ok(store::series::get(conn, id)?.is_some())
 }
 
 #[cfg(test)]

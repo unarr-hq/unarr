@@ -20,7 +20,6 @@ and every decision, [releasing.md](releasing.md) how a version is cut,
     make bazarr        # replay Bazarr's requests against a running unarrd (bazarr-radarr for movies)
     make anonymize     # anonymised copy of a backup zip or config dir (FROM=..., APP=sonarr|radarr|prowlarr, OUT=...)
     make docker        # build ghcr.io/unarr-hq/unarr:dev locally
-    make check-name    # name availability across registries (NAME=...)
 
 ## The web UIs
 

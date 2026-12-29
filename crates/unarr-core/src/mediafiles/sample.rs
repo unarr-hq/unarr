@@ -99,13 +99,6 @@ pub fn is_sample(local: &LocalEpisode) -> DetectSampleResult {
     by_runtime(&local.path, info.run_time_seconds(), runtime)
 }
 
-/// `is_sample` with a probe result standing in for the file's.
-pub fn is_sample_with(local: &LocalEpisode, info: Option<&MediaInfo>) -> DetectSampleResult {
-    let mut copy = local.clone();
-    copy.media_info = info.cloned();
-    is_sample(&copy)
-}
-
 /// `IsSample(series, path, isSpecial)` with the probe already taken.
 pub fn is_sample_probe(
     series: &Series,

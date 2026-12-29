@@ -567,12 +567,6 @@ pub fn set_monitored(conn: &Connection, ids: &[i64], monitored: bool) -> anyhow:
     Ok(())
 }
 
-/// Every file of the library with its series' path, for the checks that
-/// look at the disk.
-pub fn list_all_files(conn: &Connection) -> anyhow::Result<Vec<EpisodeFile>> {
-    query_files(conn, "SELECT * FROM episode_files ORDER BY series_id, id", &[])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

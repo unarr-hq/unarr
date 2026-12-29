@@ -110,11 +110,9 @@ jobs:
 
   # The originals run here. No permission (the repository is public: the
   # checkout needs none), no secret, no credential left in git, caches read
-  # and never saved. And they run as a user of their own that cannot become
-  # root (scripts/run-unprivileged.sh): the runner's user is root in all but
-  # name, and could read the runtime token from the runner's process, with
-  # which a cache entry in main's scope can be written (ci.yml builds the
-  # image from such caches). The steps that need root come before.
+  # and never saved. The branch is built, and the originals run, as a user
+  # of their own that cannot become root (scripts/run-unprivileged.sh). The
+  # steps that need root come before.
   run:
     needs: plan
     runs-on: ubuntu-latest
@@ -156,26 +154,31 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
-      # The web UIs and the originals out of the tarballs (nothing runs
-      # them yet); unarrd built from the branch, outside its tree.
-      - run: make -C work ui
-      - run: make -C work build
-        env: { CARGO_TARGET_DIR: "${{ runner.temp }}/target" }
       # Everything that needs root, before the user of its own runs
-      # anything: that user, a copy of the two trees and unarrd for it, the
-      # fixtures' root folders with their marker, the runner's home closed.
+      # anything: that user, a copy of the two trees and of the toolchain
+      # for it, the fixtures' root folders with their marker, the runner's
+      # home closed.
       - name: A user of its own, and its folders
         run: |
           sudo useradd --system --create-home --user-group --shell /usr/sbin/nologin unarr-checks
           sudo install -d /srv/checks /srv/checks/out
           sudo cp -a trusted work /srv/checks/
-          sudo install -D -m 755 "$RUNNER_TEMP/target/release/unarrd" /srv/checks/work/target/release/unarrd
+          sudo cp -a "$HOME/.rustup" "$HOME/.cargo" /home/unarr-checks/
           for d in /movies /tv /music /downloads; do sudo mkdir -p "$d"; sudo touch "$d/.unarr-fixture"; done
-          sudo chown -R unarr-checks: /srv/checks /movies /tv /music /downloads
+          sudo chown -R unarr-checks: /srv/checks /home/unarr-checks /movies /tv /music /downloads
           sudo chmod 700 "$HOME"
-      # scripts/run-unprivileged.sh (main's): that user, no_new_privs, a
-      # clean environment, every process of it killed at the end. With the
-      # network only to fetch what the checks need (Recyclarr and
+      # scripts/run-unprivileged.sh (main's, from the runner's own checkout):
+      # that user, no_new_privs, a clean environment, every process of it
+      # killed at the end. With the network: the web UIs and the originals
+      # out of the tarballs (nothing runs them yet), unarrd built from the
+      # branch.
+      - name: The branch's web UIs and unarrd, with the network
+        working-directory: /srv/checks
+        run: |
+          # shellcheck disable=SC2016 # $HOME is that user's
+          sudo "$GITHUB_WORKSPACE/trusted/scripts/run-unprivileged.sh" --network unarr-checks \
+            sh -c 'PATH="$HOME/.cargo/bin:$PATH"; export PATH; make -C work ui && make -C work build'
+      # With the network only to fetch what the checks need (Recyclarr and
       # TRaSH-Guides, main and the tarball of its pin), nothing of which runs.
       - name: What the checks need, with the network
         working-directory: /srv/checks
@@ -183,7 +186,7 @@ jobs:
           CHECK_APP: ${{ needs.plan.outputs.app }}
           CHECKS: ${{ needs.plan.outputs.checks }}
         run: |
-          sudo trusted/scripts/run-unprivileged.sh --network unarr-checks \
+          sudo "$GITHUB_WORKSPACE/trusted/scripts/run-unprivileged.sh" --network unarr-checks \
             env WORK=/srv/checks/work CHECK_APP="$CHECK_APP" CHECKS="$CHECKS" CHECKS_OUT=/srv/checks/out \
             make -s -C /srv/checks/trusted upstream-checks-prepare
       # The originals, Recyclarr and the replays: no network but the loopback.
@@ -193,18 +196,13 @@ jobs:
           CHECK_APP: ${{ needs.plan.outputs.app }}
           CHECKS: ${{ needs.plan.outputs.checks }}
         run: |
-          sudo trusted/scripts/run-unprivileged.sh unarr-checks \
+          sudo "$GITHUB_WORKSPACE/trusted/scripts/run-unprivileged.sh" unarr-checks \
             env WORK=/srv/checks/work CHECK_APP="$CHECK_APP" CHECKS="$CHECKS" CHECKS_OUT=/srv/checks/out \
             make -s -C /srv/checks/trusted upstream-checks-run
-      # Its results, without what is not a plain file or folder (a link
-      # could name a file of the runner): apply checks them again.
+      # Its results' plain files: apply checks them again.
       - name: The results
         if: always()
-        run: |
-          mkdir -p "$RUNNER_TEMP/checks"
-          sudo cp -R --no-dereference /srv/checks/out/. "$RUNNER_TEMP/checks/"
-          sudo find "$RUNNER_TEMP/checks" -mindepth 1 ! -type f ! -type d -delete
-          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/checks"
+        run: sudo "$GITHUB_WORKSPACE/trusted/scripts/copy-plain-files.sh" /srv/checks/out "$RUNNER_TEMP/checks"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ needs.plan.outputs.artifact }}

@@ -12,18 +12,20 @@ ready to drop into `tests/fixtures/sonarr/` or `tests/fixtures/radarr/`.
 
 What is removed or replaced, keeping every shape the API exposes:
 
-- config.xml: new API key (random, or `--api-key`), SSL certificate path and
-  password blanked, allowed hosts and trusted networks reset,
-  Postgres credentials removed (if present), instance name kept unless
-  `--instance-name` is given.
+- config.xml: new API key (random, or `--api-key`), SSL certificate paths and
+  password blanked, bind address, allowed hosts and trusted networks reset,
+  the settings of PostgreSQL, OIDC and syslog and a legacy user removed (if
+  present), instance name kept unless `--instance-name` is given. An element
+  with a value that `CONFIG_XML_KEPT` and `CONFIG_XML_REPLACED` do not name
+  is refused.
 - Users: replaced by one forms-auth user `unarr` / `fixture`, so the copy can
   be logged into without the real password hash.
 - Config: the Rijndael and HMAC passphrases and salts and the Plex client
-  identifier regenerated; paths rewritten like everything else.
+  identifier regenerated; paths rewritten like everything else; any other
+  string replaced unless its key is in `SAFE_CONFIG`.
 - Indexers, DownloadClients, Notifications, ImportLists, Metadata: `Name`
-  replaced by the implementation, `Settings` JSON walked and every credential,
-  URL, host, e-mail, token, chat/device/user identifier replaced by a
-  placeholder of the same type.
+  replaced by the implementation, `Settings` JSON walked and every string
+  replaced unless its key is in `ARR_SAFE_STRINGS`.
 - History, DownloadHistory, Blocklist, PendingReleases: download URLs, info
   URLs, indexer and download client names, failure messages redacted; release
   GUIDs, torrent hashes and download client ids replaced by stable pseudonyms
@@ -40,13 +42,13 @@ What is removed or replaced, keeping every shape the API exposes:
   default: they are public and the parser needs them. `--scrub-releases` blanks
   them.
 
-Prowlarr (`--app prowlarr`) is anonymised by an allowlist instead
+Prowlarr (`--app prowlarr`) has an allowlist of its own
 (docs/phase-5-prowlarr.md, decision 3): a definition may give a setting any
 name, so every string of a provider's settings is replaced unless its key is
 known to be harmless (`ProwlarrAnonymizer`), and the refusal below still
 applies.
 
-Lidarr (`--app lidarr`) is anonymised by an allowlist too (decision 11 of
+Lidarr (`--app lidarr`) is anonymised by allowlists too (decision 11 of
 docs/phase-6-lidarr.md): provider settings, the Config table and History's
 Data keep only what `LidarrAnonymizer` names; the artists, albums and tracks
 are public MusicBrainz data and kept, their paths under `/music`.
@@ -54,7 +56,7 @@ are public MusicBrainz data and kept, their paths under `/music`.
 them, for the fixture of the tree (the whole backup is far above GitHub's
 limit and lives only under `.cache`).
 
-Before writing, the script re-reads the whole output database and fails if any
+Before writing, the script re-reads the whole output, database and config.xml, and fails if any
 original secret, path prefix, user name or API key is still present.
 """
 
@@ -64,6 +66,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import html
 import json
 import os
 import re
@@ -74,8 +77,10 @@ import sys
 import tempfile
 import urllib.parse
 import uuid
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from xml.sax.saxutils import escape
 
 
 def _stand_in_key() -> bytes:
@@ -98,33 +103,52 @@ def stand_in_digest(value: str) -> str:
 PROVIDER_TABLES = ["Indexers", "DownloadClients", "Notifications", "ImportLists", "Metadata"]
 STATUS_TABLES = ["IndexerStatus", "DownloadClientStatus", "ImportListStatus", "NotificationStatus"]
 
-# Settings keys whose string values are replaced. Matched case-insensitively
-# against the key name; drawn from the FieldDefinition privacy levels in the
-# Sonarr source plus the fields that hold addresses and identifiers.
-SECRET_KEY = re.compile(
-    r"(token|key|secret|pass|user|login|auth|chat|device|channel|room|recipient|"
-    r"account|email|mail|^to$|^from$|^cc$|^bcc$|address|host|url|server|webhook|"
-    r"phone|number|^id$|.id$|ids$|path$|folder$|dir$|^topic$|^sender|author|avatar)",
-    re.IGNORECASE,
-)
-# Keys that are plain configuration and must survive even if they match above.
-SAFE_KEY = re.compile(
-    r"^(port|useSsl|apiPath|categories|animeCategories|animeStandardFormatSearch|"
-    r"multiLanguages|failDownloads|tvCategory|tvDirectory|recentTvPriority|olderTvPriority|"
-    r"movieCategory|movieDirectory|recentMoviePriority|olderMoviePriority|"
-    r"movieMetadata|movieMetadataURL|movieMetadataLanguage|movieImages|useMovieNfo|"
-    r"addCollectionName|removeAccents|removeYear|requiredFlags|"
-    r"addPaused|initialState|sequentialOrder|firstAndLast|contentLayout|method|"
-    r"priority|retention|minimumSeeders|seedCriteria|seedRatio|seedTime|seasonPackSeedTime|"
-    r"rejectBlocklistedTorrentHashesWhileGrabbing|removeCompletedDownloads|"
-    r"removeFailedDownloads|headers|grabFields|importFields|includeHealthWarnings|"
-    r"seriesMetadata|seriesMetadataUrl|seriesMetadataEpisodeGuide|seriesImages|"
-    r"seasonImages|episodeMetadata|episodeImages|episodeMetadataUrl|"
-    r"episodeMetadataThumbnail|seriesMetadataEpisodeGuide|limit|requireTorrentFiles|"
-    r"updateLibrary|notifyOnPlay|mapFrom|mapTo|sound|expire|"
-    r"magnetFileExtension|isTorrent|readyForUpload|exclusive|urlBase|language)$",
-    re.IGNORECASE,
-)
+# Settings keys whose strings Sonarr and Radarr keep, read from the recorded
+# schemas (crates/unarr-api/schemas): configuration, not an account's or a
+# machine's. Every other string is replaced, one a new pin adds included.
+ARR_SAFE_STRINGS = {
+    "apiPath", "port", "minimumSeeders", "seedRatio", "seedTime", "seasonPackSeedTime",
+    "category", "tvCategory", "tvImportedCategory", "movieCategory", "movieImportedCategory",
+    "magnetFileExtension", "signIn", "authorizeNotification", "expires", "displayTime",
+    "retry", "expire", "ttl", "sound", "vibration", "limit", "rating", "years", "genres", "certification",
+    "minVoteAverage", "minVotes", "includeGenreIds", "excludeGenreIds",
+}
+# Config keys whose values are kept whatever they look like: enumerations
+# and formats of the settings pages. A key not listed keeps its value only
+# when it is a number, a boolean or a path (rewritten).
+SAFE_CONFIG = {
+    "allowfingerprinting", "writeaudiotags", "scrubaudiotags", "embedcoverart", "filedate",
+    "downloadpropersandrepacks", "rescanafterrefresh", "chmodfolder", "extrafileextensions",
+    "calendarweekcolumnheader", "shortdateformat", "longdateformat", "timeformat", "theme",
+    "proxytype", "certificatevalidation", "downloadclientworkingfolders", "updatemechanism", "branch",
+    "episodetitlerequired", "movieruntimeformat", "listsynclevel", "certificationcountry",
+}
+# Config keys replaced even when the value looks like a number or a path.
+SECRET_CONFIG = {"proxyhostname", "proxyusername", "proxypassword", "proxybypassfilter"}
+# Public services a notification posts to: their host is no one's (an
+# artist's links may name it), the rest of the URL is the user's secret.
+PUBLIC_SERVICES = {"discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com",
+                   "hooks.slack.com", "api.telegram.org", "api.pushover.net", "ntfy.sh", "plex.tv"}
+# Host names kept or not chased elsewhere: the applications' own, no one's device.
+CLIENT_HOSTS = {"localhost", "127.0.0.1", "::1", "sonarr", "radarr", "lidarr", "readarr", "prowlarr",
+                "unarr", "whisparr", "mylar", "lazylibrarian"}
+# The elements of config.xml that keep their value, and those that do not:
+# what each becomes (None: the element goes). Any other with a value is refused.
+CONFIG_XML_KEPT = {
+    "Port", "SslPort", "EnableSsl", "LaunchBrowser", "AuthenticationMethod", "AuthenticationRequired",
+    "Branch", "LogLevel", "ConsoleLogLevel", "ConsoleLogFormat", "LogSizeLimit", "LogRotate", "LogSql",
+    "LogDbEnabled", "FilterSentryEvents", "UrlBase", "InstanceName", "UpdateMechanism", "UpdateAutomatically",
+    "AnalyticsEnabled", "Theme", "TrustCgnatIpAddresses",
+}
+CONFIG_XML_REPLACED: dict[str, str | None] = {
+    "SslCertPath": "", "SslKeyPath": "", "SslCertPassword": "",
+    "BindAddress": "*", "AllowedHosts": "*", "TrustedNetworks": "",
+    **dict.fromkeys(["PostgresUser", "PostgresPassword", "PostgresHost", "PostgresPort", "PostgresMainDb",
+                     "PostgresLogDb", "PostgresCacheDb", "PostgresMainDbConnectionString",
+                     "PostgresLogDbConnectionString", "OidcAuthority", "OidcClientId", "OidcClientSecret",
+                     "OidcUserIdentifier", "OidcScopes", "SyslogServer", "SyslogPort", "SyslogLevel",
+                     "UpdateScriptPath", "Username", "Password"]),
+}
 URL_RE = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 # What this script writes; an original that already looks like it is not tracked.
 PLACEHOLDER_RE = re.compile(r"\.invalid(/|$)|^redacted$|^/(tv|movies|music)\d*(/|$)|^/downloads\d*(/|$)|^/remote\d+/")
@@ -152,6 +176,10 @@ APPS = {
 
 
 class Anonymizer:
+    SAFE_STRINGS = ARR_SAFE_STRINGS
+    # Provider tables whose names are the original's own, and kept.
+    KEPT_NAMES: frozenset[str] = frozenset()
+
     def __init__(self, con: sqlite3.Connection, scrub_releases: bool, app: dict = APPS["sonarr"]):
         self.con = con
         self.app = app
@@ -189,8 +217,10 @@ class Anonymizer:
         if isinstance(value, str) and len(value) >= 8 and not value.isdigit():
             if PLACEHOLDER_RE.search(value):
                 return  # already looks like what this script writes
-            if kind == "provider name" and value.lower() in self.implementations:
+            if kind in ("provider name", "host") and value.lower() in self.implementations:
                 return
+            if value.lower() in CLIENT_HOSTS:
+                return  # an application's own name is no secret to chase
             if URL_RE.match(value):
                 # Thousands of download URLs share a few hosts: remember the host.
                 m = re.match(r"^([a-z][a-z0-9+.-]*://[^/?#]+)", value, re.IGNORECASE)
@@ -275,26 +305,106 @@ class Anonymizer:
         if not self.has("Config", "Key", "Value"):
             return
         for id_, key, value in self.con.execute("SELECT Id, Key, Value FROM Config").fetchall():
-            new = value
-            if key in ("rijndaelpassphrase", "rijndaelsalt", "hmacpassphrase", "hmacsalt", "plexclientidentifier"):
-                self.forget(value, "config secret")
-                new = str(uuid.uuid4())
-            elif isinstance(value, str) and (value.startswith("/") or self.is_windows(value)):
-                new = self.rewrite_path(value)
+            new = self.config_value(key.lower(), value)
             if new != value:
                 self.con.execute("UPDATE Config SET Value=? WHERE Id=?", (new, id_))
                 self.count("config values replaced")
 
-    def scrub_json(self, node, implementation: str, path_keys=frozenset()):
-        """Walk a settings/release JSON tree replacing sensitive leaves in place."""
+    def config_value(self, key: str, value):
+        """A Config value by its (lowercase) key's rule."""
+        if key in ("rijndaelpassphrase", "rijndaelsalt", "hmacpassphrase", "hmacsalt", "plexclientidentifier"):
+            self.forget(value, "config secret")
+            return str(uuid.uuid4())
+        if key == "downloadprotectionkey":
+            self.forget(value, "config secret")
+            # A Guid without its dashes, as ConfigService makes it.
+            return uuid.uuid4().hex
+        if not isinstance(value, str) or value == "" or key in SAFE_CONFIG:
+            return value
+        if key not in SECRET_CONFIG:
+            if re.fullmatch(r"-?\d+(\.\d+)?|true|false", value, re.IGNORECASE):
+                return value
+            if value.startswith("/") or self.is_windows(value):
+                return self.rewrite_path(value)
+        self.forget(value, "host" if key == "proxyhostname" else "config value")
+        return "redacted"
+
+    @staticmethod
+    def fake_key(value: str) -> str:
+        """A stand-in of the same length, in hex: an API key keeps its shape."""
+        digest = stand_in_digest("unarr-fixture:" + value)
+        return (digest * 4)[: len(value)]
+
+    def replace_url(self, value: str, implementation: str) -> str:
+        try:
+            public = (urllib.parse.urlsplit(value).hostname or "").lower() in PUBLIC_SERVICES
+        except ValueError:
+            public = False
+        if public:
+            # A public service's host is in the library's own links (an
+            # artist's Discord): what is the user's is the rest of the URL,
+            # remembered whole and segment by segment.
+            self.secrets.setdefault(value, "url")
+            for part in re.split(r"[/?&=#]", urllib.parse.urlsplit(value).path + "?" + urllib.parse.urlsplit(value).query):
+                if len(part) >= 8:
+                    self.forget(part, "credential")
+            trailing = "/" if value.endswith("/") else ""
+            return f"https://{implementation.lower()}.invalid{trailing}"
+        self.forget(value)
+        try:
+            parts = urllib.parse.urlsplit(value)
+            port = f":{parts.port}" if parts.port else ""
+            host = parts.hostname or ""
+        except ValueError:
+            port, host, parts = "", "", urllib.parse.urlsplit("http://x")
+        if host:
+            self.forget(host, "host")
+        trailing = "/" if value.endswith("/") else ""
+        return f"{parts.scheme or 'http'}://{implementation.lower()}.invalid{port}{trailing}"
+
+    def scrub_settings(self, node, implementation: str):
         if isinstance(node, dict):
             for key, value in list(node.items()):
                 if isinstance(value, (dict, list)):
-                    self.scrub_json(value, implementation, path_keys)
+                    self.scrub_settings(value, implementation)
+                else:
+                    node[key] = self.scrub_leaf(key, value, implementation)
+        elif isinstance(node, list):
+            for i, item in enumerate(node):
+                if isinstance(item, (dict, list)):
+                    self.scrub_settings(item, implementation)
+                else:
+                    node[i] = self.scrub_leaf("", item, implementation)
+
+    def scrub_leaf(self, key: str, value, implementation: str):
+        if not isinstance(value, str) or value == "":
+            return value
+        if key in self.SAFE_STRINGS and not EMAIL_RE.match(value) and not URL_RE.match(value):
+            return value
+        if value.startswith("/") or self.is_windows(value):
+            return self.rewrite_path(value)
+        if URL_RE.match(value):
+            self.count("settings URLs replaced")
+            return self.replace_url(value, implementation)
+        is_host = bool(re.search("host|server", key, re.IGNORECASE))
+        self.forget(value, "host" if is_host else "credential")
+        self.count("settings strings replaced")
+        if re.search("apikey|token|key$", key, re.IGNORECASE):
+            return self.fake_key(value)
+        if is_host:
+            return f"{implementation.lower()}.invalid"
+        return "redacted"
+
+    def scrub_json(self, node, implementation: str):
+        """Walk the specifications of an auto tagging rule, replacing the
+        paths, URLs and e-mail addresses in place."""
+        if isinstance(node, dict):
+            for key, value in list(node.items()):
+                if isinstance(value, (dict, list)):
+                    self.scrub_json(value, implementation)
+                elif not isinstance(value, str) or value == "":
                     continue
-                if not isinstance(value, str) or value == "":
-                    continue
-                if key.lower() in path_keys or value.startswith("/") or self.is_windows(value):
+                elif value.startswith("/") or self.is_windows(value):
                     node[key] = self.rewrite_path(value)
                 elif URL_RE.match(value):
                     self.forget(value)
@@ -302,16 +412,10 @@ class Anonymizer:
                 elif EMAIL_RE.match(value):
                     self.forget(value, "e-mail")
                     node[key] = "user@example.invalid"
-                elif re.search(r"indexer$|downloadclient", key, re.IGNORECASE):
-                    self.forget(value, "provider name")
-                    node[key] = "redacted"
-                elif SECRET_KEY.search(key) and not SAFE_KEY.match(key):
-                    self.forget(value)
-                    node[key] = f"{implementation.lower()}.invalid" if re.search("host|server", key, re.I) else "redacted"
         elif isinstance(node, list):
             for i, item in enumerate(node):
                 if isinstance(item, (dict, list)):
-                    self.scrub_json(item, implementation, path_keys)
+                    self.scrub_json(item, implementation)
                 elif isinstance(item, str) and (EMAIL_RE.match(item) or URL_RE.match(item)):
                     self.forget(item, "e-mail" if EMAIL_RE.match(item) else "url")
                     node[i] = "user@example.invalid" if EMAIL_RE.match(item) else f"http://{implementation.lower()}.invalid/"
@@ -320,18 +424,21 @@ class Anonymizer:
         for table in PROVIDER_TABLES:
             if not self.has(table, "Name", "Implementation", "Settings"):
                 continue
-            rows = self.con.execute(f"SELECT Id, Name, Implementation, Settings FROM {table}").fetchall()
-            for id_, name, implementation, settings in rows:
-                impl = implementation or table[:-1]
+            for id_, name, implementation, settings in self.con.execute(
+                f"SELECT Id, Name, Implementation, Settings FROM {table}"
+            ).fetchall():
                 try:
                     tree = json.loads(settings) if settings else {}
                 except json.JSONDecodeError:
-                    tree = {}
-                self.scrub_json(tree, impl)
-                self.con.execute(
-                    f"UPDATE {table} SET Name=?, Settings=? WHERE Id=?",
-                    (f"{impl} {id_}", json.dumps(tree, indent=2), id_),
-                )
+                    sys.exit(f"{table} {id_}: settings are not JSON; refusing to guess what they hold")
+                impl = implementation or table[:-1]
+                self.scrub_settings(tree, impl)
+                # A provider's name may be a host or a person's: the
+                # implementation and the id stand in for it.
+                if table not in self.KEPT_NAMES:
+                    self.forget(name, "provider name")
+                    name = f"{impl} {id_}"
+                self.con.execute(f"UPDATE {table} SET Name=?, Settings=? WHERE Id=?", (name, json.dumps(tree, indent=2), id_))
                 self.count(f"{table} scrubbed")
         for table in STATUS_TABLES + ["Commands"]:
             if table in self.tables:
@@ -504,16 +611,21 @@ class Anonymizer:
         self.files()
         self.con.commit()
 
-    def verify(self, extra: dict[str, str]) -> list[tuple[str, str, list[str]]]:
-        """Return the remembered original values that survive, with where they are.
+    def verify(self, extra: dict[str, str], xml: str = "") -> list[tuple[str, str, list[str]]]:
+        """Return the remembered original values that survive in the database
+        or in `xml`, the config.xml to write, with where they are.
 
         Each entry is (value, kind, ["Table.Column id=..", ...]).
         """
         needles = dict(self.secrets)
         needles.update({v: k for v, k in extra.items() if v})
         lowered = "\n".join(self.con.iterdump()).lower()
+        lowered_xml = html.unescape(xml).lower()
         leaked = []
         for value, kind in sorted(needles.items()):
+            # A short value is no proof there: "true" is every flag's.
+            if len(value) >= 8 and value.lower() in lowered_xml:
+                leaked.append((value, kind, ["config.xml"]))
             if value.lower() not in lowered:
                 continue
             where = []
@@ -582,9 +694,6 @@ PROWLARR_HISTORY_KEYS = {
 }
 # The names of a URL's query parameters that carry an account's secret.
 QUERY_SECRET_KEY = re.compile(r"key|pass|token|auth|session|sid|uid|user|hash|cookie|secret|sig", re.IGNORECASE)
-# Clients named in History.Data's `host` that are kept: no one's device.
-PROWLARR_CLIENT_HOSTS = {"localhost", "127.0.0.1", "::1", "sonarr", "radarr", "lidarr", "readarr", "prowlarr",
-                         "unarr", "whisparr", "mylar", "lazylibrarian"}
 
 
 def public_hosts(definitions: Path) -> set[str]:
@@ -635,18 +744,13 @@ class ProwlarrAnonymizer(Anonymizer):
             return False
         return bool(host) and host in self.public
 
-    def fake_key(self, value: str) -> str:
-        """A stand-in of the same length, in hex: an API key keeps its shape."""
-        digest = stand_in_digest("unarr-fixture:" + value)
-        return (digest * 4)[: len(value)]
-
     def replace_url(self, value: str, implementation: str) -> str:
         """A URL to a host that is not public: the same scheme and port, on
         the implementation's `.invalid` host, with no path or query."""
         self.forget(value)
         parts = urllib.parse.urlsplit(value)
         port = f":{parts.port}" if parts.port else ""
-        if (parts.hostname or "").lower() not in PROWLARR_CLIENT_HOSTS:
+        if (parts.hostname or "").lower() not in CLIENT_HOSTS:
             self.forget(parts.hostname or "", "host")
         trailing = "/" if value.endswith("/") else ""
         return f"{parts.scheme or 'http'}://{implementation.lower()}.invalid{port}{trailing}"
@@ -688,7 +792,7 @@ class ProwlarrAnonymizer(Anonymizer):
             return value
         # The name of an application (a Discord user named "Prowlarr") is
         # replaced all the same, but is no secret to chase elsewhere.
-        if value.lower() not in PROWLARR_CLIENT_HOSTS:
+        if value.lower() not in CLIENT_HOSTS:
             self.forget(value)
         self.count("settings strings replaced")
         if re.search("apikey|token|key$", key, re.IGNORECASE):
@@ -736,18 +840,6 @@ class ProwlarrAnonymizer(Anonymizer):
         if self.has("Users", "Username"):
             self.user_names = [r[0] for r in self.con.execute("SELECT Username FROM Users") if r[0]]
         super().users()
-
-    def config_table(self):
-        super().config_table()
-        if self.has("Config", "Key", "Value"):
-            for id_, value in self.con.execute(
-                "SELECT Id, Value FROM Config WHERE Key='downloadprotectionkey'"
-            ).fetchall():
-                self.forget(value, "config secret")
-                # A Guid without its dashes, as ConfigService makes it.
-                new = uuid.uuid4().hex
-                self.con.execute("UPDATE Config SET Value=? WHERE Id=?", (new, id_))
-                self.count("config values replaced")
 
     def history_url(self, value: str) -> str:
         if value.lower().startswith("magnet:"):
@@ -804,7 +896,7 @@ class ProwlarrAnonymizer(Anonymizer):
                 if key == "url":
                     data[key] = self.history_url(value)
                 elif key == "host":
-                    if value.lower() not in PROWLARR_CLIENT_HOSTS:
+                    if value.lower() not in CLIENT_HOSTS:
                         self.forget(value, "client host")
                         data[key] = self.clients.setdefault(value, f"client{len(self.clients) + 1}")
                 else:
@@ -832,16 +924,6 @@ class ProwlarrAnonymizer(Anonymizer):
 # each kept string is configuration, not an account's or a machine's.
 LIDARR_SAFE_STRINGS = {"apiPath", "musicCategory", "musicImportedCategory", "minimumSeeders",
                        "discographySeedTime", "seedTime", "seedRatio", "port"}
-# Config keys whose values are kept whatever they look like: enumerations,
-# numbers, flags and formats of Lidarr's settings pages. A key not listed
-# keeps its value only when it is a number, a boolean or a path (rewritten).
-LIDARR_SAFE_CONFIG = {
-    "allowfingerprinting", "writeaudiotags", "scrubaudiotags", "embedcoverart", "filedate",
-    "downloadpropersandrepacks", "rescanafterrefresh", "chmodfolder", "extrafileextensions",
-    "calendarweekcolumnheader", "shortdateformat", "longdateformat", "timeformat", "theme",
-    "proxytype", "proxybypassfilter", "certificatevalidation", "downloadclientworkingfolders",
-    "updatemechanism", "branch",
-}
 # The keys of a History row's Data kept as they are: how and when the
 # release was grabbed or imported, never by whom or from where.
 LIDARR_HISTORY_KEYS = {
@@ -852,10 +934,6 @@ LIDARR_HISTORY_KEYS = {
     # keeps it too) and what the release says of itself.
     "title", "artist", "album", "downloadProtocol",
 }
-# Public services a notification posts to: their host is no one's (an
-# artist's links may name it), the rest of the URL is the user's secret.
-LIDARR_PUBLIC_SERVICES = {"discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com",
-                          "hooks.slack.com", "api.telegram.org", "api.pushover.net", "ntfy.sh", "plex.tv"}
 # Values kept whatever their key: dates, numbers, booleans.
 LIDARR_PLAIN_VALUE = re.compile(r"\d{4}-\d{2}-\d{2}(T[\d:.]+Z?)?|-?\d+(\.\d+)?|true|false|True|False")
 # The metadata server the original asks unless `metadatasource` says
@@ -938,132 +1016,32 @@ class LidarrAnonymizer(Anonymizer):
     The library (artists, albums, releases, tracks: public MusicBrainz data)
     is kept, its paths rewritten under `/music`. Provider settings, the
     Config table and History's Data keep what LIDARR_SAFE_STRINGS,
-    LIDARR_SAFE_CONFIG and LIDARR_HISTORY_KEYS allow; every other string is
+    SAFE_CONFIG and LIDARR_HISTORY_KEYS allow; every other string is
     replaced and remembered, and the final scan refuses the output if one
     survives anywhere.
     """
+
+    SAFE_STRINGS = LIDARR_SAFE_STRINGS
+    KEPT_NAMES = frozenset({"Metadata"})  # "Kodi (XBMC) / Emby"
 
     def __init__(self, con: sqlite3.Connection, scrub_releases: bool = False):
         super().__init__(con, scrub_releases, APPS["lidarr"])
         self.facts: dict[str, object] = {}
 
-    def fake_key(self, value: str) -> str:
-        digest = stand_in_digest("unarr-fixture:" + value)
-        return (digest * 4)[: len(value)]
-
-    def replace_url(self, value: str, implementation: str) -> str:
-        try:
-            public = (urllib.parse.urlsplit(value).hostname or "").lower() in LIDARR_PUBLIC_SERVICES
-        except ValueError:
-            public = False
-        if public:
-            # A public service's host is in the library's own links (an
-            # artist's Discord): what is the user's is the rest of the URL,
-            # remembered whole and segment by segment.
-            self.secrets.setdefault(value, "url")
-            for part in re.split(r"[/?&=#]", urllib.parse.urlsplit(value).path + "?" + urllib.parse.urlsplit(value).query):
-                if len(part) >= 8:
-                    self.forget(part, "credential")
-            trailing = "/" if value.endswith("/") else ""
-            return f"https://{implementation.lower()}.invalid{trailing}"
-        self.forget(value)
-        try:
-            parts = urllib.parse.urlsplit(value)
-            port = f":{parts.port}" if parts.port else ""
-            host = parts.hostname or ""
-        except ValueError:
-            port, host, parts = "", "", urllib.parse.urlsplit("http://x")
-        if host:
-            self.forget(host, "host")
-        trailing = "/" if value.endswith("/") else ""
-        return f"{parts.scheme or 'http'}://{implementation.lower()}.invalid{port}{trailing}"
-
-    def scrub_settings(self, node, implementation: str):
-        if isinstance(node, dict):
-            for key, value in list(node.items()):
-                if isinstance(value, (dict, list)):
-                    self.scrub_settings(value, implementation)
-                else:
-                    node[key] = self.scrub_leaf(key, value, implementation)
-        elif isinstance(node, list):
-            for i, item in enumerate(node):
-                if isinstance(item, (dict, list)):
-                    self.scrub_settings(item, implementation)
-                else:
-                    node[i] = self.scrub_leaf("", item, implementation)
-
-    def scrub_leaf(self, key: str, value, implementation: str):
-        if not isinstance(value, str) or value == "":
-            return value
-        if key in LIDARR_SAFE_STRINGS and not EMAIL_RE.match(value) and not URL_RE.match(value):
-            return value
-        if value.startswith("/") or self.is_windows(value):
-            return self.rewrite_path(value)
-        if URL_RE.match(value):
-            self.count("settings URLs replaced")
-            return self.replace_url(value, implementation)
-        self.forget(value)
-        self.count("settings strings replaced")
-        if re.search("apikey|token|key$", key, re.IGNORECASE):
-            return self.fake_key(value)
-        if re.search("host|server", key, re.IGNORECASE):
-            return f"{implementation.lower()}.invalid"
-        return "redacted"
-
     def providers(self):
-        for table in PROVIDER_TABLES:
-            if not self.has(table, "Name", "Implementation", "Settings"):
-                continue
-            for id_, name, implementation, settings in self.con.execute(
-                f"SELECT Id, Name, Implementation, Settings FROM {table}"
-            ).fetchall():
-                try:
-                    tree = json.loads(settings) if settings else {}
-                except json.JSONDecodeError:
-                    sys.exit(f"{table} {id_}: settings are not JSON; refusing to guess what they hold")
-                impl = implementation or table[:-1]
-                self.scrub_settings(tree, impl)
-                # A provider's name may be a host or a person's: the
-                # implementation and the id stand in for it. The metadata
-                # writers' are the original's own ("Kodi (XBMC) / Emby").
-                if table != "Metadata":
-                    self.forget(name, "provider name")
-                    name = f"{impl} {id_}"
-                self.con.execute(f"UPDATE {table} SET Name=?, Settings=? WHERE Id=?", (name, json.dumps(tree, indent=2), id_))
-                self.count(f"{table} scrubbed")
-        for table in STATUS_TABLES + ["Commands", "PendingReleases"]:
-            if table in self.tables:
-                n = self.con.execute(f"DELETE FROM {table}").rowcount
-                if n:
-                    self.count(f"{table} rows deleted", n)
+        super().providers()
+        if "PendingReleases" in self.tables:
+            n = self.con.execute("DELETE FROM PendingReleases").rowcount
+            if n:
+                self.count("PendingReleases rows deleted", n)
 
-    def config_table(self):
-        if not self.has("Config", "Key", "Value"):
-            return
-        for id_, key, value in self.con.execute("SELECT Id, Key, Value FROM Config").fetchall():
-            k = key.lower()
-            new = value
-            if k in ("rijndaelpassphrase", "rijndaelsalt", "hmacpassphrase", "hmacsalt", "plexclientidentifier"):
-                self.forget(value, "config secret")
-                new = str(uuid.uuid4())
-            elif k == "metadatasource":
-                host = (urllib.parse.urlsplit(value).hostname or "").lower() if URL_RE.match(value or "") else ""
-                self.facts["metadataSource"] = "the official server" if not value else (
-                    host if host in LIDARR_PUBLIC_METADATA else "a mirror (address replaced)")
-                if value and host not in LIDARR_PUBLIC_METADATA:
-                    new = self.replace_url(value, "metadata")
-            elif not isinstance(value, str) or value == "" or k in LIDARR_SAFE_CONFIG:
-                pass
-            elif re.fullmatch(r"-?\d+(\.\d+)?|true|false", value, re.IGNORECASE):
-                pass
-            elif value.startswith("/") or self.is_windows(value):
-                new = self.rewrite_path(value)
-            else:
-                self.forget(value, "config value")
-                new = "redacted"
-            if new != value:
-                self.con.execute("UPDATE Config SET Value=? WHERE Id=?", (new, id_))
-                self.count("config values replaced")
+    def config_value(self, key: str, value):
+        if key != "metadatasource":
+            return super().config_value(key, value)
+        host = (urllib.parse.urlsplit(value).hostname or "").lower() if URL_RE.match(value or "") else ""
+        self.facts["metadataSource"] = "the official server" if not value else (
+            host if host in LIDARR_PUBLIC_METADATA else "a mirror (address replaced)")
+        return self.replace_url(value, "metadata") if value and host not in LIDARR_PUBLIC_METADATA else value
 
     def history_data(self, raw: str | None, row: str) -> str | None:
         try:
@@ -1332,31 +1310,27 @@ def random_api_key() -> str:
 
 
 def anonymize_config_xml(text: str, new_key: str, instance_name: str | None) -> tuple[str, dict[str, str]]:
-    found: dict[str, str] = {}
-
-    def replace(tag: str, value: str | None):
-        nonlocal text
-        m = re.search(rf"<{tag}>(.*?)</{tag}>", text, re.DOTALL)
-        if not m:
-            return
-        found[tag] = m.group(1)
-        if value is None:
-            text = text[: m.start()] + text[m.end():]
-            text = re.sub(r"\n[ \t]*\n", "\n", text)
-        else:
-            text = text[: m.start(1)] + value + text[m.end(1):]
-
-    replace("ApiKey", new_key)
-    replace("SslCertPath", "")
-    replace("SslCertPassword", "")
-    # Host names and subnets of the LAN.
-    replace("AllowedHosts", "*")
-    replace("TrustedNetworks", "")
-    for tag in ("PostgresUser", "PostgresPassword", "PostgresHost", "PostgresPort", "PostgresMainDb", "PostgresLogDb"):
-        replace(tag, None)
+    """The config.xml to write, by the allowlist, and the values that went."""
+    replaced = {**CONFIG_XML_REPLACED, "ApiKey": new_key}
     if instance_name is not None:
-        replace("InstanceName", instance_name)
-    return text, found
+        replaced["InstanceName"] = instance_name
+    found: dict[str, str] = {}
+    lines = []
+    for element in ET.fromstring(text.lstrip("\ufeff")):
+        tag, value = element.tag, element.text or ""
+        if len(element) or element.attrib:
+            sys.exit(f"config.xml: <{tag}> holds more than a value; review it before anonymising")
+        if tag in replaced:
+            if value:
+                found[tag] = value
+            value = replaced[tag]
+            if value is None:
+                continue
+        elif tag not in CONFIG_XML_KEPT and value.strip():
+            sys.exit(f"config.xml: <{tag}> is an element this script has not reviewed; "
+                     "review it in CONFIG_XML_KEPT or CONFIG_XML_REPLACED before anonymising")
+        lines.append(f"  <{tag}>{escape(value)}</{tag}>\n")
+    return "<Config>\n" + "".join(lines) + "</Config>", found
 
 
 def locate_inputs(source: Path, work: Path, app: dict) -> tuple[Path, Path]:
@@ -1437,13 +1411,15 @@ def main():
         integrity = con.execute("PRAGMA integrity_check").fetchone()[0]
         if integrity != "ok":
             sys.exit(f"integrity check failed after anonymisation: {integrity}")
+        for tag, value in found.items():
+            anon.forget(value, f"config.xml {tag}")
         user_names = {}
         if args.app == "prowlarr":
             user_names = {name: "user name" for name in anon.user_names}
-        leaked = anon.verify({**user_names, old_key: "api key", found.get("SslCertPassword", ""): "ssl password", found.get("PostgresPassword", ""): "postgres password"})
+        leaked = anon.verify({**user_names, old_key: "api key", found.get("SslCertPassword", ""): "ssl password", found.get("PostgresPassword", ""): "postgres password"}, xml)
         con.close()
         if leaked:
-            print("REFUSING TO WRITE: these original values are still in the database.", file=sys.stderr)
+            print("REFUSING TO WRITE: these original values are still in the output.", file=sys.stderr)
             print("Report the kind and the location lines (not the values) so the scrubber can be fixed:", file=sys.stderr)
             for value, kind, where in leaked[:20]:
                 print(f"  [{kind}] {value[:80]!r}", file=sys.stderr)
@@ -1461,8 +1437,9 @@ def main():
     print(f"wrote {args.out / 'config.xml'} and {args.out / app['db']} (migration level {level})")
     print(f"  API key: {new_key}  (old key removed)")
     print("  web login: unarr / fixture  (original users removed)")
-    if "InstanceName" in found and args.instance_name is None:
-        print(f"  instance name kept: {found['InstanceName']!r}  (use --instance-name to change)")
+    instance = ET.fromstring(xml).findtext("InstanceName")
+    if instance and args.instance_name is None:
+        print(f"  instance name kept: {instance!r}  (use --instance-name to change)")
     for key in sorted(anon.report):
         print(f"  {anon.report[key]:>6}  {key}")
     print(f"  {len(anon.secrets):>6}  original values checked absent from the output")

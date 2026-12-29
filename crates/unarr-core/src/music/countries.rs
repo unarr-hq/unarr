@@ -1042,9 +1042,3 @@ pub fn find(value: &str) -> Option<&'static IsoCountry> {
         ALL.iter().find(|c| c.name.to_lowercase() == lower)
     }
 }
-
-/// `IsoCountries.Find` by name only (the release's countries are names).
-pub fn find_name(name: &str) -> Option<&'static IsoCountry> {
-    let lower = name.to_lowercase();
-    ALL.iter().find(|c| c.name.to_lowercase() == lower)
-}

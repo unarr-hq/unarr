@@ -128,12 +128,6 @@ impl Chain {
         }
     }
 
-    /// `AddTier(IEnumerable<IndexerRequest>)`.
-    pub fn add_tier_with(&mut self, pages: Vec<Request>) {
-        self.add_tier();
-        self.add(pages);
-    }
-
     pub fn single(request: Request) -> Chain {
         let mut c = Chain::default();
         c.add(vec![request]);
@@ -394,11 +388,6 @@ pub fn site(implementation: &str, settings: &Value) -> Option<Box<dyn Site>> {
         pixelhd::site,
     ];
     builders.iter().find_map(|b| b(implementation, settings))
-}
-
-/// Whether an implementation is a native class Unarr runs.
-pub fn is_native(implementation: &str) -> bool {
-    site(implementation, &Value::Null).is_some()
 }
 
 /// `GetDefaultBaseUrl`: the settings' link, the class's first when none or

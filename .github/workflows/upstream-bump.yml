@@ -66,6 +66,8 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo useradd --system --create-home --user-group --shell /usr/sbin/nologin unarr-recorder
+          # Kept out of the recorder's tree, for the step after it.
+          tar -xzf "$RUNNER_TEMP/fetched/source.tar.gz" -C "$RUNNER_TEMP" scripts/copy-plain-files.sh
           sudo mkdir -p /srv/unarr/.cache/bump
           sudo tar -xzf "$RUNNER_TEMP/fetched/source.tar.gz" -C /srv/unarr
           sudo cp -a "$RUNNER_TEMP/fetched/fetched" "/srv/unarr/.cache/bump/$APP"
@@ -74,15 +76,11 @@ jobs:
       - name: The new original records, with no network
         working-directory: /srv/unarr
         run: sudo scripts/run-unprivileged.sh unarr-recorder make bump-"$APP" STEPS=record
-      - name: The work directory, without the original
+      - name: The work directory's plain files, without the original
         if: always()
         run: |
-          mkdir -p "$RUNNER_TEMP/recorded"
-          if [ -d "/srv/unarr/.cache/bump/$APP" ]; then
-            sudo cp -a "/srv/unarr/.cache/bump/$APP/." "$RUNNER_TEMP/recorded/"
-            sudo rm -rf "$RUNNER_TEMP/recorded/original"
-            sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/recorded"
-          fi
+          sudo "$RUNNER_TEMP/scripts/copy-plain-files.sh" "/srv/unarr/.cache/bump/$APP" "$RUNNER_TEMP/recorded" \
+            ! -path './original/*'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

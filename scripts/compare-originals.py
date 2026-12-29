@@ -681,12 +681,10 @@ def report(res: dict, meta: dict) -> str:
     shaky = unsettled()
     reported = res["originals"][0].get("versions", {})
     def ran(port: int, app: str) -> str:
-        """The version that ran, and the pinned one when they differ: make ui
-        keeps a binary it already has, so a new pin needs .cache/<app>
-        removed first."""
+        """The version that ran, and the pinned one when they differ: a pin
+        moved since the last make ui, which replaces the original."""
         v = reported.get(str(port), reported.get(port, meta[app]))
-        where = meta.get("dirs", {}).get(app, f".cache/{app}/{app.capitalize()}")
-        return v if v == meta[app] else f"{v} (**pinned {meta[app]}**: remove {where} and run make ui)"
+        return v if v == meta[app] else f"{v} (**pinned {meta[app]}**: run make ui)"
 
     versions = ", ".join(f"{app.capitalize()} {ran(APPS[app][0], app)}" for app in apps)
     out = [
@@ -841,11 +839,6 @@ def main():
         "unarr": (str(built) if a.unarrd is not None else subprocess.run(
             ["git", "-C", str(REPO), "describe", "--always", "--dirty"], capture_output=True, text=True
         ).stdout.strip()) + f", sha256 {digest}",
-        # Where make ui put each original, for the hint when its version is
-        # not the pinned one (UNARR_CACHE moves it).
-        # The extracted folder only (make ui extracts again when it is
-        # missing), not the cache that also holds the other original.
-        "dirs": {app: str(binary.parent) for app, binary in binaries.items()},
         **{app: pinned(app) for app in apps},
         "apps": list(apps),
         "first": a.first, "idle": a.idle, "tail": a.tail, "cap": not a.no_cap, "warmup": a.warmup,

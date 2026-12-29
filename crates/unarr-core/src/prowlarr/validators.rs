@@ -433,13 +433,6 @@ pub fn settings_valid(p: &Provider) -> bool {
     validate(p).iter().all(|f| f.is_warning)
 }
 
-/// The same for an implementation's settings.
-pub fn valid_settings(implementation: &str, settings: &Value) -> bool {
-    validate_settings(implementation, settings, Utc::now())
-        .iter()
-        .all(|f| f.is_warning)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -150,7 +150,6 @@ static EXCEPTION_RELEASE_GROUP_RE: Lazy = net_regex!(
 static WORD_DELIMITER_RE: Lazy = net_regex!(r"(\s|\.|,|_|-|=|\|)+", case_sensitive);
 static PUNCTUATION_RE: Lazy = net_regex!(r"[^\w\s]", case_sensitive);
 static COMMON_WORD_RE: Lazy = net_regex!(r"\b(a|an|the|and|or|of)\b\s?");
-static SPECIAL_EPISODE_WORD_RE: Lazy = net_regex!(r"\b(part|special|edition|christmas)\b\s?");
 static DUPLICATE_SPACES_RE: Lazy = net_regex!(r"\s{2,}", case_sensitive);
 static REQUEST_INFO_RE: Lazy = net_regex!(r"\[.+?\]", case_sensitive);
 static COMMON_TAG_RE: [Lazy; 2] = [
@@ -427,14 +426,6 @@ pub fn clean_artist_name(name: &str) -> String {
     }
     let name = replace_percent(name);
     remove_accent(&NORMALIZE_RE.replace_all(&name, "").to_lowercase())
-}
-
-/// `NormalizeTrackTitle`.
-pub fn normalize_track_title(title: &str) -> String {
-    let title = SPECIAL_EPISODE_WORD_RE.replace_all(title, "");
-    let title = PUNCTUATION_RE.replace_all(&title, " ");
-    let title = DUPLICATE_SPACES_RE.replace_all(&title, " ");
-    title.trim().to_lowercase()
 }
 
 /// `NormalizeTitle`.
