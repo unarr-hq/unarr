@@ -52,12 +52,11 @@ so that they run in different jobs, as the release's do:
     read as untrusted); the definitions at the target fetched where the
     tests read them (``prowlarr-fixture.sh definitions``); then the writes:
     the pin's ``commit`` and ``date``, and only the recordings and schemas
-    the new copy changed: changed beyond the instants with it, and not with
-    the pinned copy. A recording of the same original changes from one run
-    to the next (elapsed times, ids, the links' tokens: 43 of the 229 files
-    of ``golden`` on 4 December 2026); a file that changes with both copies
-    is not written, nor the original's own log lines (``RUNS_OWN``), and
-    the summary names them.
+    the new copy changed: neither the tree's nor what the same run recorded
+    with the pinned copy, once the protected links are read back and the
+    relative dates and response times left out. What differs from the
+    tree's with both copies (the machine, the day) is not written, nor the
+    original's own log lines (``RUNS_OWN``), and the summary names them.
 ``test``
     ``pin-bump.py``'s: ``cargo test --workspace`` and the scripts' tests.
 ``summary``
@@ -78,11 +77,13 @@ the PR; definition names are printed in code spans.
 from __future__ import annotations
 
 import argparse
+import base64
 import importlib.util
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 import time
@@ -107,10 +108,19 @@ UNTIED = "natives"
 # original's log lines (the contract tests compare their shape only), which
 # a line logged a moment earlier or later changes. Named, never written.
 RUNS_OWN = ("tests/fixtures/prowlarr/golden/log.json",)
-# What a recording becomes in the tree: written when it changed beyond the
-# instants with the new copy, and stayed QUIET with the pinned one.
+# What a recording becomes in the tree: written when it is not ALIKE the
+# tree's, nor the one made in the same run with the pinned copy.
 WRITTEN = ("values", "shape", "status", "new")
-QUIET = ("same", "time")
+ALIKE = ("same", "time")
+# What the original writes anew at each recording, read back or blanked
+# before two are compared: the protected links (a random IV each; the key is
+# the fixture's), the relative dates, how long a request took, where the
+# original runs, its connection's id.
+LINK = re.compile(r"(?<=link=)[A-Za-z0-9_-]{20,}")
+LINK_KEY = b"f94597e223cd40ab8f8ab5a9665eb541"
+ANEW = (re.compile(r"(?<=<pubDate>)[^<]*"), re.compile(r'(?<="elapsedTime": ")\d+'),
+        re.compile(r'(?<=ResponseTime": )\d+'), re.compile(r'(?<="startupPath": ")[^"]*'),
+        re.compile(r'(?<="connectionId": ")[^"]*'), re.compile(r"(?<= posted at )[\d/]+ [\d:]+"))
 
 
 def _load(name: str, file: str):
@@ -378,28 +388,55 @@ def read_record(ctx) -> dict:
     return record
 
 
-def written(changes: dict, schemas: dict, base: dict, base_schemas: dict) -> tuple[list[tuple[str, str]], list[str]]:
-    """The recordings and schema files the new copy changed: changed beyond
-    the instants with it, and not with the pinned copy (`base`, the
-    baseline). The only ones copied into the tree; those that changed with
-    both, or that the baseline did not record, are noise or a change hidden
-    in it, and are named (the tree's paths)."""
+def plain_link(token: str) -> str:
+    """A protected link read back (AES in CBC, the IV first, in base64
+    twice), or the token when it cannot be."""
+    try:
+        data = base64.b64decode(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)), validate=True)
+    except ValueError:
+        return token
+    done = subprocess.run(["openssl", "enc", "-d", "-aes-256-cbc", "-K", LINK_KEY.hex(), "-iv", data[:16].hex()],
+                          input=data[16:], capture_output=True)
+    return json.dumps(done.stdout.decode(errors="replace"))[1:-1] if done.returncode == 0 else token
+
+
+def alike(old: bytes, new: bytes, name: str) -> bool:
+    """Whether two recordings of one answer say the same."""
+    if not name.endswith(".json"):
+        return old == new
+
+    def settled(raw: bytes):
+        text = LINK.sub(lambda m: plain_link(m.group()), json.dumps(bump.load(raw), ensure_ascii=False))
+        for pattern in ANEW:
+            text = pattern.sub("0", text)
+        value = json.loads(text)
+        return bump.without_order(value) if name in APP.unordered else value
+
+    return bump.compare_json(settled(old), settled(new))["kind"] in ALIKE
+
+
+def written(ctx, changes: dict, schemas: dict, base: dict, base_schemas: dict) -> tuple[list[tuple[str, str]],
+                                                                                        list[str]]:
+    """The recordings and schema files the new copy changed: not alike the
+    tree's, nor what the same run recorded with the pinned copy (`base`, the
+    baseline). The only ones copied into the tree. The others that are not
+    alike the tree's follow the machine or the day, or have no baseline:
+    they are named (the tree's paths)."""
     out, noisy = [], []
-
-    def kind(where: dict, key: str | None, name: str):
-        files = where.get(key, {}) if key is not None else where
-        return files.get(name, {}).get("kind")
-
-    pairs = [(src, dest, changes["lists"], base["lists"], Path(src).parent.name) for src, dest in changes["copy"]]
-    pairs += [(src, dest, schemas["files"], base_schemas["files"], None) for src, dest in schemas["copy"]]
-    for src, dest, new, old, key in pairs:
-        name = Path(src).name
-        if kind(new, key, name) not in WRITTEN:
+    pairs = [(src, dest, changes["lists"][Path(src).parent.name], base["lists"].get(Path(src).parent.name, {}))
+             for src, dest in changes["copy"]]
+    pairs += [(src, dest, schemas["files"], base_schemas["files"]) for src, dest in schemas["copy"]]
+    for src, dest, new, old in pairs:
+        name, rel = Path(src).name, str(Path(dest).relative_to(REPO))
+        if new.get(name, {}).get("kind") not in WRITTEN:
             continue
-        # The baseline must have compared the file and found it unchanged:
-        # a list or schema the baseline did not record counts as noise.
-        if kind(old, key, name) not in QUIET or str(Path(dest).relative_to(REPO)) in RUNS_OWN:
-            noisy.append(str(Path(dest).relative_to(REPO)))
+        raw = Path(src).read_bytes()
+        if Path(dest).exists() and alike(Path(dest).read_bytes(), raw, name):
+            continue
+        other = ctx.path("baseline") / Path(src).relative_to(ctx.path("recorded"))
+        recorded = old.get(name, {}).get("kind") not in (None, "gone", "not recorded")
+        if rel in RUNS_OWN or not recorded or alike(other.read_bytes(), raw, name):
+            noisy.append(rel)
         else:
             out.append((src, dest))
     return out, sorted(noisy)
@@ -416,7 +453,7 @@ def step_apply(ctx) -> None:
     schemas = bump.schema_changes(ctx)
     base = bump.recorded_changes(ctx, record, "baseline")
     base_schemas = bump.schema_changes(ctx, "baseline")
-    copies, noisy = written(changes, schemas, base, base_schemas)
+    copies, noisy = written(ctx, changes, schemas, base, base_schemas)
     code = bump.run(["bash", str(APP.fixture_script), "definitions"], ctx.path("logs", "definitions.log"),
                     dict(os.environ, PROWLARR_DEFINITIONS_COMMIT=data["to"]["commit"]))
     if code != 0:
@@ -466,13 +503,13 @@ def render_summary(ctx) -> tuple[str, dict]:
         lines.append("")
         files = applied.get("written", [])
         if files:
-            lines.append(f"Written, changed beyond the instants ({len(files)}):")
+            lines.append(f"Written, changed by the new copy ({len(files)}):")
             lines.append("")
             lines += [f"- `{f}`" for f in files[:200]]
             if len(files) > 200:
                 lines.append(f"- … {len(files) - 200} more")
         else:
-            lines.append("No recording changed beyond the instants: the pin alone moves.")
+            lines.append("The new copy changed no recording: the pin alone moves.")
         lines.append("")
         summary["written"] = len(files)
     if tests:
@@ -491,9 +528,8 @@ def render_summary(ctx) -> tuple[str, dict]:
     lines += ["## Left to check by hand", ""]
     noisy = applied.get("noisy", [])
     if noisy:
-        lines.append(f"- {len(noisy)} recordings that change from one recording to the next, so not written: "
-                     "a change the new copy made in them is hidden in that noise. A contract test that fails on "
-                     "one is recorded again by hand (`make golden-prowlarr*`): "
+        lines.append(f"- {len(noisy)} recordings that differ from the tree's with the pinned copy too (the "
+                     "machine, the day), so not written: "
                      + ", ".join(f"`{n}`" for n in noisy[:60]) + (" …" if len(noisy) > 60 else "") + ".")
     failed = [e["list"] for e in record.get("lists", []) if not e["ok"]]
     if failed:

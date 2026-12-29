@@ -677,18 +677,17 @@ make bump-prowlarr-definitions             # STEPS=fetch,record,apply,test,summa
 |---|---|
 | `fetch` | the pinned originals' tarballs (`make ui` fetched them; checked against their pins: Prowlarr, and the Sonarr and Radarr that `sync` runs beside it) and the definitions at the target and at the pin, into `.cache/bump/prowlarr-definitions`: the record step has no network |
 | `record` | the pinned original, the goldens' own binary, records the request lists of `make bump-prowlarr` twice, reading the copy at the target, then the pinned copy (the baseline): `golden`, `engine`, `sync`, `writes`. Not the native indexers' (`natives-*`) and the custom scripts' (`golden-script*`), which read no definition |
-| `apply` | the recordings compared with HEAD's, read as untrusted; the copy at the target fetched where the tests read it; then the new `commit` and `date` in the pin, and only the recordings and schemas the new copy changed: changed beyond the instants with it and not with the pinned copy |
+| `apply` | the recordings compared with HEAD's, read as untrusted; the copy at the target fetched where the tests read it; then the new `commit` and `date` in the pin, and only the recordings and schemas the new copy changed: they say neither what the tree's say nor what the baseline says |
 | `test` | `cargo test --workspace` and the scripts' tests, as `make bump-<app>`'s |
 | `summary` | `summary.md`: the definitions, what was written, the tests, and what is left to check by hand |
 
-A recording of the same original changes from one run to the next
-(elapsed times, ids, the tokens of the download links: 43 of the 229 files
-of `golden` on 4 December 2026), hence the baseline. A file that changes
-with both copies is not written, nor `golden/log.json` (the original's
-own log lines, which one line logged earlier or later changes), and the
-summary names them: a change the new copy made there is hidden in the
-noise, and if a contract test fails on it, it is recorded again by hand
-(`make golden-prowlarr*`). Tried on 4 December 2026, from
+A recording of the same original changes from one run to the next: the
+tokens of the download links, relative dates, elapsed times. Before two
+are compared, the links are read back and the rest is left out. What then
+still differs from the tree's with both copies follows the machine or the
+day (hence the baseline): it is not written, nor `golden/log.json` (the
+original's own log lines, which one line logged earlier or later changes),
+and the summary names them. Tried on 4 December 2026, from
 `e33e63ba` to `b8358803` (13 definitions changed, one removed): the record
 step took 7 minutes, the move wrote `golden/indexer-schema.json` alone,
 and `contract_prowlarr`, which fails on the new copy with the old golden,
@@ -706,8 +705,9 @@ name:
 | `publish-prowlarr-definitions` | `contents: write`, `pull-requests: read` | `publish-<app>`'s steps: `STEPS=apply,summary`, then `make upstream-pr-prowlarr-definitions`, which pushes nothing when a test still fails; otherwise the commit `Move Prowlarr's definitions to <commit>` (the pin, the goldens, the schemas, nothing else), the branch `prowlarr/definitions-<commit>`, and, with `UPSTREAM_TOKEN`, the draft PR with the summary as its first comment. No label, no loop: there is nothing to port |
 
 What the plan decides, in this order: `failed` (the engine cannot read a
-definition: the issue, and the pin stays), `none` (no definition changed), `untested` (the
-triage ran without `RUN=1`), `open` (a pull request from a
+definition: the issue, and the pin stays), `none` (no definition
+changed), `untested` (the triage ran without `RUN=1`), `open` (a pull
+request from a
 `prowlarr/definitions-*` branch is open: one at a time; the newer commit
 comes with the next run after it is merged or closed), `branch` (a
 `prowlarr/definitions-*` branch exists with no pull request, as the

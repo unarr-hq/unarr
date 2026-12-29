@@ -166,41 +166,76 @@ class Lists(unittest.TestCase):
 class Written(unittest.TestCase):
     """Only what the new copy changed reaches the tree."""
 
-    def test_a_file_changed_with_the_new_copy_alone_is_written_and_noise_is_named(self):
-        work = Path("/w")
-        golden = REPO / "tests/fixtures/prowlarr/golden"
-        changes = {"lists": {"golden": {"indexer-schema.json": {"kind": "shape"},
-                                        "history.json": {"kind": "values"},
-                                        "system-status.json": {"kind": "time"},
-                                        "tag.json": {"kind": "same"}, "log.json": {"kind": "values"}}},
-                   "copy": [(str(work / "recorded/golden" / n), str(golden / n))
-                            for n in ("indexer-schema.json", "history.json", "system-status.json", "tag.json",
-                                      "log.json")]}
-        base = {"lists": {"golden": {"indexer-schema.json": {"kind": "time"}, "history.json": {"kind": "values"},
-                                     "system-status.json": {"kind": "time"}, "tag.json": {"kind": "same"},
-                                     "log.json": {"kind": "time"}}}}
-        schemas = {"files": {"notification-schema.json": {"kind": "same"}},
-                   "copy": [(str(work / "recorded/schemas/notification-schema.json"),
-                             str(REPO / "crates/unarr-api/schemas/prowlarr/notification-schema.json"))]}
-        out, noisy = db.written(changes, schemas, base, {"files": {"notification-schema.json": {"kind": "same"}}})
-        self.assertEqual([Path(d).name for _, d in out], ["indexer-schema.json"])
-        self.assertEqual(noisy, ["tests/fixtures/prowlarr/golden/history.json",
-                                 "tests/fixtures/prowlarr/golden/log.json"])
+    # One link of the fixture, protected twice: the same text, another IV.
+    LINKS = ("TURFeU16UTFOamM0T1dGaVkyUmxacTJ0Zi9YNkJkS3B2Y3Y3M04wa2M3eSt5R0tHbzlqNG9kbkxKV0UwWmEwaA",
+             "Wm1Wa1kySmhPVGczTmpVME16SXhNQ0YxQ0lTb0FjK1BxdDhGUndHcXd4WWJGZXE4N1gvNDhjS3htWDFtME9oMg")
 
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="definitions-bump-written-"))
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.ctx = db.bump.Context(app=db.APP, work=self.tmp / "work")
+        patch = mock.patch.object(db, "REPO", self.tmp)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def written(self, files: dict, folder: str = "golden") -> tuple[list[str], list[str]]:
+        """`written` on `files`: name -> the tree's, the new copy's and the
+        pinned copy's value (None: not there)."""
+        dest = self.tmp / "tests/fixtures/prowlarr/golden"
+        kinds, base_kinds, copies = {}, {}, []
+        for name, (tree, new, base) in files.items():
+            for root, value in ((dest, tree), (self.ctx.path("recorded", folder), new),
+                                (self.ctx.path("baseline", folder), base)):
+                root.mkdir(parents=True, exist_ok=True)
+                if value is not None:
+                    (root / name).write_text(json.dumps(value))
+            kinds[name] = db.bump.compare_json(tree, new)
+            base_kinds[name] = db.bump.compare_json(tree, base) if base is not None else {"kind": "not recorded"}
+            copies.append((str(self.ctx.path("recorded", folder, name)), str(dest / name)))
+        none = {"files": {}, "copy": []}
+        if folder == "schemas":
+            changes = {"lists": {}, "copy": []}, {"files": kinds, "copy": copies}
+            base = {"lists": {}}, {"files": base_kinds}
+        else:
+            changes = {"lists": {folder: kinds}, "copy": copies}, none
+            base = {"lists": {folder: base_kinds}}, none
+        out, noisy = db.written(self.ctx, *changes, *base)
+        return [Path(d).name for _, d in out], [Path(n).name for n in noisy]
+
+    def test_what_the_new_copy_changed_is_written_and_the_rest_named(self):
+        self.assertEqual(self.written({
+            "changed.json": ({"a": 1}, {"a": 2}, {"a": 1}),
+            # The tree's is older than both: written when the copies differ.
+            "page.json": ({"a": 1}, {"a": 2}, {"a": 3}),
+            "machine.json": ({"a": 1}, {"a": 2}, {"a": 2}),
+            "back.json": ({"a": 1}, {"a": 1}, {"a": 2}),
+            "new.json": (None, {"a": 1}, {"a": 2}),
+            "log.json": ([1], [2], [1]),
+        }), (["changed.json", "page.json", "new.json"], ["log.json", "machine.json"]))
+
+    def test_the_run_s_own_values_are_no_change(self):
+        def served(link: str, day: str, ms: str, title: str = "x") -> dict:
+            return {"status": 200, "body": {
+                "xml": f"<title>{title}</title><pubDate>{day}</pubDate><link>http://h/1/download?link={link}&amp;f=x",
+                "elapsedTime": ms}}
+
+        one, two = self.LINKS
+        tree = served(one, "Mon, 07 Dec 2026", "4")
+        self.assertEqual(self.written({
+            "same.json": (tree, served(two, "Tue, 08 Dec 2026", "9"), served(one, "Tue, 08 Dec 2026", "1")),
+            "title.json": (tree, served(two, "Tue, 08 Dec 2026", "9", "y"), served(one, "Tue, 08 Dec 2026", "1")),
+        }), (["title.json"], []))
+
+    def test_a_link_is_read_back_and_what_is_none_is_left(self):
+        one, two = self.LINKS
+        self.assertNotEqual(one, two)
+        self.assertEqual(db.plain_link(one), "https://a.test/x")
+        self.assertEqual(db.plain_link(two), "https://a.test/x")
+        self.assertEqual(db.plain_link("x" * 24), "x" * 24)
 
     def test_a_list_or_schema_the_baseline_did_not_record_is_not_written(self):
-        work = Path("/w")
-        dest = REPO / "tests/fixtures/prowlarr/engine/golden/a.json"
-        schema = REPO / "crates/unarr-api/schemas/prowlarr/notification-schema.json"
-        changes = {"lists": {"engine": {"a.json": {"kind": "values"}}},
-                   "copy": [(str(work / "recorded/engine/a.json"), str(dest))]}
-        schemas = {"files": {"notification-schema.json": {"kind": "values"}},
-                   "copy": [(str(work / "recorded/schemas/notification-schema.json"), str(schema))]}
-        out, noisy = db.written(changes, schemas, {"lists": {}},
-                                {"files": {"notification-schema.json": {"kind": "not recorded"}}})
-        self.assertEqual(out, [])
-        self.assertEqual(noisy, ["crates/unarr-api/schemas/prowlarr/notification-schema.json",
-                                 "tests/fixtures/prowlarr/engine/golden/a.json"])
+        for folder in ("golden", "schemas"):
+            self.assertEqual(self.written({"a.json": ({"a": 1}, {"a": 2}, None)}, folder), ([], ["a.json"]))
 
 
 class Paths(unittest.TestCase):
