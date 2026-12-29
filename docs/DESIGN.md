@@ -3890,10 +3890,18 @@ could not settle it. What changed, and what was decided on the way:
   definition's `cookie` setting is sent with each search
   (`Cardigann.GetCookies`). One deliberate difference, as the key
   redaction of 5b (section 24): the indexer's cookies go only to the
-  host of its site and that host's subdomains, a redirect elsewhere
+  hosts of its site and their subdomains, a redirect elsewhere
   included. The original sends them wherever the request goes, so Il
   Corsaro Blu's session cookie reached `itorrents.net` with each grab;
-  Unarr's grab there carries none.
+  Unarr's grab there carries none. The hosts of a site are those of the
+  link set (with or without `www.`), of the definition's other `links`,
+  and of an address the definition itself names for a search or a login
+  (an API, a forum).
+- **A redirect to another host is a plain request** (a deliberate
+  difference too): it keeps `Accept`, `Accept-Language` and `User-Agent`,
+  the definition's other headers stay on the site, and a form is not sent
+  again. One that stays on the host asked, or on the site's, is followed
+  as the original follows it.
 - **Links are protected as `Uri.ToString()` prints them**: an escaped
   space or letter is shown, the escaped characters that mean something
   in a URL stay escaped. A magnet whose name has `%20` is protected with
@@ -3962,10 +3970,12 @@ could not settle it. What changed, and what was decided on the way:
   through `include` and match headers and bodies. The original writes
   its own address into the links it serves, so a suite recorded on
   another port has it rewritten to 9696, the replay's.
-- **A native site's cookies stay on its host**, and its subdomains, a
-  redirect elsewhere included, as section 25 decided for the Cardigann
-  indexers: the original sends them wherever a request goes. A form's
-  `Content-Type` is sent once, as .NET's content headers send it.
+- **A native site's cookies and credentials stay on its hosts** (its
+  link's, the class's other links') and their subdomains, a redirect
+  elsewhere included, as section 25 decided for the Cardigann indexers
+  (a deliberate difference). A download whose link is on another host is
+  asked without them. A form's `Content-Type` is sent once, as .NET's
+  content headers send it.
 - **Prowlarr's log cleansing at its pin**: its URL rule with its longer
   list of names (`rsskey`, `pid`, `pass`, `api_key`...), the keys
   BeyondHD, Sharewood, the AvistaZ family and AnimeBytes put in a path,
