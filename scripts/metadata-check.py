@@ -28,7 +28,7 @@ not asked.
 A difference is: another status; a key every recorded item had and no
 answered item has; a key every answered item has and no recorded item had;
 a value of a type the recorded ones never had (null aside). A host that
-does not answer, or answers 5xx, is noted, not a difference. `ask` exits 0
+does not answer, or answers 429 or 5xx, is noted, not a difference. `ask` exits 0
 whatever it finds: the workflow `metadata-servers` is never blocking; it
 writes `differs=true|false` to `$GITHUB_OUTPUT`.
 
@@ -377,7 +377,7 @@ def ask(requests: list[Request], fetcher=fetch, delay: float = DELAY, root: Path
             except (urllib.error.URLError, OSError, EOFError) as err:
                 failure = f"no answer: {err}"
             else:
-                if status < 500:
+                if status < 500 and status != 429:
                     outcomes.append(check(req, status, body, root))
                     failure = None
                     break

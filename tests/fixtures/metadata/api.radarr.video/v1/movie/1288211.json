@@ -60,22 +60,26 @@
   {
    "Title": "The Great Beyond",
    "Overview": "An author of popular fantasy novels discovers that the mythical world he’s known for creating is actually real.",
-   "Language": "en-US"
+   "Language": "en-US",
+   "Images": []
   },
   {
    "Title": "The Great Beyond",
    "Overview": "Un couple de jeunes mariés est confronté à une entité surnaturelle.",
-   "Language": "fr-FR"
+   "Language": "fr-FR",
+   "Images": []
   },
   {
    "Title": "더 그레이트 비욘드",
    "Overview": "",
-   "Language": "ko-KR"
+   "Language": "ko-KR",
+   "Images": []
   },
   {
    "Title": "El Más Allá",
    "Overview": "",
-   "Language": "es-ES"
+   "Language": "es-ES",
+   "Images": []
   }
  ],
  "Recommendations": [
@@ -493,5 +497,20 @@
  "Certifications": [],
  "Status": null,
  "Collection": null,
- "Homepage": ""
+ "Homepage": "",
+ "Softcore": false,
+ "Studios": [
+  {
+   "TmdbId": 174,
+   "Name": "Warner Bros. Pictures"
+  },
+  {
+   "TmdbId": 11461,
+   "Name": "Bad Robot"
+  },
+  {
+   "TmdbId": 216687,
+   "Name": "Domain Entertainment"
+  }
+ ]
 }

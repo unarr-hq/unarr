@@ -265,6 +265,10 @@ class Asking(unittest.TestCase):
         self.assertEqual(len(calls), 4, "each asked twice")
         self.assertTrue(all(ua == mc.user_agent("sonarr") for _, ua in calls))
 
+    def test_too_many_requests_is_no_difference(self):
+        outcomes = quiet(mc.ask, [request()], fetcher=lambda url, ua: (429, b""), delay=0)
+        self.assertEqual((outcomes[0].unreachable, outcomes[0].differences), ("status 429", []))
+
     def test_a_second_try_that_answers_counts(self):
         answers = iter([(502, b""), (200, (mc.FIXTURES / "skyhook.sonarr.tv/v1/tvdb/shows/en/81189.json").read_bytes())])
         outcomes = quiet(mc.ask, [request()], fetcher=lambda url, ua: next(answers), delay=0)

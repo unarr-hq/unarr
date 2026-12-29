@@ -160,332 +160,398 @@
   {
    "Title": "The Odyssey",
    "Overview": "Odysseus, the legendary King of Ithaca, embarks on a long and perilous journey home following the Trojan War. Throughout his voyage, he is forced to confront the whims of gods, mythological monsters, and trials that stretch both his cunning and his humanity to the breaking point.",
-   "Language": "en-US"
+   "Language": "en-US",
+   "Images": []
   },
   {
    "Title": "A Odisseia",
    "Overview": "Após o fim da Guerra de Troia, Ulisses, o lendário rei de Ítaca, embarca numa longa e perigosa viagem de regresso a casa. Durante dez anos de provações, enfrenta a fúria dos deuses e cruza-se com figuras míticas como o ciclope Polifemo, as sereias e a feiticeira Circe. Determinado a sobreviver, tenta voltar para junto da esposa, Penélope, e do filho, Telémaco, e recuperar o seu reino.",
-   "Language": "pt-PT"
+   "Language": "pt-PT",
+   "Images": []
   },
   {
    "Title": "오디세이",
    "Overview": "10년간 이어진 트로이 전쟁을 승리로 이끈 영웅 '오디세우스'는 왕의 부재를 틈타 침탈과 권력 다툼이 벌어진 왕국에서 그를 기다리고 있는 아내 '페넬로페'와 아들 '텔레마코스'에게 돌아가기 위한 여정에 나선다. 그러나 신들의 분노를 산 그의 귀환 앞에는 거대한 폭풍과 괴물들, 그리고 거스를 수 없는 운명의 시련이 기다리고 있는데…",
-   "Language": "ko-KR"
+   "Language": "ko-KR",
+   "Images": []
   },
   {
    "Title": "L'Odyssée",
    "Overview": "Ulysse, roi d'Ithaque, entreprend un périple périlleux pour regagner son royaume après la guerre de Troie. Alors qu'ils traversent la Méditerranée avec ses soldats, ils se retrouvent bientôt à lutter non seulement contre les éléments, mais aussi contre une multitude d'obstacles mortels et de créatures mythiques.",
-   "Language": "fr-FR"
+   "Language": "fr-FR",
+   "Images": []
   },
   {
    "Title": "Die Odyssee",
    "Overview": "Folgt Odysseus, dem legendären griechischen König von Ithaka, auf seiner langen und gefährlichen Heimreise nach dem Trojanischen Krieg und schildert seine Begegnungen mit mythischen Wesen wie dem Zyklopen Polyphem, den Sirenen und der Hexengöttin Circe, während er versucht, wieder mit seiner Frau Penelope zusammenzukommen.",
-   "Language": "de-DE"
+   "Language": "de-DE",
+   "Images": []
   },
   {
    "Title": "The Odyssey",
    "Overview": "Câu chuyện theo chân Odysseus trong hành trình kéo dài 10 năm trở về nhà sau cuộc chiến thành Troy, nơi ông phải đối mặt với các vị thần, quái vật và vô vàn thử thách, đồng thời nỗ lực đoàn tụ với vợ và giành lại vương quốc của mình.",
-   "Language": "vi-VN"
+   "Language": "vi-VN",
+   "Images": []
   },
   {
    "Title": "La Odisea",
    "Overview": "Tras la caída de Troya, el legendario rey de Ítaca, Odiseo a.k.a. Ulises, emprende un largo y peligroso viaje para regresar junto a su esposa Penélope y su hijo Telémaco. En el camino deberá enfrentarse a criaturas mitológicas, dioses caprichosos y pruebas que pondrán a prueba su ingenio, su resistencia y su humanidad. Mientras tanto, en Ítaca, el futuro de su reino pende de un hilo ante la creciente amenaza de quienes creen que jamás volverá.",
-   "Language": "es-ES"
+   "Language": "es-ES",
+   "Images": []
   },
   {
    "Title": "Одиссея",
    "Overview": "После окончания Троянской войны царь Итаки - Одиссей вместе со своими воинами отправляется домой, надеясь наконец воссоединиться с женой Пенелопой и сыном Телемахом. Однако обратный путь превращается в опасное путешествие, полное испытаний, древних чудовищ и вмешательства богов. Столкнувшись с циклопом Полифемом, коварными сиренами и могущественной волшебницей Цирцеей, Одиссей должен проявить хитрость и мужество, чтобы сохранить жизнь себе и своим спутникам. Тем временем на Итаке, Пенелопа и Телемах продолжают ждать его возвращения, несмотря на растущую угрозу со стороны претендентов на трон.",
-   "Language": "ru-RU"
+   "Language": "ru-RU",
+   "Images": []
   },
   {
    "Title": "A Odisseia",
    "Overview": "Acompanhe o rei grego Odisseu em sua perigosa jornada de 20 anos para voltar a Ítaca após a Guerra de Troia, enfrentando monstros e deuses enquanto sua esposa Penélope resiste em seu reino.",
-   "Language": "pt-BR"
+   "Language": "pt-BR",
+   "Images": []
   },
   {
    "Title": "Odyssey",
    "Overview": "İthaka'nın efsanevi kralı Odysseus, Truva Savaşı'nın ardından evine dönmek üzere uzun ve tehlikeli bir yolculuğa çıkar. Yolculuğu boyunca tanrıların keyfi istekleriyle, mitolojik canavarlarla ve insanlığını kırılma noktasına kadar zorlayan çetin sınavlarla yüzleşmek zorunda kalır.",
-   "Language": "tr-TR"
+   "Language": "tr-TR",
+   "Images": []
   },
   {
    "Title": "奧德賽",
    "Overview": "講述奧德修斯在特洛伊戰爭後歷經艱險返鄉，途中遭遇獨眼巨人、女妖與女巫，最終與妻子重逢的傳奇旅程。",
-   "Language": "zh-TW"
+   "Language": "zh-TW",
+   "Images": []
   },
   {
    "Title": "Одіссея",
    "Overview": "Екранізація однойменного епічного твору Гомера, яка описує небезпечну подорож Одіссея додому після Троянської війни, демонструючи його зустрічі з Поліфемом, Сиренами та Цирцеєю і завершуючись возз’єднанням із дружиною Пенелопою.",
-   "Language": "uk-UA"
+   "Language": "uk-UA",
+   "Images": []
   },
   {
    "Title": "The Odyssey",
    "Overview": "I en adaption av Homeros episka epos får vi följa Odysseus, den legendariske kungen av Ithaka, på hans långa och farofyllda resa hem efter det trojanska kriget. Under sin färd ställs han inför gudars nycker, mytologiska monstrum och prövningar som tänjer både hans list och hans mänsklighet till bristningsgränsen.",
-   "Language": "sv-SE"
+   "Language": "sv-SE",
+   "Images": []
   },
   {
    "Title": "奥德赛",
    "Overview": "特洛伊战争结束后，奥德修斯在返回伊萨卡的途中历经艰险，沿途遇到了独眼巨人波吕斐摩斯、塞壬女妖和喀耳刻等神奇生物。",
-   "Language": "zh-CN"
+   "Language": "zh-CN",
+   "Images": []
   },
   {
    "Title": "La Odisea",
    "Overview": "Odiseo, el legendario rey de Ítaca, emprende un largo y peligroso viaje de regreso a casa tras la guerra de Troya. A lo largo de su travesía, se ve obligado a enfrentarse a los caprichos de los dioses, a monstruos mitológicos y a pruebas que ponen a prueba su astucia y su humanidad hasta el límite.",
-   "Language": "es-MX"
+   "Language": "es-MX",
+   "Images": []
   },
   {
    "Title": "Odyseja",
    "Overview": "Odyseusz, legendarny grecki król Itaki, po wojnie trojańskiej wyrusza w długą i niebezpieczną podróż do domu, opisując swoje spotkania z mitycznymi istotami, takimi jak cyklop Polifem, syreny i czarownica-bogini Circe.",
-   "Language": "pl-PL"
+   "Language": "pl-PL",
+   "Images": []
   },
   {
    "Title": "Odissea",
    "Overview": "Ogni leggenda ha un prezzo. Ogni ritorno richiede un sacrificio. Mentre il mare diventa il suo più grande nemico, Ulisse affronta un cammino fatto di illusioni, battaglie e prove impossibili. Un'epica odissea che mette alla prova il coraggio di un uomo contro il volere degli dèi.",
-   "Language": "it-IT"
+   "Language": "it-IT",
+   "Images": []
   },
   {
    "Title": "Одисея",
    "Overview": "Одисей, легендарният цар на Итака, поема на дълго и опасно пътешествие към дома след края на Троянската война. По време на своето странстване той е принуден да се изправи срещу прищевките на боговете, митологични чудовища и изпитания, които изпитват до краен предел както неговата хитрост, така и човечността му.",
-   "Language": "bg-BG"
+   "Language": "bg-BG",
+   "Images": []
   },
   {
    "Title": "มหากาพย์โอดิสซี",
    "Overview": "เรื่องราวที่ดัดแปลงมาจากบทกวีมหากาพย์ชื่อเดียวกันของ โฮเมอร์ ติดตามเรื่องราวของ โอดิสเซียส​ ในการเดินทางกลับบ้านที่แสนอันตราย หลังจากสงครามโทรจัน เปิดเผยให้เห็นถึงการเผชิญหน้าของเขากับ โพลีฟีมัส, เหล่าไซเรน, เซอร์ซี และสิ้นสุดด้วยการกลับมาพบกับ เพเนโลพี ภรรยาของเขาอีกครั้ง",
-   "Language": "th-TH"
+   "Language": "th-TH",
+   "Images": []
   },
   {
    "Title": "האודיסאה",
    "Overview": "לאחר מלחמת טרויה, אודיסאוס עומד בפני מסע מסוכן בחזרה לאיתקה, כשהוא פוגש יצורים כמו הקיקלופ פוליפמוס, הסירנות, וקירקה לאורך המסע.",
-   "Language": "he-IL"
+   "Language": "he-IL",
+   "Images": []
   },
   {
    "Title": "ოდისეა",
    "Overview": "ოდისევსი, ითაკას ლეგენდარული ბერძენი მეფე, ტროას ომის შემდეგ სახლში დაბრუნების ხანგრძლივ და სახიფათო მოგზაურობას იწყებს, სადაც აღწერს ისეთ მითიურ არსებებთან შეხვედრებს, როგორებიც არიან ციკლოპი პოლიფემოსი, სირენები და ჯადოქარი ქალღმერთი კირკე...",
-   "Language": "ka-GE"
+   "Language": "ka-GE",
+   "Images": []
   },
   {
    "Title": "Odiseja",
    "Overview": "Adaptacija istoimenog Homerovog epa prati Odiseja na njegovom opasnom putovanju kući nakon Trojanskog rata, prikazujući njegove susrete s Polifemom, Sirenama, Kirkom, a završava ponovnim susretom sa suprugom Penelopom.",
-   "Language": "hr-HR"
+   "Language": "hr-HR",
+   "Images": []
   },
   {
    "Title": "Odüsszeia",
    "Overview": "Odüsszeusz, Ithaka legendás görög királya a trójai háború után hosszú és veszélyes útra indul hazafelé. Útközben olyan mitikus lényekkel találkozik mint a küklopsz, Polüphémosz, a szirének és a boszorkányistennő, Kirké.  Christopher Nolan következő filmje, az Odüsszeia egy mitikus akcióeposz, melyet számos helyszínen forgattak IMAX® technológiával.",
-   "Language": "hu-HU"
+   "Language": "hu-HU",
+   "Images": []
   },
   {
    "Title": "الأوديسة",
    "Overview": "يتتبع الفيلم رحلة أوديسيوس، الملك الأسطوري لـ \"إيثاكا\"، في عودته الطويلة والخطرة إلى وطنه بعد انتهاء حرب طروادة. تستغرق رحلته عشر سنوات، وخلالها يواجه أوديسيوس العديد من التحديات والمخاطر والمخلوقات الأسطورية",
-   "Language": "ar-SA"
+   "Language": "ar-SA",
+   "Images": []
   },
   {
    "Title": "اُدیسه",
    "Overview": "پس از پایان جنگ تروا، اودیسئوس، پادشاه ایتاکا، سفری طولانی و خطرناک را برای بازگشت به خانه آغاز می‌کند.  او در طول این سفر با موجودات افسانه‌ای، هیولاها، خدایان و خطرات گوناگونی روبه‌رو می‌شود. در همین حال، همسرش پنه‌لوپه و پسرش تلماخوس در انتظار بازگشت او هستند.  این داستان یکی از مشهورترین آثار ادبیات اسطوره‌ای یونان باستان است.",
-   "Language": "fa-IR"
+   "Language": "fa-IR",
+   "Images": []
   },
   {
    "Title": "奧德賽",
    "Overview": "改編自荷馬同名史詩，講述奧德修斯在特洛伊戰爭後的危險歸途，展示他與獨眼巨人波利斐摩斯、海妖、西西裏女巫的遭遇，最後與妻子佩涅洛佩團聚。",
-   "Language": "zh-HK"
+   "Language": "zh-HK",
+   "Images": []
   },
   {
    "Title": "L'Odyssée",
    "Overview": "Ulysse, le légendaire roi grec d'Ithaque, entreprend un périlleux voyage de retour après la guerre de Troie. Son parcours sera marqué par des rencontres avec des êtres mythiques tels que le cyclope Polyphème, les Sirènes et la déesse-sorcière Circé, jusqu’à ses retrouvailles tant attendues avec son épouse, Pénélope.",
-   "Language": "fr-CA"
+   "Language": "fr-CA",
+   "Images": []
   },
   {
    "Title": "Η Οδύσσεια",
    "Overview": "Ο Οδυσσέας, ο θρυλικός βασιλιάς της Ιθάκης, ξεκινά ένα μακρύ και επικίνδυνο ταξίδι για την πατρίδα του μετά τον Τρωικό Πόλεμο. Κατά τη διάρκεια του ταξιδιού του, αναγκάζεται να αντιμετωπίσει τα καπρίτσια των θεών, μυθολογικά τέρατα, καθώς και δοκιμασίες που δοκιμάζουν τόσο την πονηριά όσο και την ανθρωπιά του μέχρι το οριακό τους σημείο.",
-   "Language": "el-GR"
+   "Language": "el-GR",
+   "Images": []
   },
   {
    "Title": "Odisėja",
    "Overview": "Po Trojos karo Odisėjas leidžiasi į dešimtmetį trunkančią ir pavojingą kelionę namo į Itaką. Jį persekioja dievai, gundo sirenos, laukia susidūrimas su vienakiu milžinu Polifemu, o kelią namo temdo magijos kerai. Tuo metu namuose jo žmona Penelopė ir sūnus Telemachas kovoja su negailestingu laiku, nežinia ir sostą užgrobti siekiančiais piršliais. Odisėjas privalo įveikti ne tik jūrų ir dievų išbandymus, bet ir savo paties silpnumą, kad susigrąžintų šeimą, garbę ir karalystę.",
-   "Language": "lt-LT"
+   "Language": "lt-LT",
+   "Images": []
   },
   {
    "Title": "Odiseea",
    "Overview": "Povestea lui Odysseus în călătoria sa periculoasă spre casă după Războiul Troian, prezentând întâlnirile sale cu Polyphemus, Sirenele, Circe și terminând cu reîntâlnirea cu soția sa, Penelope.",
-   "Language": "ro-RO"
+   "Language": "ro-RO",
+   "Images": []
   },
   {
    "Title": "The Odyssey",
    "Overview": "Odysseus, raja legendaris Yunani dari Ithaca, memulai perjalanan panjang dan berbahaya untuk pulang setelah Perang Troya, yang mengisahkan perjumpaannya dengan makhluk-makhluk mitologis seperti Cyclops Polyphemus, para Siren, dan penyihir-dewi Circe.",
-   "Language": "id-ID"
+   "Language": "id-ID",
+   "Images": []
   },
   {
    "Title": "Odüsseia",
    "Overview": "",
-   "Language": "et-EE"
+   "Language": "et-EE",
+   "Images": []
   },
   {
    "Title": "Odisseya",
    "Overview": "Troya müharibəsindən sonra İtaka kralı Odissey kiçik bir qoşunun başında həyat yoldaşı Penelopanın yanına, evinə qayıtmaq üçün yola çıxır. Bu uzun səfər boyunca Odissey saysız-hesabsız sınaqlarla üzləşir, sikloplarla, sirenlərlə və nəhəng adamyeyənlərlə qarşılaşır.",
-   "Language": "az-AZ"
+   "Language": "az-AZ",
+   "Images": []
   },
   {
    "Title": "オデュッセイア",
    "Overview": "トロイア戦争の終結後、イタケーの伝説的な王オデュッセウスは、故郷への長く危険に満ちた帰還の旅に出る。その航海の途上、彼は神々の気まぐれや神話の怪物たち、そして自身の知略と人間性の双方を極限まで試す過酷な試練に立ち向かうことを余儀なくされる――。",
-   "Language": "ja-JP"
+   "Language": "ja-JP",
+   "Images": []
   },
   {
    "Title": "Odiseja",
    "Overview": "Epski spektakel Christopherja Nolana prinaša sodobno upodobitev Homerjevega epa. Po padcu Troje se kralj Odisej poda na nevarno pot proti domovini Itaki. Zaradi zamere bogovom njegovo vračanje traja desetletje, polno mitoloških grozot - od spopada s Kiklopom do petja Siren. Medtem ko se doma Penelopa brani vztrajnih snubcev, mora Odisej premagati lastne slabosti in se soočiti z usodo.",
-   "Language": "sl-SI"
+   "Language": "sl-SI",
+   "Images": []
   },
   {
    "Title": "Odyssea",
    "Overview": "Odysseus  byl král řeckého ostrova Ithaka, který dle legend a básníka Homéra vymyslel slavného Trójského koně, jenž výraznou měrou pomohl obelstít obránce Tróji a ukončit tak vyčerpávající dobývání tohoto města. Po skončení bojů netouží Odysseus po ničem jiném než vrátit se domů, za manželkou Pénelopé a synem Télemachem. Svými odvážnými činy však dle pověstí rozhněval bohy a ti se mu rozhodli návrat co nejvíc zkomplikovat. I proto se slovo „odysea“ stalo synonymem pro cestu plnou překážek, které poutníka odvádějí od jeho cíle, místo toho, aby ho k němu přibližovaly. Zatímco Odysseus vzdoruje bohům, obrům, svůdné kouzelnici Kirké a dalším nebezpečím, jeho žena Pénelopé vzdoruje mužům, kteří chtějí uchvátit ji a s ní celé ithacké království.",
-   "Language": "cs-CZ"
+   "Language": "cs-CZ",
+   "Images": []
   },
   {
    "Title": "Odysea",
    "Overview": "Filmové spracovanie starogréckej epickej básne „Odysea“, ktorú napísal Homér a ktorá rozpráva príbeh ithackého kráľa Odysea (Matt Damon), vracajúceho sa domov po trójskej vojne. Počas svojej desaťročnej púte sa stretáva s množstvom mýtických bytostí a nebezpečných prekážok, aby sa mohol znovu stretnúť so svojou manželkou Penelopé.",
-   "Language": "sk-SK"
+   "Language": "sk-SK",
+   "Images": []
   },
   {
    "Title": "Odiseja",
    "Overview": "Pēc Trojas kara Odisejs, Itakas valdnieks dodas mājās pie savas sievas Pēnelopes. Viņa ceļš mājup būs ilgs un pārbaudījumiem bagāts.",
-   "Language": "lv-LV"
+   "Language": "lv-LV",
+   "Images": []
   },
   {
    "Title": "Адысея",
    "Overview": "",
-   "Language": "be-BY"
+   "Language": "be-BY",
+   "Images": []
   },
   {
    "Title": "দ্য ওডিসি",
    "Overview": "",
-   "Language": "bn-BD"
+   "Language": "bn-BD",
+   "Images": []
   },
   {
    "Title": "द ओडिसी",
    "Overview": "",
-   "Language": "hi-IN"
+   "Language": "hi-IN",
+   "Images": []
   },
   {
    "Title": "Одиссея",
    "Overview": "",
-   "Language": "kk-KZ"
+   "Language": "kk-KZ",
+   "Images": []
   },
   {
    "Title": "Одисеја",
    "Overview": "Одисеј, легендарни краљ Итаке, креће на дуго и опасно путовање кући након Тројанског рата. Током свог путовања, приморан је да се суочи са хировима богова, митолошким чудовиштима и искушењима која истежу и његову лукавост и његову човечност до тачке пуцања.",
-   "Language": "sr-RS"
+   "Language": "sr-RS",
+   "Images": []
   },
   {
    "Title": "ది ఒడిస్సీ",
    "Overview": "",
-   "Language": "te-IN"
+   "Language": "te-IN",
+   "Images": []
   },
   {
    "Title": "دی اوڈیسی",
    "Overview": "",
-   "Language": "ur-PK"
+   "Language": "ur-PK",
+   "Images": []
   },
   {
    "Title": "Ոդիսևս",
    "Overview": "",
-   "Language": "hy-AM"
+   "Language": "hy-AM",
+   "Images": []
   },
   {
    "Title": "Одисеја",
    "Overview": "",
-   "Language": "mk-MK"
+   "Language": "mk-MK",
+   "Images": []
   },
   {
    "Title": "Одиссэй",
    "Overview": "",
-   "Language": "mn-MN"
+   "Language": "mn-MN",
+   "Images": []
   },
   {
    "Title": "The Odyssey",
    "Overview": "Odysseus, de legendarische koning van Ithaca, begint na de Trojaanse Oorlog aan een lange en gevaarlijke reis naar huis. Tijdens zijn tocht krijgt hij te maken met de grillen van goden, mythologische monsters en beproevingen die zowel zijn sluwheid als zijn menselijkheid tot het uiterste op de proef stellen.",
-   "Language": "nl-NL"
+   "Language": "nl-NL",
+   "Images": []
   },
   {
    "Title": "الأوديسة",
    "Overview": "يتتبع الفيلم رحلة أوديسيوس، الملك الأسطوري لـ \"إيثاكا\"، في عودته الطويلة والخطرة إلى وطنه بعد انتهاء حرب طروادة. تستغرق رحلته عشر سنوات، وخلالها يواجه أوديسيوس العديد من التحديات والمخاطر والمخلوقات الأسطورية",
-   "Language": "ar-AE"
+   "Language": "ar-AE",
+   "Images": []
   },
   {
    "Title": "L'Odissea",
    "Overview": "Una epopeia mitològica que segueix la història d'Odisseu i el seu llarg viatge a casa, de deu anys de durada, després de la guerra de Troia.",
-   "Language": "ca-ES"
+   "Language": "ca-ES",
+   "Images": []
   },
   {
    "Title": "ද ඔඩිසි",
    "Overview": "ට්‍රෝජන් යුද්ධයෙන් පසු, ඉතිකාහි සුප්‍රකට රජු වන ඔඩිසියස් සිය මව්බිම බලා දිගු මෙන්ම අන්තරායකර ගමනක් ආරම්භ කරයි. මෙම සංචාරය පුරාම ඔහුට දෙවිවරුන්ගේ විවිධ බලපෑම්වලට, මිථ්‍යා කථා පිටුපස සිටින බියකරු සත්ත්වයන්ට මෙන්ම ඔහුගේ ප්‍රඥාව සහ මනුෂ්‍යත්වය දැඩි ලෙස පරීක්ෂාවට ලක් කෙරෙන අභියෝග රැසකට මුහුණ දීමට සිදුවෙයි.",
-   "Language": "si-LK"
+   "Language": "si-LK",
+   "Images": []
   },
   {
    "Title": "Odisseya",
    "Overview": "Troya urushidan so‘ng Odissey Itakaga qaytishda xavfli safarga duch keladi va yo‘l-yo‘lakay Polifem (tsiklop), Sirenlar hamda Kalipso kabi mavjudotlarga duch keladi.",
-   "Language": "uz-UZ"
+   "Language": "uz-UZ",
+   "Images": []
   },
   {
    "Title": "The Odyssey",
    "Overview": "Odysseus, den legendariske kongen av Ithaca, legger ut på en lang og farefull reise hjem etter den trojanske krig. Underveis blir han tvunget til å møte gudenes luner, mytologiske monstre og prøvelser som tøyer både hans list og hans menneskelighet til bristepunktet.",
-   "Language": "no-NO"
+   "Language": "no-NO",
+   "Images": []
   },
   {
    "Title": "দ্য অডিচি",
    "Overview": "",
-   "Language": "as-AS"
+   "Language": "as-AS",
+   "Images": []
   },
   {
    "Title": "دی اوڈیسی",
    "Overview": "",
-   "Language": "ks-KS"
+   "Language": "ks-KS",
+   "Images": []
   },
   {
    "Title": "ມະຫາກາບໂອດິສຊີ",
    "Overview": "",
-   "Language": "lo-LO"
+   "Language": "lo-LO",
+   "Images": []
   },
   {
    "Title": "奥德赛",
    "Overview": "改编自荷马同名史诗，讲述奥德修斯在特洛伊战争后的危险归途，展示他与独眼巨人波利斐摩斯、海妖、西西里女巫的遭遇，最后与妻子佩涅洛佩团聚。",
-   "Language": "zh-SG"
+   "Language": "zh-SG",
+   "Images": []
   },
   {
    "Title": "The Odyssey",
    "Overview": "Odysseus, den legendariske konge af Ithaka, begiver sig ud på en lang og farefuld rejse hjem efter den trojanske krig. Gennem hele sin rejse bliver han tvunget til at konfrontere gudernes luner, mytologiske monstre og prøvelser, der sætter både hans list og hans menneskelighed på prøve til bristepunktet.",
-   "Language": "da-DK"
+   "Language": "da-DK",
+   "Images": []
   },
   {
    "Title": "தி ஒடிசி",
    "Overview": "",
-   "Language": "ta-IN"
+   "Language": "ta-IN",
+   "Images": []
   },
   {
    "Title": "দ্য ওডিসি",
    "Overview": "",
-   "Language": "bn-IN"
+   "Language": "bn-IN",
+   "Images": []
   },
   {
    "Title": "The Odyssey",
    "Overview": "Odysseus, de legendarische koning van Ithaca, begint na de Trojaanse Oorlog aan een lange en gevaarlijke reis naar huis. Tijdens zijn tocht krijgt hij te maken met de grillen van goden, mythologische monsters en beproevingen die zowel zijn sluwheid als zijn menselijkheid tot het uiterste op de proef stellen.",
-   "Language": "nl-BE"
+   "Language": "nl-BE",
+   "Images": []
   },
   {
    "Title": "Die Odyssee",
    "Overview": "Folgt Odysseus, dem legendären griechischen König von Ithaka, auf seiner langen und gefährlichen Heimreise nach dem Trojanischen Krieg und schildert seine Begegnungen mit mythischen Wesen wie dem Zyklopen Polyphem, den Sirenen und der Hexengöttin Circe, während er versucht, wieder mit seiner Frau Penelope zusammenzukommen.",
-   "Language": "de-AT"
+   "Language": "de-AT",
+   "Images": []
   },
   {
    "Title": "Die Odyssee",
    "Overview": "Folgt Odysseus, dem legendären griechischen König von Ithaka, auf seiner langen und gefährlichen Heimreise nach dem Trojanischen Krieg und schildert seine Begegnungen mit mythischen Wesen wie dem Zyklopen Polyphem, den Sirenen und der Hexengöttin Circe, während er versucht, wieder mit seiner Frau Penelope zusammenzukommen.",
-   "Language": "de-CH"
+   "Language": "de-CH",
+   "Images": []
   },
   {
    "Title": "Die Odyssee",
    "Overview": "Odysseus, die legendariese koning van Ithaka, onderneem ná die Trojaanse Oorlog een lang en gevaarlike reis huis toe. Op pad moet hy die grille van gode, mitologiese monsters en beproewings die hoof bied – uitdagings wat beide sy sluheid en sy menslikheid op die uiterste toets stel.",
-   "Language": "af-ZA"
+   "Language": "af-ZA",
+   "Images": []
   },
   {
    "Title": "The Odyssey",
    "Overview": "Christopher Nolanin ohjaama The Odyssey perustuu Homeroksen klassiseen antiikin kreikkalaiseen eepokseen. Elokuva seuraa Ithakan kuninkaan Odysseuksen vuosikymmenen mittaista, vaarojen täyttämää kotimatkaa Troijan sodan jälkeen sekä hänen perheensä selviytymistaistelua kotirintamalla.  Troijan kukistumisen jälkeen kreikkalainen sotasankari ja Ithakan kuningas Odysseus lähtee miehistöineen pitkälle ja vaaralliselle merimatkalle halki Välimeren palatakseen perheensä luo. Kotimatkalla he joutuvat kohtaamaan oikukkaiden jumalten vihan, petollisia myrskyjä sekä mytologisia hirviöitä, kuten kyklooppi Polyfemoksen, seireenit ja nymfi Kalypson. Samaan aikaan kotona Ithakassa aika on käymässä vähiin, kun hänen vaimonsa kuningatar Penelope ja poikansa prinssi Telemakhos joutuvat äärimmäisen paineen alle valtaistuimesta kilpailevien kosijoiden piirittäessä palatsia.",
-   "Language": "fi-FI"
+   "Language": "fi-FI",
+   "Images": []
   }
  ],
  "Recommendations": [
@@ -1509,7 +1575,19 @@
    "Certification": "16"
   }
  ],
- "Status": null,
  "Collection": null,
- "Homepage": "https://www.universalpictures.com/movies/the-odyssey"
+ "Homepage": "https://www.universalpictures.com/movies/the-odyssey",
+ "Tagline": "Defy the gods.",
+ "Softcore": false,
+ "WikidataId": "Q131547207",
+ "Studios": [
+  {
+   "TmdbId": 33,
+   "Name": "Universal Pictures"
+  },
+  {
+   "TmdbId": 9996,
+   "Name": "Syncopy"
+  }
+ ]
 }

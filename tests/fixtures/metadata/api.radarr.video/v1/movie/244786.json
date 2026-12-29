@@ -147,227 +147,272 @@
   {
    "Title": "Whiplash",
    "Overview": "Under the direction of a ruthless instructor, a talented young drummer begins to pursue perfection at any cost, even his humanity.",
-   "Language": "en-US"
+   "Language": "en-US",
+   "Images": []
   },
   {
    "Title": "Одержимость",
    "Overview": "Эндрю мечтает стать великим. Казалось бы, вот-вот его мечта осуществится. Юношу замечает настоящий гений, дирижер лучшего в стране оркестра. Желание Эндрю добиться успеха быстро становится одержимостью, а безжалостный наставник продолжает подталкивать его все дальше и дальше – за пределы человеческих возможностей. Кто выйдет победителем из этой схватки?",
-   "Language": "ru-RU"
+   "Language": "ru-RU",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Andrew, 19 ans, rêve de devenir l’un des meilleurs batteurs de jazz de sa génération. Mais la concurrence est rude au conservatoire de Manhattan où il s’entraîne avec acharnement. Il a pour objectif d’intégrer le fleuron des orchestres dirigé par Terence Fletcher, professeur féroce et intraitable. Lorsque celui-ci le repère enfin, Andrew se lance, sous sa direction, dans la quête de l’excellence…",
-   "Language": "fr-FR"
+   "Language": "fr-FR",
+   "Images": []
   },
   {
    "Title": "爆裂鼓手",
    "Overview": "年轻的爵士鼓手安德鲁·奈曼就读于全国顶尖的音乐学院，师从令人畏惧的爵士乐导师特伦斯·弗莱彻，在成为顶尖爵士鼓手的道路上奋力挣扎。",
-   "Language": "zh-CN"
+   "Language": "zh-CN",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Andrew studia batteria jazz nella più prestigiosa ed importante scuola di musica di New York, è al suo primo anno e già viene notato da Terence Fletcher, temutissimo e inflessibile insegnante che a sorpresa lo vuole nella propria band. Il ragazzo è eccitato dalla possibilità ma non sa che in realtà sarà un inferno di prove, esercizi e umiliazioni come non pensava fosse possibile. Gli standard richiesti da Fletcher sono mostruosi e progressivamente alienano sempre di più Andrew dalle altre parti della sua vita.",
-   "Language": "it-IT"
+   "Language": "it-IT",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Der 19-jährige Andrew Neiman ist ein begnadeter Schlagzeuger. In einer der renommiertesten Musikschulen des Landes wird er vom Dirigenten Terence Fletcher unter die Fittiche genommen. Der bekannte Bandleader fördert den jungen Drummer, aber er fordert ihn noch mehr: Mit rabiaten Unterrichtsmethoden, die immer mehr zu Gewaltexzessen ausarten, will er Andrew zu Höchstleistungen treiben und führt ihn an seine physischen und emotionalen Grenzen. Der Nachwuchsmusiker stellt sich der Tortur, denn es ist sein sehnlichster Wunsch, einer der größten Schlagzeuger der Welt zu werden. Während sein besorgter Vater Jim immer mehr an den Methoden und den Absichten des Lehrers zweifelt, hält Andrew hartnäckig durch. Doch wieviel mehr kann der Teenager noch ertragen?",
-   "Language": "de-DE"
+   "Language": "de-DE",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "El objetivo de Andrew Neiman, un joven y ambicioso baterista de jazz, es triunfar en el elitista Conservatorio de Música de la Costa Este en el que estudia. Marcado por el fracaso de la carrera literaria de su padre, Andrew alberga sueños de grandeza. Terence Fletcher, un profesor conocido tanto por su talento como por sus rigurosos métodos de enseñanza, dirige el mejor conjunto de jazz del Conservatorio. Cuando Fletcher elige a Andrew y para formar parte del conjunto musical que dirige, cambia para siempre la vida del joven. La pasión de Andrew por alcanzar la perfección se convierte en obsesión, al tiempo que su despiadado profesor lo lleva al límite de su capacidad y de su salud mental.",
-   "Language": "es-ES"
+   "Language": "es-ES",
+   "Images": []
   },
   {
    "Title": "וויפלאש",
    "Overview": "אנדרו, סטודנט צעיר בקולג', חולם להיות מתופף ג'אז מצליח. המורה שלו למוסיקה, פלטשר מעביר אותו משטר לימודים אינטנסיבי ולא שגרתי. שיטת הלימוד של פלטשר מוכיחה עצמה וגורמת לאנדרו לצבור ביטחון עצמי כמתופף, אך מרחיקה אותו מאביו, מחברתו ומחייו הקודמים.",
-   "Language": "he-IL"
+   "Language": "he-IL",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Andrew (Miles Teller) jest utalentowanym młodym perkusistą, uczniem konserwatorium muzycznego na Manhattanie. Chłopak marzy o wielkiej karierze. Aby zrealizować plany, postanawia dołączyć do szkolnej orkiestry jazzowej prowadzonej przez okrutnego nauczyciela Terence'a Fletchera (J.K. Simmons), który często wyładowuje swoje frustracje na uczniach. Pod kierunkiem bezwzględnego Fletchera, Andrew zaczyna dążyć do doskonałości za wszelką cenę - nawet własnego człowieczeństwa.",
-   "Language": "pl-PL"
+   "Language": "pl-PL",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Andrew híres akar lenni. New York, tehát az Egyesült Államok, tehát az egész világ egyik leghíresebb zeneiskolájába, a Shaffer Konzervatóriumba jár, dobolni tanul, rengeteget gyakorol, és mindenre képes volna a siker érdekében. Legalább is, azt hiszi. De találkozik egy tanárral, aki még nála is elszántabb. Ő abban hisz, hogy a tehetséget mindenáron fel kell szabadítani, és ami bujkál, azt ki kell préselni a tanulókból. Akkor is, ha kínlódnak, ha sírnak vagy belehalnak. A kezdő zenész és a sokat látott veterán egymásnak feszül. A tanár felveszi a kezdő dobost a zenekarába, de az első örömöt nagyon sok keserűség követi. És egyikük sem adja fel könnyen, amit elkezdett. Mindketten tartják a ritmust...",
-   "Language": "hu-HU"
+   "Language": "hu-HU",
+   "Images": []
   },
   {
    "Title": "Χωρίς Μέτρο",
    "Overview": "Ο Άντριου Νέιμαν είναι ένας φιλόδοξος ντράμερ της τζαζ, με μόνο πράγμα κατά νου να ξεχωρίσει στην ελίτ της ανατολικής ακτής. Επιφορτισμένος την αποτυχημένη καριέρα του πατέρα του στη συγγραφή, ο Άντριου ζει κάθε μέρα με τη σκέψη να συγκαταλεχθεί στους καλύτερους. Ο Τέρενς Φλέτσερ, εξίσου γνωστός για το ταλέντο του στη μουσική εκπαίδευση με τις τρομακτικές του μεθόδους, είναι επικεφαλής ενός τζαζ γκρουπ στο σχολείο. Θα ανακαλύψει τον Άντριου και θα τον πάρει στην μπάντα. Από αυτό το σημείο, το πάθος του νεαρού για την τελειότητα θα του γίνει εμμονή, ενώ ο αδίστακτος δάσκαλος θα τραβήξει τα όρια τόσο των ικανοτήτων του, όσο και της ψυχής του.",
-   "Language": "el-GR"
+   "Language": "el-GR",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Filmen 'Whiplash' handler om den unge dreng Andrew Neyman, der går på en af de bedste musikskoler i USA, hvor hans underviser er en frygtet og hensynsløs jazz-maestro. Her kæmper han hårdt for at blive en dygtig jazz-trommeslager.  Andrew og hans underviser udvikler efterhånden en umage relation til hinanden, i hans forsøg på at opnå storhed og underviserens stædige insisteren på at stoppe ham.",
-   "Language": "da-DK"
+   "Language": "da-DK",
+   "Images": []
   },
   {
    "Title": "Whiplash: Nos Limites",
    "Overview": "Sob a direção do impiedoso professor Terence Fletcher, Andrew Neiman, um jovem e talentoso baterista, procura a perfeição a qualquer custo, mesmo que isso signifique perder a sua humanidade.",
-   "Language": "pt-PT"
+   "Language": "pt-PT",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Andrew is een veelbelovende 19-jarige drummer die studeert aan een berucht conservatorium in Manhattan. Hij wil echter niet zo maar een muzikant zijn. Achtervolgd door de mislukte carrière van zijn vader, die schrijver was, en de angst dat het wel eens genetisch kan zijn, droomt hij ervan om de top te bereiken.",
-   "Language": "nl-NL"
+   "Language": "nl-NL",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Bir tarafta öğrencilerinin korkulu rüyası, jazz öğretmeni Terrence Fletcher, diğer tarafta \\\"en iyi\\\" olmayı kafaya koymuş, aşırı hırslı genç öğrencisi Andrew Neyman. İki taraf da baskın karakterinden taviz vermeyince çok geçmeden mantık dışı olaylar gelişmeye başlar. Bu süreçte elleri çalışmaktan kanlar içinde kalan Neyman, küfürbaz Fletcher'ın hakaretle bezeli eğitim tekniklerine boyun eğmek zorunda kalır. Ama Neyman'ın da kendine göre numaraları vardır ve en sonunda, karşı karşıya kalacakları müzikal düellodan önce işler iyice çıkmaza girer.",
-   "Language": "tr-TR"
+   "Language": "tr-TR",
+   "Images": []
   },
   {
    "Title": "Одержимість",
    "Overview": "Ендрю мріє стати великим ударником. Здавалося, його мрія от-от здійсниться — ним зацікавився найкращий диригент консерваторії. Але якби ж усе було так просто.",
-   "Language": "uk-UA"
+   "Language": "uk-UA",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Andrew Neiman je devatenáctiletý jazzový bubeník, který sní o slávě, ale není si jistý tím, zda se jeho sny někdy naplní. Pronásledovaný neúspěšnou spisovatelskou kariérou svého otce je rozhodnutý vystoupat až na samotný vrchol nejprestižnější hudební konzervatoře. Jednoho večera na Andrewa, který právě cvičí na bicí, narazí Terence Fletcher, dirigent, proslavený svým učitelským talentem ve stejné míře jako svými nemilosrdnými praktikami. Ačkoliv si spolu toho večera příliš mnoho nesdělí, probudí Fletcher v Andrewovi touhu dosáhnout svého cíle. K Andrewovu překvapení dalšího dne Fletcher požádá o to, aby byl Andrew přidělen k jeho kapele. Tento jediný čin mladíkovi navždy změní život. Zpočátku je Andrew nucen fungovat pouze jako „záskok\" a otáčet partituru hlavnímu bubeníkovi. Ale na příští soutěži, které se kapela účastní, hlavní bubeník řízením osudu či něčím přičiněním ztratí svou partituru. Andrew, který zná celý part nazpaměť, dostane šanci hrát.",
-   "Language": "cs-CZ"
+   "Language": "cs-CZ",
+   "Images": []
   },
   {
    "Title": "Камшичен удар",
    "Overview": "Андрю е обещаващ 19-годишен барабанист в манхатънска музикална школа който изобщо не иска да бъде просто музикант. Преследван от провалената писателска кариера на баща си и белязан от ужаса, че посредствеността може да е наследствена, Андрю непрестанно се стреми към съвършенство. С твърдото решение да не последва пътя на баща си, той репетира всекидневно, докато ръцете му буквално започнат да кървят.",
-   "Language": "bg-BG"
+   "Language": "bg-BG",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "En ung och talangfull trummis har blivit antagen till en av världens mest prestigefyllda musikskolor. Där möts han av en skoningslös professor som är fast besluten att få sina studenter att åstadkomma stordåd, till vilket pris som helst.",
-   "Language": "sv-SE"
+   "Language": "sv-SE",
+   "Images": []
   },
   {
    "Title": "위플래쉬",
    "Overview": "최고의 드러머가 되기 위해서라면 무엇이든 할 각오가 되어있는 음악대학 신입생 앤드류는 아무도 없는 지하실에서 혼자 드럼을 연습하던 중 우연한 기회로 누구든지 성공으로 이끄는 최고의 실력자이지만, 또한 동시에 최악의 폭군인 플렛처 교수에게 발탁되어 그의 밴드에 들어가게 된다. 설레는 마음으로 참가한 첫 연습에서, 그는 플렛처 교수의 진짜 얼굴을 마주치게 된다. 폭언과 학대 속에 좌절과 성취를 동시에 안겨주는 플렛처의 지독한 교육방식은 천재가 되길 갈망하는 앤드류의 집착을 끌어내며 그를 점점 광기로 몰아넣는데...",
-   "Language": "ko-KR"
+   "Language": "ko-KR",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Andrew Neyman on kunnianhimoinen nuori jazz-rumpali, joka on vakaasti päättänyt nousta Yhdysvaltain itärannikolla sijaitsevan eliittikonservatorionsa huipulle. Isänsä epäonnistuneen kirjailijanuran varjostama Andrew janoaa tunnustusta taidoistaan. Terence Fletcher – soitonopettaja, joka on yhtä tunnettu pätevyydestään lahjakkuuksien koulijana kuin kammottavista opetusmenetelmistään – johtaa koulun parasta jazz-yhtyettä. Fletcher huomaa Andrewn kyvyt, siirtää nuoren muusikonalun omaan bändiinsä ja tulee samalla mullistaneeksi tämän elämän ikiajoiksi. Andrewn intohimoinen täydellisyyden tavoittelu muuttuu nopeasti pakkomielteeksi hänen armottoman opettajansa patistaessa häntä kykyjensä – ja lopulta hulluuden – rajamaille.",
-   "Language": "fi-FI"
+   "Language": "fi-FI",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "একটি নির্মম প্রশিক্ষকের নির্দেশনায়, একটি প্রতিভাবান তরুণ ঢাকি, তার দক্ষতায় পরিপূর্ণতা নিয়ে আসার প্রচেষ্টা করে যে কোনো কিছুর বিনিময়ে, এমন কি তার মানবতার বিনিময়েও।",
-   "Language": "bn-BD"
+   "Language": "bn-BD",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Demi impian menjadi pemain drum terhebat, Andrew, drummer muda berbakat mendaftar di sebuah konservatorium musik dengan mentor Terence Fletcher - yang terkenal dengan cara pengajaran sangat brutal.",
-   "Language": "id-ID"
+   "Language": "id-ID",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Andrew e un baterist care se înscrie la un conservator prestigios. Aici, sub îndrumarea celor mai buni profesori, visul său ar putea prinde contur.",
-   "Language": "ro-RO"
+   "Language": "ro-RO",
+   "Images": []
   },
   {
    "Title": "ويبلاش",
    "Overview": "تحت إشراف مدرب لا يرحم ، يبدأ عازف إيقاع شاب موهوب في السعي وراء الكمال بأي ثمن ، حتى إنسانيته.",
-   "Language": "ar-SA"
+   "Language": "ar-SA",
+   "Images": []
   },
   {
    "Title": "ตีให้ลั่น เพราะฝันยังไม่จบ",
    "Overview": "ผลงานจากผู้สร้าง Juno ภาพยนตร์ที่ได้รับเกียรติเปิดเทศกาลหนังซันแด๊นซ์ และได้รับรางวัล Grand Jury Prize มาครอง เรื่องราวของ แอนดรูว์ (รับบทโดย ไมลส์ เทลเลอร์ จาก Divergent) มือกลองหนุ่มวัย 19 ปี ที่ต้องการเป็นมากกกว่าฉากหลังในวงดนตรี โดยความฝันในการเป็นมือกลองระดับโลกก็เริ่มต้นขึ้น เมื่อเขาถูกค้นพบโดย เทอเรนซ์ เฟลชเชอร์ (เจเค ซิมมอนซ์) ครูสอนดนตรีที่มีวิธีการสอนที่เข้มข้น โดยเฉพาะเมื่อเขาเห็นพรสวรรค์ที่อยู่ในตัวเด็กคนนี้ เปิดฉายรอบพิเศษต้อนรับการประกาศผลรางวัลออสการ์ตั้งแต่วันที่ 19 กุมภาพันธ์ ณ โรงภาพยนตร์พารากอนซีนีเพล็กซ์ เอสพลานาดซีนีเพล็กซ์ เมเจอร์ซีนีเพล็กซ์รัชโยธิน เมกาซีนีเพล็กซ์ และเมเจอร์ซีนีเพล็กซ์ เซ็นทรัลเฟสติวัลเชียงใหม่",
-   "Language": "th-TH"
+   "Language": "th-TH",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Mladi bubnjar koji obećava prijavljuje se na slavni muzički konzervatorijum gdje njegove snove o veličini mentoriše instruktor koga ništa ne može zaustaviti da ostvari njegov potrencijal.",
-   "Language": "bs-BS"
+   "Language": "bs-BS",
+   "Images": []
   },
   {
    "Title": "Whiplash: Em Busca da Perfeição",
    "Overview": "Andrew sonha em ser o melhor baterista de sua geração. Ele chama a atenção do impiedoso mestre do jazz Terence Fletcher, que ultrapassa os limites e transforma seu sonho em uma obsessão, colocando em risco a saúde física e mental do jovem músico.",
-   "Language": "pt-BR"
+   "Language": "pt-BR",
+   "Images": []
   },
   {
    "Title": "Mükemmellik Axtarisinda",
    "Overview": "",
-   "Language": "az-AZ"
+   "Language": "az-AZ",
+   "Images": []
   },
   {
    "Title": "Ritam ludila",
    "Overview": "Pod vodstvom nemilosrdnog instruktora, nadareni mladi bubnjar počinje težiti savršenstvu pod svaku cijenu.",
-   "Language": "hr-HR"
+   "Language": "hr-HR",
+   "Images": []
   },
   {
    "Title": "セッション",
    "Overview": "名門音楽学校へと入学し、世界に通用するジャズドラマーになろうと決意するニーマン。そんな彼を待ち受けていたのは、鬼教師として名をはせるフレッチャーだった。ひたすら罵声を浴びせ、完璧な演奏を引き出すためには暴力をも辞さない彼におののきながらも、その指導に必死に食らい付いていくニーマン。だが、フレッチャーのレッスンは次第に狂気じみたものへと変化していく。",
-   "Language": "ja-JP"
+   "Language": "ja-JP",
+   "Images": []
   },
   {
    "Title": "Atkirtis",
    "Overview": "Šeiferio muzikos mokyklos studentas Endriu (akt. Miles Teller) svajoja tapti didžiu būgnininku. Regis, talentingo vaikino svajonė yra ranka pasiekiama – jaunuolį pastebi geriausio šalies džiazo orkestro dirigentas (akt. J. K. Simmons), užnugaryje vadinamas tiesiog genijumi. Pamažu Endriu noras tapti geriausiu virsta apsėdimu ir manija, o geležiniu kumščiu orkestrui diriguojantis Flečeris vis labiau stumia jį už žmogaus galimybių ribos. Tačiau ar Endriu pasiryžęs įgyvendinti svajonę pagal radikalius ir protu nesuvokiamus dirigento įgeidžius, ar tėra silpnas ir palūžti linkęs verksnys?",
-   "Language": "lt-LT"
+   "Language": "lt-LT",
+   "Images": []
   },
   {
    "Title": "進擊的鼓手",
    "Overview": "立志成為頂尖爵士鼓手的安德魯，進入音樂學院的第一天就遇上魔鬼教師費查，費查教學手段變態激烈，而安德魯更是不計代價瘋狂練習，對音樂皆懷抱深遠理想的兩人在激烈交鋒下，終將彼此推至人性的懸崖。",
-   "Language": "zh-TW"
+   "Language": "zh-TW",
+   "Images": []
   },
   {
    "Title": "Whiplash: Música y Obsesión",
    "Overview": "El objetivo de Andrew Neiman, un joven y ambicioso baterista de jazz, es triunfar en el elitista Conservatorio de Música de la Costa Este en el que estudia. Marcado por el fracaso de la carrera literaria de su padre, Andrew alberga sueños de grandeza. Terence Fletcher, un profesor conocido tanto por su talento como por sus rigurosos métodos de enseñanza, dirige el mejor conjunto de jazz del Conservatorio. Cuando Fletcher elige a Andrew y para formar parte del conjunto musical que dirige, cambia para siempre la vida del joven. La pasión de Andrew por alcanzar la perfección se convierte en obsesión, al tiempo que su despiadado profesor lo lleva al límite de su capacidad y de su salud mental.",
-   "Language": "es-MX"
+   "Language": "es-MX",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Andrew Neiman je mladý a ambiciózny džezový bubeník, pevne rozhodnutý presadiť sa na elitnej hudobnej akadémii na východnom pobreží USA. Andrew, na ktorom sa negatívne podpísala skrachovaná spisovateľská kariéra jeho otca, dňom i nocou živí nádej, že sa z neho stane velikán. Pedagóg Terence Fletcher, známy pre svoj učiteľský talent ako aj pre svoje desivé metódy, vedie najlepší džezový ansámbel na škole. Fletcher objaví Andrewa a preradí ho do svojej kapely, čím mladíkovi navždy zmení život. Z jeho vášne pre dokonalosť sa rýchlo stáva posadnutosť, keď ho bezcitný mentor neustále tlačí na pokraj jeho schopností - aj zdravého rozumu.",
-   "Language": "sk-SK"
+   "Language": "sk-SK",
+   "Images": []
   },
   {
    "Title": "Khát Vọng Nhịp Điệu",
    "Overview": "Trong “Whiplash”, Miles Teller vào vai Andrew Neyman, một tay trống nhạc jazz trẻ khá tham vọng và quyết tâm theo đuổi đỉnh cao trong sự nghiệp âm nhạc bên bờ biển miền Đông nước Mỹ. Ám ảnh bởi sự nghiệp viết nhạc thất bại của người cha, Andrew ngày đêm nung nấu trở thành một nhạc công vĩ đại. Nhân vật thứ hai, Terence Fletcher (Simmons) là một huấn luyện viên nổi danh nhờ tài năng giảng dạy nhưng cũng khét tiếng bởi các phương pháp khắc nghiệt của ông, chuyên dẫn dắt các tài năng nhạc jazz hàng đầu trong trường nhạc. Fletcher phát hiện ra Andrew và mang tay trống về ban nhạc riêng của mình, thay đổi mãi mãi cuộc đời của chàng trai trẻ. Đam mê vươn tới sự hoàn hảo khiến Andrew rơi vào vòng xoáy của sự ám ảnh, bởi ông thầy tàn nhẫn ...",
-   "Language": "vi-VN"
+   "Language": "vi-VN",
+   "Images": []
   },
   {
    "Title": "Ritem norosti",
    "Overview": "Devetnajstletni Andrew je ambiciozen študent jazz bobnov na prestižnem glasbenem konservatoriju. V strahu pred povprečnostjo vadi dneve in noči. Ko ga ugledni in strahospoštovani glasbeni profesor Fletcher povabi v elitni šolski jazz ansambel, se njegovo življenje spremeni za vedno. Fletcherjeve brutalne, sadistične metode še bolj podžgejo Andrewovo obsedenost, da bi dosegel popolnost za vsako ceno, neizprosni učitelj pa ga žene na rob njegovih sposobnosti in zdravja. Film je od premiere na filmskemu festivalu Sundance 2014, kjer je povzročil pravo senzacijo in osvojil tako nagrado žirije kot nagrado občinstva, zagotovljena festivalska uspešnica, pospremljena s stoječimi ovacijami, kjerkoli se pojavi.",
-   "Language": "sl-SI"
+   "Language": "sl-SI",
+   "Images": []
   },
   {
    "Title": "Ритам лудила",
    "Overview": "Ендру Ниман је амбициозни млади џез-бубњар, одлучан да постане један од најбољих на свом елитном музичком конзерваторијуму на источној обали САД-а. Оптерећен неуспешном списатељском каријером свог оца, Ендру даноноћно вежба да би постао један од великана. Теренс Флечер, професор познат по свом предавачком таленту, али и по застрашујућим педагошким методама, предводи најбољи џез-оркестар у школи. Флечер открива Ендруа и пребацује перспективног бубњара у свој бенд, заувек мењајући живот овог младића. Ендруова жеља да достигне савршенство убрзо прераста у опсесију, док га бескрупулозни професор непрестано гура преко границе његових могућности – и здравог разума.",
-   "Language": "sr-RS"
+   "Language": "sr-RS",
+   "Images": []
   },
   {
    "Title": "شلاق",
    "Overview": "اندرو (مایلز تلر) که پدرش یک نویسنده ناموفق است و وضع مالی زیاد خوبی ندارد وارد یک آکادمی موسیقی می شود تا هنر درام خود را به مرحله حرفه ای برساند اما در آنجا با مربی ای بسیار سخت گیر روبرو می شود که...",
-   "Language": "fa-IR"
+   "Language": "fa-IR",
+   "Images": []
   },
   {
    "Title": "鼓動真我",
    "Overview": "受寫作事業失敗的父親影響，19 歲 Andrew（米爾斯泰勒\r 飾），一心想成為東岸爵士樂鼓神，因為不知美夢能否成真，唯有日練夜練…\r 某夜苦練之際，竟被校內的魔鬼導師 Terence Fletcher（J.K. 西蒙斯\r 飾）賞識，獲安排到旗下的校內爵士樂隊。Andrew 癒在打鼓上追求完美，跟全世界距離便癒來癒遠，惟獨跟 Terence 癒接近，但 Terence 的瘋狂性格，亦同時在破壞這段師生關係，Andrew 漸漸變成世上最孤獨的人。\r Andrew 終於踏上著名的卡內基音樂廳（Carnegie Hall）大舞台，這最後一戰，可能令他成為全國最偉大的少年鼓神，亦可能令他步入真正瘋狂！",
-   "Language": "zh-HK"
+   "Language": "zh-HK",
+   "Images": []
   },
   {
    "Title": "შეპყრობილი",
    "Overview": "",
-   "Language": "ka-GE"
+   "Language": "ka-GE",
+   "Images": []
   },
   {
    "Title": "Atsitiens",
    "Overview": "Endrjū ir jauns un ambiciozs džeza bundzinieks, gatavs kļūt par labāko no labākajiem ASV austrumkrasta mūzikas akadēmijā – atspēriena punktā uz lielo skatuvi. Despotiskais pasniedzējs Terenss pamana Endrjū un iekļauj viņu džeza orķestra sastāvā – uz visiem laikiem izmainot jaunieša dzīvi.\r Endrjū vēlme kļūt par labāko drīz pārvēršas apsēstībā, un Terensa nežēlīgās mācību metodes nostāda viņu gan uz fizisko spēju, gan arī saprāta robežas.",
-   "Language": "lv-LV"
+   "Language": "lv-LV",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "L'Andrew Neiman és un bateria jove i ambiciós. La seva carrera canvia quan en Terence Fletcher, que dirigeix el conjunt de jazz d'un conservatori de prestigi, el tria per formar part del grup. La passió de noi, combinada amb l'exigència del professor, portarà el protagonista al límit de les seves capacitats.",
-   "Language": "ca-ES"
+   "Language": "ca-ES",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Ambitsioonikas noor džässtrummar Andrew Neyman (Miles Teller) õpib mainekas konservatooriumis, janunedes olla parimatest parim. Terence Fletcher (J.K. Simmons) on pedagoog, kes on tuntud nii oma akadeemilise võimekuse kui ka küsitavalt tooreste meetodite poolest. Fletcher avastab Andrew talendi ning kutsub püüdliku õpilase oma elitaarsesse džässansamblisse. Andrew püüdlus saavutada täiuslikkus eskaleerub märkamatult kinnisideeks, samal ajal kui halastamatu õpetaja poisi võimete piire otsib ning ta murdumise äärele viib.",
-   "Language": "et-EE"
+   "Language": "et-EE",
+   "Images": []
   },
   {
    "Title": "Whiplash",
    "Overview": "Un aspirant batteur fait ses preuves auprès du chef de l'orchestre de jazz d'une prestigieuse école de musique, un individu manipulateur usant de violence et de cruauté mentale.",
-   "Language": "fr-CA"
+   "Language": "fr-CA",
+   "Images": []
   }
  ],
  "Recommendations": [
@@ -1301,7 +1346,23 @@
    "Certification": "R"
   }
  ],
- "Status": null,
  "Collection": null,
- "Homepage": "https://www.sonyclassics.com//film//whiplash#"
+ "Homepage": "https://www.sonyclassics.com//film//whiplash#",
+ "Tagline": "Do your best, he said…",
+ "Softcore": false,
+ "WikidataId": "Q15648198",
+ "Studios": [
+  {
+   "TmdbId": 2266,
+   "Name": "Bold Films"
+  },
+  {
+   "TmdbId": 3172,
+   "Name": "Blumhouse Productions"
+  },
+  {
+   "TmdbId": 32157,
+   "Name": "Right of Way Films"
+  }
+ ]
 }
