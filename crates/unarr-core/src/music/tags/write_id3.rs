@@ -17,9 +17,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use chrono::Datelike;
 
 use super::genres;
-use super::id3v2::{decode, split_strings, StringType};
+use super::id3v2::{decode, split_strings, split_v3_text, text_room, StringType};
 use super::write::Picture;
-use super::{AudioTag, TagError, TagResult};
+use super::{AudioTag, Room, TagError, TagResult};
 
 /// `Id3v2.Tag.UseNumericGenres`: true until Lidarr's first ID3v2 write
 /// turns it off, for the rest of the process.
@@ -91,26 +91,20 @@ fn correct_encoding(ty: u8, version: u8) -> u8 {
     }
 }
 
-/// The text frames whose ID3v2.3 text splits on `/`.
-const SLASH_LISTS: &[&[u8; 4]] = &[
-    b"TCOM", b"TEXT", b"TMCL", b"TOLY", b"TOPE", b"TSOC", b"TSOP", b"TSO2", b"TPE1", b"TPE2", b"TPE3",
-    b"TPE4",
-];
-
 /// `TextInformationFrame` (and `UserTextInformationFrame`, `TXXX`, whose
 /// first field is the description).
 #[derive(Debug, Clone)]
-struct Text {
+struct Text<'a> {
     /// The data as read, until something parses it.
-    raw: Option<Vec<u8>>,
+    raw: Option<&'a [u8]>,
     raw_version: u8,
     raw_encoding: u8,
     encoding: u8,
     fields: Vec<String>,
 }
 
-impl Text {
-    fn new(encoding: u8) -> Text {
+impl Text<'_> {
+    fn new(encoding: u8) -> Self {
         Text {
             raw: None,
             raw_version: 0,
@@ -131,30 +125,7 @@ impl Text {
         if self.raw_version > 3 || id == b"TXXX" {
             fields = split_strings(&data[1..], ty);
         } else if data.len() > 1 && data.get(1..1 + delim.len()) != Some(delim) {
-            let mut value = decode(&data[1..], ty);
-            if let Some(i) = value.find('\0') {
-                value.truncate(i);
-            }
-            if SLASH_LISTS.contains(&id) {
-                fields.extend(value.split('/').map(String::from));
-            } else if id == b"TCON" {
-                while value.len() > 1 && value.starts_with('(') {
-                    let Some(closing) = value.find(')') else { break };
-                    let number = value[1..closing].to_string();
-                    value = value[closing + 1..].trim_start_matches(['/', ' ']).to_string();
-                    if let Some(text) = genres::text_to_audio(&number) {
-                        if value.starts_with(text) {
-                            value = value[text.len()..].trim_start_matches(['/', ' ']).to_string();
-                        }
-                    }
-                    fields.push(number);
-                }
-                if !value.is_empty() {
-                    fields.extend(value.split(['/', ';']).map(String::from));
-                }
-            } else {
-                fields.push(value);
-            }
+            fields = split_v3_text(id, &decode(&data[1..], ty));
         }
         while fields.last().is_some_and(|f| f.is_empty()) {
             fields.pop();
@@ -164,9 +135,9 @@ impl Text {
 
     /// `RenderFields`.
     fn render(&mut self, id: &[u8; 4], version: u8) -> Vec<u8> {
-        if let Some(raw) = &self.raw {
+        if let Some(raw) = self.raw {
             if self.raw_version == version && self.raw_encoding == UTF8 {
-                return raw.clone();
+                return raw.to_vec();
             }
         }
         self.parse(id);
@@ -216,24 +187,24 @@ impl Text {
 }
 
 #[derive(Debug, Clone)]
-enum Body {
-    Text(Text),
+enum Body<'a> {
+    Text(Text<'a>),
     Ufid {
         owner: String,
         identifier: Vec<u8>,
     },
     /// `AttachmentFrame` as read: written back as it was.
-    RawPicture(Vec<u8>),
-    NewPicture(Picture),
+    RawPicture(&'a [u8]),
+    NewPicture(Picture<'a>),
     /// `UnknownFrame`: its data as it was.
-    Unknown(Vec<u8>),
+    Unknown(&'a [u8]),
 }
 
 #[derive(Debug, Clone)]
-struct Frame {
+struct Frame<'a> {
     /// The ID3v2.4 identifier (`TORY` and `TYER` read as `TDOR`, `TDRC`).
     id: [u8; 4],
-    body: Body,
+    body: Body<'a>,
 }
 
 /// ID3v2.3's names for ID3v2.4 frames (`FrameHeader.ConvertId`).
@@ -295,17 +266,17 @@ fn syncsafe_bytes(v: u32) -> [u8; 4] {
 
 /// `Id3v2.Tag` as `AudioTag.Write` uses it.
 #[derive(Debug, Clone)]
-struct Id3v2 {
+struct Id3v2<'a> {
     version: u8,
     revision: u8,
     /// The size the header gave (padding included), 0 for a new tag.
     tag_size: u32,
-    frames: Vec<Frame>,
+    frames: Vec<Frame<'a>>,
 }
 
-impl Id3v2 {
+impl<'a> Id3v2<'a> {
     /// A tag `StartTag.AddTag` creates: ID3v2.3 (`DefaultVersion`).
-    fn new() -> Id3v2 {
+    fn new() -> Self {
         Id3v2 {
             version: 3,
             revision: 0,
@@ -315,7 +286,7 @@ impl Id3v2 {
     }
 
     /// `Tag(ByteVector)` over the whole tag, header included.
-    fn parse(data: &[u8]) -> TagResult<Id3v2> {
+    fn parse(data: &'a [u8], room: &mut Room) -> TagResult<Self> {
         if data.len() < 10 || &data[..3] != b"ID3" {
             return unsupported("no ID3v2 header");
         }
@@ -351,7 +322,8 @@ impl Id3v2 {
             } as usize;
             let flags = &body[pos + 8..pos + 10];
             let start = pos + 10;
-            pos = start + size;
+            // Past the tag's end, however far, is past it.
+            pos = start.saturating_add(size);
             if size == 0 {
                 // Kept out of the render (`TagAlterPreservation`).
                 continue;
@@ -370,11 +342,15 @@ impl Id3v2 {
             if known_unsupported(&id) {
                 return unsupported("an ID3v2 frame Unarr does not render");
             }
+            if id[0] == b'T' {
+                text_room(&id, data, version, room)?;
+            }
+            room.values(1)?;
             let body = if id == *b"APIC" {
-                Body::RawPicture(data.to_vec())
+                Body::RawPicture(data)
             } else if id[0] == b'T' {
                 Body::Text(Text {
-                    raw: Some(data.to_vec()),
+                    raw: Some(data),
                     raw_version: version,
                     raw_encoding: data.first().copied().unwrap_or(0),
                     encoding: UTF8,
@@ -390,7 +366,7 @@ impl Id3v2 {
                     identifier: data[nul + 1..].to_vec(),
                 }
             } else {
-                Body::Unknown(data.to_vec())
+                Body::Unknown(data)
             };
             frames.push(Frame { id, body });
         }
@@ -632,7 +608,11 @@ impl Id3v2 {
     fn render(&mut self) -> Vec<u8> {
         self.remove_frames(b"TMCL");
         let version = self.version;
-        let mut data = Vec::new();
+        // The header first, its size written once the rest is.
+        let mut out = Vec::with_capacity(self.tag_size as usize + 4096);
+        out.extend(b"ID3");
+        out.extend([version, self.revision, 0, 0, 0, 0, 0]);
+        let start = out.len();
         for i in 0..self.frames.len() {
             let id = self.frames[i].id;
             match &mut self.frames[i].body {
@@ -647,7 +627,7 @@ impl Id3v2 {
                                 let mut f = Text::new(encoding);
                                 f.fields = vec![s];
                                 let fields = f.render(pid, version);
-                                data.extend(frame_bytes(*pid, &fields, version));
+                                push_frame(&mut out, *pid, &[&fields], version);
                             };
                             let at = |r: std::ops::Range<usize>| c[r].iter().collect::<String>();
                             part(b"TYER", at(0..4));
@@ -659,15 +639,14 @@ impl Id3v2 {
                         }
                     }
                     let fields = t.render(&id, version);
-                    data.extend(frame_bytes(from_v4(id, version), &fields, version));
+                    push_frame(&mut out, from_v4(id, version), &[&fields], version);
                 }
                 Body::Ufid { owner, identifier } => {
                     let mut fields = latin1(owner);
                     fields.push(0);
-                    fields.extend_from_slice(identifier);
-                    data.extend(frame_bytes(id, &fields, version));
+                    push_frame(&mut out, id, &[&fields, identifier], version);
                 }
-                Body::RawPicture(raw) => data.extend(frame_bytes(id, raw, version)),
+                Body::RawPicture(raw) => push_frame(&mut out, id, &[raw], version),
                 Body::NewPicture(p) => {
                     let encoding = correct_encoding(UTF8, version);
                     let mut fields = vec![encoding];
@@ -676,42 +655,40 @@ impl Id3v2 {
                     fields.push(p.kind as u8);
                     fields.extend(encode(&p.description, encoding));
                     fields.extend_from_slice(delimiter(encoding));
-                    fields.extend_from_slice(&p.data);
-                    data.extend(frame_bytes(id, &fields, version));
+                    push_frame(&mut out, id, &[&fields, &p.data], version);
                 }
-                Body::Unknown(raw) => data.extend(frame_bytes(from_v4(id, version), raw, version)),
+                Body::Unknown(raw) => push_frame(&mut out, from_v4(id, version), &[raw], version),
             }
         }
-        let padding = if (data.len() as u32) < self.tag_size {
-            (self.tag_size as usize) - data.len()
+        let len = out.len() - start;
+        let len = if len < self.tag_size as usize {
+            self.tag_size as usize
         } else {
-            1024
+            len + 1024
         };
-        data.resize(data.len() + padding, 0);
-        let mut out = b"ID3".to_vec();
-        out.push(version);
-        out.push(self.revision);
-        out.push(0);
-        out.extend(syncsafe_bytes(data.len() as u32));
-        out.extend(data);
+        out.resize(start + len, 0);
+        out[start - 4..start].copy_from_slice(&syncsafe_bytes(len as u32));
         out
     }
 }
 
-/// `Frame.Render`: the header, then the fields; no fields, no frame.
-fn frame_bytes(id: [u8; 4], fields: &[u8], version: u8) -> Vec<u8> {
-    if fields.is_empty() {
-        return Vec::new();
+/// `Frame.Render` at the end of `out`: the header, then the fields, in
+/// `parts`; no fields, no frame.
+fn push_frame(out: &mut Vec<u8>, id: [u8; 4], parts: &[&[u8]], version: u8) {
+    let len = parts.iter().map(|p| p.len()).sum::<usize>() as u32;
+    if len == 0 {
+        return;
     }
-    let mut out = id.to_vec();
-    if version == 4 {
-        out.extend(syncsafe_bytes(fields.len() as u32));
+    out.extend(id);
+    out.extend(if version == 4 {
+        syncsafe_bytes(len)
     } else {
-        out.extend((fields.len() as u32).to_be_bytes());
-    }
+        len.to_be_bytes()
+    });
     out.extend([0, 0]);
-    out.extend_from_slice(fields);
-    out
+    for part in parts {
+        out.extend_from_slice(part);
+    }
 }
 
 /// `Id3v1.Tag`.
@@ -797,7 +774,7 @@ impl Id3v1 {
 
     /// `Tag.CopyTo` from the ID3v2 tag into a new ID3v1 one: the getters
     /// the copy calls, which parse their frames, and what ID3v1 keeps.
-    fn copied_from(v2: &mut Id3v2) -> Id3v1 {
+    fn copied_from(v2: &mut Id3v2<'_>) -> Id3v1 {
         let mut t = Id3v1::new();
         let title = v2.get_text(b"TIT2");
         t.title = Some(title.map(|s| s.trim().to_string()).unwrap_or_default());
@@ -842,7 +819,7 @@ struct MpegTags {
     end_len: u64,
 }
 
-fn read_mpeg(path: &Path) -> TagResult<MpegTags> {
+fn read_mpeg(path: &Path, room: &mut Room) -> TagResult<MpegTags> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
@@ -864,6 +841,7 @@ fn read_mpeg(path: &Path) -> TagResult<MpegTags> {
         if size > len {
             return Err(TagError::Corrupt("Does not contain enough tag data.".into()));
         }
+        room.bytes(size)?;
         id3v2 = Some(read_at(0, size)?);
         start = size;
         let next = read_at(start, 8)?;
@@ -900,10 +878,11 @@ fn read_mpeg(path: &Path) -> TagResult<MpegTags> {
 pub(super) fn write_mpeg(
     path: &Path,
     tag: &AudioTag,
-    picture: Option<Picture>,
+    picture: Option<Picture<'_>>,
     scrub: bool,
 ) -> TagResult<()> {
-    let parts = read_mpeg(path)?;
+    let mut room = Room::default();
+    let parts = read_mpeg(path, &mut room)?;
     // `ReadEnd`: the ID3v1 tag made first, from the ID3v2 tag, then an
     // ID3v2 tag made if there is none (from the ID3v1 tag: only a scrubbed
     // file, whose ID3v1 tag is empty, gets here).
@@ -911,9 +890,9 @@ pub(super) fn write_mpeg(
         (Id3v2::new(), Id3v1::new())
     } else {
         match (parts.id3v2.as_deref(), parts.id3v1.as_deref()) {
-            (Some(v2), Some(v1)) => (Id3v2::parse(v2)?, Id3v1::parse(v1)),
+            (Some(v2), Some(v1)) => (Id3v2::parse(v2, &mut room)?, Id3v1::parse(v1)),
             (Some(v2), None) => {
-                let mut v2 = Id3v2::parse(v2)?;
+                let mut v2 = Id3v2::parse(v2, &mut room)?;
                 let v1 = Id3v1::copied_from(&mut v2);
                 (v2, v1)
             }
@@ -931,7 +910,7 @@ fn strs(v: &[String]) -> Vec<&str> {
 
 /// The setters `AudioTag.Write` calls on the file's tag (both tags), then
 /// its ID3v2 branch.
-fn apply(v2: &mut Id3v2, v1: &mut Id3v1, t: &AudioTag, picture: Option<Picture>) {
+fn apply<'a>(v2: &mut Id3v2<'a>, v1: &mut Id3v1, t: &AudioTag, picture: Option<Picture<'a>>) {
     v2.set_opt(b"TIT2", t.title.as_deref());
     v1.title = Some(t.title.as_deref().map(str::trim).unwrap_or("").to_string());
     v2.set_text(b"TPE1", &strs(&t.performers));

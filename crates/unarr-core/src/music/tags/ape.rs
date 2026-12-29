@@ -3,7 +3,7 @@
 
 use super::genres;
 use super::id3v2::{split_strings, StringType};
-use super::{corrupt, try_parse_date, Extras, TagFields, TagResult};
+use super::{corrupt, try_parse_date, Extras, Room, TagFields, TagResult};
 
 pub const FOOTER_SIZE: usize = 32;
 pub const IDENTIFIER: &[u8; 8] = b"APETAGEX";
@@ -37,12 +37,11 @@ impl Footer {
     /// `CompleteTagSize`: the items and the footer, and the header if there
     /// is one.
     pub fn complete_size(&self) -> usize {
-        self.tag_size as usize
-            + if self.flags & HEADER_PRESENT != 0 {
-                FOOTER_SIZE
-            } else {
-                0
-            }
+        (self.tag_size as usize).saturating_add(if self.flags & HEADER_PRESENT != 0 {
+            FOOTER_SIZE
+        } else {
+            0
+        })
     }
 }
 
@@ -51,8 +50,9 @@ struct Item {
     key: String,
     binary: bool,
     text: Vec<String>,
-    data_len: usize,
-    data: Vec<u8>,
+    /// The size of a binary item's data after its file name, as a picture
+    /// has one.
+    picture: Option<usize>,
 }
 
 /// `Ape.Tag`.
@@ -88,7 +88,7 @@ const PICTURE_ITEMS: &[&str] = &[
 
 impl Tag {
     /// The tag whose footer ends at `footer_end` in `data`.
-    pub fn parse_at_footer(data: &[u8], footer_start: usize) -> TagResult<Tag> {
+    pub(crate) fn parse_at_footer(data: &[u8], footer_start: usize, room: &mut Room) -> TagResult<Tag> {
         let footer = Footer::parse(&data[footer_start..])?;
         let items_len = (footer.tag_size as usize).saturating_sub(FOOTER_SIZE);
         if footer_start < items_len {
@@ -109,11 +109,15 @@ impl Tag {
             };
             let key = String::from_utf8_lossy(&items[pos + 8..pos + 8 + nul]).into_owned();
             let value_start = pos + 8 + nul + 1;
-            if value_start + size > items.len() {
+            if size > items.len() - value_start {
                 break;
             }
             let value = &items[value_start..value_start + size];
             let binary = (flags >> 1) & 3 == 1;
+            room.text(key.as_bytes(), 1, b"")?;
+            if !binary {
+                room.text(value, 1, b"\0")?;
+            }
             tag.items.push(Item {
                 key,
                 binary,
@@ -122,8 +126,11 @@ impl Tag {
                 } else {
                     split_strings(value, StringType::Utf8)
                 },
-                data_len: size,
-                data: if binary { value.to_vec() } else { Vec::new() },
+                picture: if binary {
+                    value.iter().position(|b| *b == 0).map(|n| size - n - 1)
+                } else {
+                    None
+                },
             });
             pos = value_start + size;
         }
@@ -179,8 +186,8 @@ impl Tag {
         let picture_sizes = self
             .items
             .iter()
-            .filter(|i| i.binary && PICTURE_ITEMS.iter().any(|p| p.eq_ignore_ascii_case(&i.key)))
-            .filter_map(|i| i.data.iter().position(|b| *b == 0).map(|n| i.data_len - n - 1))
+            .filter(|i| PICTURE_ITEMS.iter().any(|p| p.eq_ignore_ascii_case(&i.key)))
+            .filter_map(|i| i.picture)
             .collect();
         TagFields {
             title: self.string("Title"),

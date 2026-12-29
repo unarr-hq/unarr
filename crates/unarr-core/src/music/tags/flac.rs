@@ -3,7 +3,7 @@
 use super::mpeg::read_outer;
 use super::source::Source;
 use super::xiph::Comment;
-use super::{corrupt, ticks_from_seconds, total_seconds, Codec, ReadFile, TagResult, TagTypes};
+use super::{corrupt, ticks_from_seconds, total_seconds, Codec, ReadFile, Room, TagResult, TagTypes};
 
 /// `Flac.StreamHeader` over the 34 bytes of `STREAMINFO`.
 #[derive(Debug, Clone, Copy)]
@@ -47,7 +47,8 @@ impl StreamHeader {
 /// `Flac.File`: the tags around the stream (ID3v2 before `fLaC`, ID3v1 or
 /// APE after), the metadata blocks, the stream header.
 pub fn read(src: &mut Source) -> TagResult<ReadFile> {
-    let outer = read_outer(src)?;
+    let mut room = Room::default();
+    let outer = read_outer(src, &mut room)?;
     // `ReadBlocks`: `fLaC` is looked for from the start, a window at a time.
     const WINDOW: usize = 64 * 1024;
     let mut pos = outer.start;
@@ -67,6 +68,8 @@ pub fn read(src: &mut Source) -> TagResult<ReadFile> {
     let mut comment: Option<Comment> = None;
     let mut pictures = Vec::new();
     loop {
+        // Each block is read and let go: their number counts, not their size.
+        room.values(1)?;
         let h = src.read(pos, 4)?;
         if h.len() < 4 {
             return corrupt("Block header could not be read.");
@@ -85,7 +88,7 @@ pub fn read(src: &mut Source) -> TagResult<ReadFile> {
         first = false;
         match ty {
             0 if stream_info.is_none() => stream_info = Some(body.to_vec()),
-            4 if comment.is_none() => comment = Some(Comment::parse(body)),
+            4 if comment.is_none() => comment = Some(Comment::parse(body, &mut room)?),
             6 => {
                 if let Some(size) = picture_size(body) {
                     pictures.push(size);
@@ -144,12 +147,13 @@ pub fn read(src: &mut Source) -> TagResult<ReadFile> {
 /// A `PICTURE` block's data size.
 fn picture_size(b: &[u8]) -> Option<usize> {
     let be = |i: usize| {
-        b.get(i..i + 4)
+        b.get(i..)?
+            .get(..4)
             .map(|x| u32::from_be_bytes([x[0], x[1], x[2], x[3]]) as usize)
     };
     let mut p = 4;
-    p += 4 + be(p)?;
-    p += 4 + be(p)?;
-    p += 16;
-    be(p)
+    for _ in 0..2 {
+        p = be(p)?.checked_add(p + 4)?;
+    }
+    be(p.checked_add(16)?)
 }

@@ -11,7 +11,7 @@ use chrono::Datelike;
 
 use crate::net_regex;
 use crate::parser::netregex::{Lazy, NetCaptures, NetRegex};
-use crate::parser::title::remove_accent;
+use crate::parser::title::{remove_accent, MAX_TITLE_LEN};
 
 pub use quality::{parse_quality, ParsedAudioQuality};
 
@@ -178,8 +178,13 @@ pub fn remove_file_extension(title: &str) -> String {
     })
 }
 
-/// `ValidateBeforeParsing`.
+/// `ValidateBeforeParsing`, with the length Sonarr's and Radarr's parsers
+/// here take. Not in the original.
 fn validate_before_parsing(title: &str) -> bool {
+    if title.chars().count() > MAX_TITLE_LEN {
+        tracing::debug!("A title of over {MAX_TITLE_LEN} characters is not parsed");
+        return false;
+    }
     let lower = title.to_lowercase();
     if lower.contains("password") && lower.contains("yenc") {
         return false;
@@ -550,6 +555,16 @@ pub fn parse_music_path(path: &str) -> Option<ParsedTrackInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_title_over_the_limit_is_not_parsed() {
+        let title = |n: usize| format!("Artist - {} (2020) [FLAC]", "é".repeat(n));
+        assert!(parse_album_title(&title(400)).is_some());
+        assert!(parse_album_title(&title(600)).is_none());
+        assert!(parse_music_title(&title(600)).is_none());
+        let search = SearchCriteriaPattern::new("Artist", &["é".into()]);
+        assert!(search.parse(&title(600)).is_none());
+    }
 
     /// The release group's offset is the title's: lowercasing "ẞ" (three
     /// bytes) gives "ß" (two), and must not shift the slice.

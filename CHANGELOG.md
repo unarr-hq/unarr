@@ -13,6 +13,10 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 **Fixed**
 
+- Lidarr: the disambiguation in a new artist's folder is cleaned like the rest
+  of the folder name. *Differs* from the original, which adds it as it is.
+- Lidarr: titles, tags and albums far over any real size are skipped, with a
+  line in the log. *Differs* from the original, which has no such limits.
 - Sonarr, Radarr, Lidarr and Prowlarr: a forwarded header with unusual
   characters is read like the originals do.
 - Sonarr, Radarr, Lidarr and Prowlarr: limits on feeds, torrents, covers and

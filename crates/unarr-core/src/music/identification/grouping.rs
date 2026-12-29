@@ -132,10 +132,12 @@ fn group_by_directory(tracks: &[LocalTrack]) -> Vec<Vec<LocalTrack>> {
     for folder in &folders {
         if let Some(re) = &subdir {
             if re.is_match(folder).unwrap_or(false) {
+                // The original takes every path that starts as the folder's:
+                // `CD2` takes the files of `CD20` too, which come twice.
                 current.extend(
                     tracks
                         .iter()
-                        .filter(|t| t.path.starts_with(folder.as_str()))
+                        .filter(|t| directory_name(&t.path) == *folder)
                         .cloned(),
                 );
                 continue;
