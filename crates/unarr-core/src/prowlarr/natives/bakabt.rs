@@ -144,7 +144,7 @@ impl Site for BakaBt {
 
     fn parse(&self, r: &Response, caps: &Capabilities, _side: &mut Side) -> Result<Vec<Release>, ParseError> {
         let page = Page::parse(&r.content());
-        let mut out = Vec::new();
+        let mut out = util::Releases::default();
         let mut current = vec![std_cat("TVAnime")];
         for row in page.qa(page.root(), ".torrents tr.torrent, .torrents tr.torrent_alt") {
             let down = if page.q(row, "span.freeleech").is_some() {
@@ -227,10 +227,10 @@ impl Site for BakaBt {
                     upload_volume_factor: Some(1.0),
                     ..Torrent::default()
                 });
-                out.push(release);
+                out.push(release)?;
             }
         }
-        Ok(out)
+        Ok(out.list)
     }
 
     fn login_needed(&self, r: &Response) -> bool {

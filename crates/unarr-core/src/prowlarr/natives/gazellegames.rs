@@ -395,7 +395,7 @@ impl Site for GazelleGames {
         }
         let text = r.content();
         let json = jsonpath::parse(text.trim_start_matches('\u{feff}')).map_err(ParseError::Other)?;
-        let mut out = Vec::new();
+        let mut out = util::Releases::default();
         let status = match member(&json, "status") {
             Some(Json::String(s)) => s.clone(),
             _ => String::new(),
@@ -403,7 +403,7 @@ impl Site for GazelleGames {
         let Some(response) =
             member(&json, "response").filter(|r| status == "success" && matches!(r, Json::Object(_)))
         else {
-            return Ok(out);
+            return Ok(Vec::new());
         };
         for (group_id, group_json) in entries(response)? {
             let group = value_of(group_json);
@@ -468,10 +468,10 @@ impl Site for GazelleGames {
                     minimum_seed_time: Some(288000),
                     ..Torrent::default()
                 });
-                out.push(rel);
+                out.push(rel)?;
             }
         }
-        Ok(by_date_desc(out))
+        Ok(by_date_desc(out.list))
     }
 }
 

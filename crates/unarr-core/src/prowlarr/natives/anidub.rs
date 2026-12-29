@@ -106,7 +106,12 @@ impl Anidub {
     }
 
     /// `ParseRelease`: one release per quality block of a release page.
-    fn release_page(&self, caps: &Capabilities, r: &Response) -> Result<Vec<Release>, ParseError> {
+    fn release_page(
+        &self,
+        caps: &Capabilities,
+        r: &Response,
+        out: &mut util::Releases,
+    ) -> Result<(), ParseError> {
         let page = Page::parse(&r.content());
         let url = r.request.url.clone();
         let path = reqwest::Url::parse(&url)
@@ -123,7 +128,6 @@ impl Anidub {
             .trim()
             .to_string();
         let published = Self::date(&page);
-        let mut out = Vec::new();
         for tab in page.qa(page.root(), "#tabs .torrent_c > div") {
             let title = match page.parent(tab).and_then(|p| quality(&page, p)) {
                 Some(q) => format!("{base_title} [{q}]"),
@@ -150,9 +154,9 @@ impl Anidub {
                 upload_volume_factor: Some(1.0),
                 ..Torrent::default()
             });
-            out.push(release);
+            out.push(release)?;
         }
-        Ok(out)
+        Ok(())
     }
 
     fn request(&self, term: &str) -> Chain {
@@ -274,11 +278,11 @@ impl Site for Anidub {
         _looked_up: Option<&Response>,
         followed: &[Response],
     ) -> Result<Vec<Release>, ParseError> {
-        let mut out = Vec::new();
+        let mut out = util::Releases::default();
         for answer in followed {
-            out.extend(self.release_page(caps, answer)?);
+            self.release_page(caps, answer, &mut out)?;
         }
-        Ok(out)
+        Ok(out.list)
     }
 
     fn login_needed(&self, r: &Response) -> bool {

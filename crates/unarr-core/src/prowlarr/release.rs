@@ -117,6 +117,44 @@ pub struct Release {
 }
 
 impl Release {
+    /// About the memory it takes.
+    pub fn memory(&self) -> usize {
+        let torrent = self.torrent.as_ref();
+        let texts = [
+            &self.guid,
+            &self.title,
+            &self.description,
+            &self.download_url,
+            &self.info_url,
+            &self.comment_url,
+            &self.author,
+            &self.book_title,
+            &self.publisher,
+            &self.artist,
+            &self.album,
+            &self.label,
+            &self.track,
+            &self.poster_url,
+        ]
+        .into_iter()
+        .chain(torrent.map(|t| &t.magnet_url))
+        .chain(torrent.map(|t| &t.info_hash))
+        .flatten()
+        .map(String::len)
+        .sum::<usize>();
+        let lists = [&self.genres, &self.languages, &self.subs]
+            .into_iter()
+            .flatten()
+            .map(|s| std::mem::size_of::<String>() + s.len())
+            .sum::<usize>();
+        let category = |c: &IndexerCategory| {
+            let texts = [&c.name, &c.description].into_iter().flatten().map(String::len);
+            std::mem::size_of::<IndexerCategory>() * (1 + c.sub_categories.len()) + texts.sum::<usize>()
+        };
+        let categories = self.categories.iter().map(category).sum::<usize>();
+        std::mem::size_of::<Release>() + texts + lists + categories
+    }
+
     pub fn new(protocol: Protocol) -> Release {
         Release {
             guid: None,

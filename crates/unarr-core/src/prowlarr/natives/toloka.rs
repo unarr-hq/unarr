@@ -10,6 +10,7 @@ use super::rutracker::{balanced, replace, strip_cyrillic};
 use super::util::{self, ACCEPT_HTML};
 use super::{map_all, params, Chain, Login, LoginState, ParseError, Side, Site, Spec};
 use crate::prowlarr::caps::Capabilities;
+use crate::prowlarr::cardigann::budget;
 use crate::prowlarr::cardigann::http::{self, Request, Response};
 use crate::prowlarr::cardigann::parseutil;
 use crate::prowlarr::categories::IndexerCategory;
@@ -262,6 +263,9 @@ fn move_first_tags(input: &str) -> String {
     for (open, close) in [('(', ')'), ('[', ']')] {
         let mut expected = 0usize;
         for (index, tag) in balanced(&output.clone(), open, close) {
+            if budget::passed() {
+                break;
+            }
             if index > expected {
                 let chars: Vec<char> = output.chars().collect();
                 let substring: String = chars

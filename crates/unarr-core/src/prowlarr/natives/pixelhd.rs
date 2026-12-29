@@ -94,7 +94,7 @@ impl Site for PixelHd {
             )));
         }
         let page = Page::parse(&r.content());
-        let mut out = Vec::new();
+        let mut out = util::Releases::default();
         for group in page.qa(page.root(), "div.browsePoster") {
             let group_name = page
                 .q_text(group, "strong:has(a[title=\"View Torrent\"])")
@@ -148,10 +148,10 @@ impl Site for PixelHd {
                     minimum_seed_time: Some(259200),
                     ..Torrent::default()
                 });
-                out.push(release);
+                out.push(release)?;
             }
         }
-        Ok(out)
+        Ok(out.list)
     }
 
     fn login_needed(&self, _r: &Response) -> bool {

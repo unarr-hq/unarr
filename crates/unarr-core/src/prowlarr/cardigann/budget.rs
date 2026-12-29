@@ -17,12 +17,17 @@ use std::time::Instant;
 /// request that timed out.
 pub const EXPIRED: &str = "The operation has timed out.";
 
+/// What a step fails with when the site's answer is past the limits on
+/// what is read of one.
+pub const TOO_LARGE: &str = "The answer is too large to be read.";
+
 thread_local! {
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
     /// Calls since the clock was last read: it is read every so often,
     /// not on each step of a loop.
     static TICKS: Cell<u32> = const { Cell::new(0) };
     static PASSED: Cell<bool> = const { Cell::new(false) };
+    static REFUSED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The steps running under a deadline, on every thread.
@@ -40,16 +45,33 @@ pub fn within<T>(deadline: Instant, f: impl FnOnce() -> T) -> T {
     RUNNING.fetch_add(1, Ordering::SeqCst);
     let before = DEADLINE.with(|d| d.replace(Some(deadline)));
     let passed = PASSED.with(|p| p.replace(false));
-    struct Restore(Option<Instant>, bool);
+    let refused = REFUSED.with(|r| r.replace(false));
+    struct Restore(Option<Instant>, bool, bool);
     impl Drop for Restore {
         fn drop(&mut self) {
             DEADLINE.with(|d| d.set(self.0));
             PASSED.with(|p| p.set(self.1));
+            REFUSED.with(|r| r.set(self.2));
             RUNNING.fetch_sub(1, Ordering::SeqCst);
         }
     }
-    let _restore = Restore(before, passed);
+    let _restore = Restore(before, passed, refused);
     f()
+}
+
+/// End the step running on this thread because the page is past the
+/// limits: its loops stop as past the deadline, and its caller answers
+/// [`TOO_LARGE`]. Nothing outside a step.
+pub fn refuse() {
+    if DEADLINE.with(Cell::get).is_some() {
+        PASSED.with(|p| p.set(true));
+        REFUSED.with(|r| r.set(true));
+    }
+}
+
+/// Whether the step running on this thread was ended by [`refuse`].
+pub fn refused() -> bool {
+    REFUSED.with(Cell::get)
 }
 
 /// Whether the deadline of the step running on this thread has passed;

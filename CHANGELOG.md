@@ -13,6 +13,9 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 **Fixed**
 
+- Prowlarr: a page of an indexer's site has limits on its size and on the
+  time to read it; past them its request fails with an error. *Differs* from
+  the original, which has none (`docs/DESIGN.md`, section 24).
 - Lidarr: the disambiguation in a new artist's folder is cleaned like the rest
   of the folder name. *Differs* from the original, which adds it as it is.
 - Lidarr: titles, tags and albums far over any real size are skipped, with a

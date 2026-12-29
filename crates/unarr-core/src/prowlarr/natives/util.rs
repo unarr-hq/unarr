@@ -7,8 +7,10 @@
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde_json::Value;
 
+use crate::prowlarr::cardigann::budget;
 use crate::prowlarr::cardigann::http::{self, Method, Request};
 use crate::prowlarr::natives::ParseError;
+use crate::prowlarr::release::Release;
 use crate::prowlarr::search::Criteria;
 
 pub use crate::indexers::request::escape_data_string;
@@ -33,6 +35,35 @@ pub fn indexer_request(url: &str, accept: Option<&str>) -> Request {
 /// `new HttpRequestBuilder(url).Build()` with a method: no redirect.
 pub fn built_request(method: Method, url: &str) -> Request {
     Request::new(method, url)
+}
+
+// --- the releases of an answer
+
+/// Most the releases read from one answer may hold in memory: the classes
+/// that write a group's texts in each of its releases can make far more of
+/// an answer than its size. A thousand releases take one or two MiB.
+const MAX_RELEASES_BYTES: usize = 128 * 1024 * 1024;
+
+/// The releases read from an answer, up to [`MAX_RELEASES_BYTES`] and to
+/// the step's deadline.
+#[derive(Default)]
+pub struct Releases {
+    pub list: Vec<Release>,
+    bytes: usize,
+}
+
+impl Releases {
+    pub fn push(&mut self, release: Release) -> Result<(), ParseError> {
+        if budget::passed() {
+            return Err(ParseError::Other(budget::EXPIRED.into()));
+        }
+        self.bytes += release.memory();
+        if self.bytes > MAX_RELEASES_BYTES {
+            return Err(ParseError::Other(budget::TOO_LARGE.into()));
+        }
+        self.list.push(release);
+        Ok(())
+    }
 }
 
 // --- HttpUri
