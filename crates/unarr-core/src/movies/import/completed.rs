@@ -22,7 +22,7 @@ use crate::indexers::settings::NewznabSettings;
 use crate::mediafiles::file_name;
 use crate::mediafiles::local::{ImportMode, ImportResultType};
 use crate::model::ProviderKind;
-use crate::movies::downloads::{MovieDownloads, TrackedMovieDownload};
+use crate::movies::downloads::{failed, MovieDownloads, TrackedMovieDownload};
 use crate::movies::model::{Movie, MovieHistoryEntry, MovieHistoryEvent};
 use crate::movies::store;
 
@@ -129,11 +129,11 @@ fn process_rejected(db: &Db, t: &mut TrackedMovieDownload, result: &MovieImportR
             if settings.fail_downloads.contains(&FAIL_POTENTIALLY_DANGEROUS) =>
         {
             tracing::trace!("Download '{title}' contains potentially dangerous file, marking as failed");
-            t.status = TrackedDownloadStatus::Error;
+            t.fail();
         }
         Some(MovieRejectionReason::ExecutableFile) if settings.fail_downloads.contains(&FAIL_EXECUTABLES) => {
             tracing::trace!("Download '{title}' contains executable file, marking as failed");
-            t.status = TrackedDownloadStatus::Error;
+            t.fail();
         }
         _ => warn_messages(t, warning),
     }
@@ -367,10 +367,10 @@ pub async fn complete(downloads: &MovieDownloads, t: TrackedMovieDownload, now: 
 }
 
 /// `DownloadProcessingService.Execute(ProcessMonitoredDownloadsCommand)`:
-/// the pending imports, then the imported downloads the clients may drop.
-/// The failed ones are dealt with as the refresh finds them. `emit` hands a
-/// download's events to the notifications and the relays, before that
-/// download leaves its client.
+/// the pending imports, those that failed then and there, then the imported
+/// downloads the clients may drop. The other failed ones are dealt with as
+/// the refresh finds them. `emit` hands a download's events to the
+/// notifications and the relays, before that download leaves its client.
 pub async fn process_monitored_downloads<F: Future<Output = ()>>(
     downloads: &Arc<MovieDownloads>,
     now: DateTime<Utc>,
@@ -405,7 +405,7 @@ pub async fn process_monitored_downloads<F: Future<Output = ()>>(
         // An import that panics costs this download, which stays as it
         // was and is tried again at the next run; the ones after it are
         // still looked at, at every run.
-        let (t, ev) = match imported {
+        let (mut t, ev) = match imported {
             Ok(imported) => imported,
             Err(e) => {
                 tracing::error!(error = %e, "Couldn't import the download '{title}'");
@@ -422,6 +422,11 @@ pub async fn process_monitored_downloads<F: Future<Output = ()>>(
         }
         if completed {
             complete(downloads, t, now).await;
+        } else if t.state == TrackedDownloadState::FailedPending {
+            if let Err(e) = failed::process_failed(downloads, &mut t, now).await {
+                tracing::debug!(error = %e, "Failed to process download: {}", t.item.title);
+            }
+            downloads.update_tracked(t);
         }
     }
     // `RemoveCompletedDownloads`: imported downloads are no longer
@@ -434,4 +439,137 @@ pub async fn process_monitored_downloads<F: Future<Output = ()>>(
     }
     downloads.rebuild_queue_now(now);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::downloadclients::{
+        ClientKind, DownloadClientDefinition, DownloadClientItem, DownloadClientService, RADARR,
+    };
+    use crate::indexers::rss::ReleaseInfo;
+    use crate::model::QualityModel;
+    use crate::model::{Protocol, Provider, ProviderKind};
+    use crate::movies::decision::{testing, RemoteMovie};
+    use crate::Personality;
+
+    const TITLE: &str = "The.Movie.2018.1080p.WEB-DL-GRP";
+
+    /// A finished download whose folder holds one executable, from an
+    /// indexer with this *Fail Downloads*: as the import leaves it, then as
+    /// the processing does, with how many releases are blocklisted.
+    fn processed(test: &str, fail_downloads: &[i64]) -> (TrackedMovieDownload, TrackedMovieDownload, usize) {
+        let root = std::env::temp_dir().join(format!("unarr-fail-movie-{}-{test}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let folder = root.join(TITLE);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("setup.exe"), b"x").unwrap();
+        let now = Utc::now();
+        let db = Db::open_in_memory_for(Personality::Radarr).unwrap();
+        let movie = testing::movie(1, "The Movie", 2018);
+        let movie2 = movie.clone();
+        let indexer = Provider {
+            kind: ProviderKind::Indexer,
+            id: 3,
+            name: "Indexer".into(),
+            implementation: "Torznab".into(),
+            config_contract: "TorznabSettings".into(),
+            settings: json!({ "failDownloads": fail_downloads }),
+            tags: Vec::new(),
+            attributes: json!({}),
+        };
+        let env = db
+            .call_blocking(move |conn| {
+                crate::store::providers::insert_provider(conn, &indexer)?;
+                store::insert_metadata(conn, &movie2.metadata)?;
+                store::insert_movie(conn, &movie2)?;
+                store::insert_history(
+                    conn,
+                    &MovieHistoryEntry {
+                        id: 1,
+                        movie_id: 1,
+                        source_title: Some(TITLE.into()),
+                        date: now,
+                        event_type: MovieHistoryEvent::Grabbed,
+                        quality: QualityModel::default(),
+                        languages: vec![1],
+                        data: json!({"indexer": "Indexer", "protocol": "2"}),
+                        download_id: Some("ID".into()),
+                    },
+                )?;
+                MovieEnvironment::load(conn, now)
+            })
+            .unwrap();
+        let client = DownloadClientDefinition::from_provider(
+            RADARR,
+            &Provider {
+                kind: ProviderKind::DownloadClient,
+                id: 1,
+                name: "Client".into(),
+                implementation: ClientKind::QBittorrent.implementation().into(),
+                config_contract: String::new(),
+                settings: json!({}),
+                tags: Vec::new(),
+                attributes: json!({}),
+            },
+        )
+        .unwrap();
+        let mut item = DownloadClientItem::new(client.item_client_info(false), "ID", TITLE);
+        item.status = DownloadItemStatus::Completed;
+        item.output_path = Some(folder.to_string_lossy().into_owned());
+        let mut pending = TrackedMovieDownload::new(&client, item);
+        assert_eq!(pending.protocol, Protocol::Torrent);
+        pending.state = TrackedDownloadState::ImportPending;
+        let release = ReleaseInfo {
+            title: TITLE.into(),
+            indexer_id: 3,
+            ..Default::default()
+        };
+        let mut remote = RemoteMovie::new(release);
+        remote.movie = Some(Arc::new(movie));
+        pending.remote = Some(remote);
+
+        let mut imported = pending.clone();
+        import(&db, &env, &mut imported, now);
+
+        let downloads = Arc::new(MovieDownloads::new(
+            db.clone(),
+            DownloadClientService::new(db.clone()),
+        ));
+        downloads.track_for_test(pending);
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(process_monitored_downloads(&downloads, now, |_| async {}))
+            .unwrap();
+        let blocklisted = db
+            .call_blocking(|conn| store::blocklist_of_movie(conn, 1))
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        (imported, downloads.tracked("ID").unwrap(), blocklisted.len())
+    }
+
+    #[test]
+    fn an_executable_fails_the_download_when_the_indexer_says_so() {
+        let (imported, done, blocklisted) = processed("on", &[FAIL_EXECUTABLES]);
+        assert_eq!(imported.status, TrackedDownloadStatus::Error);
+        assert_eq!(imported.state, TrackedDownloadState::FailedPending);
+        assert!(imported.item.can_be_removed);
+        assert_eq!(done.state, TrackedDownloadState::Failed);
+        assert_eq!(blocklisted, 1);
+    }
+
+    #[test]
+    fn an_executable_is_a_warning_without_the_option() {
+        for (test, options) in [("off", &[][..]), ("other", &[FAIL_POTENTIALLY_DANGEROUS])] {
+            let (imported, done, blocklisted) = processed(test, options);
+            for t in [imported, done] {
+                assert_eq!(t.status, TrackedDownloadStatus::Warning);
+                assert_eq!(t.state, TrackedDownloadState::ImportPending);
+                assert!(!t.item.can_be_removed);
+            }
+            assert_eq!(blocklisted, 0);
+        }
+    }
 }
