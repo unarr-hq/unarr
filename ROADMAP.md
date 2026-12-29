@@ -27,7 +27,8 @@ container ([#10](https://github.com/unarr-hq/unarr/issues/10),
 (custom scripts and the full image) on 24 December, 0.4.0 (email, Telegram,
 Emby and Jellyfin) on 25 December, 0.5.0 (behaviour closer to the
 originals) on 26 December, 0.5.1 (searches from Cleanuparr) on 27 December,
-0.5.2 (auto tagging in Radarr and Lidarr) on 28 December
+0.5.2 (auto tagging in Radarr and Lidarr) on 28 December, 0.5.3 (nothing
+removed after a failed read) on 29 December
 ([#11](https://github.com/unarr-hq/unarr/issues/11)).
 
 | Phase | What | Status | Work order |
