@@ -434,46 +434,54 @@ class OfflineCheckout(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
-    """The definitions' chain reuses the release chain's jobs, with their rules."""
+    """The definitions' workflow shares the releases' jobs, with their rules
+    (tests/test_upstream_workflow.py has those of upstream-bump.yml)."""
 
-    TEXT = (REPO / ".github" / "workflows" / "upstream.yml").read_text()
+    WORKFLOWS = REPO / ".github" / "workflows"
+    TEXT = (WORKFLOWS / "prowlarr-definitions.yml").read_text()
 
     def job(self, name: str) -> str:
-        match = re.search(rf"(?ms)^  {re.escape(name)}:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)", self.TEXT)
+        match = re.search(rf"(?ms)^  {re.escape(name)}:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)",
+                          self.TEXT.split("\njobs:\n", 1)[1])
         self.assertIsNotNone(match, name)
         return match.group(1)
 
-    def test_the_chain_reuses_the_release_jobs_steps(self):
-        for name, anchor in (("record", "record-steps"), ("test", "test-steps"), ("publish", "publish-steps")):
-            job = self.job(f"{name}-prowlarr-definitions")
-            self.assertIn(f"steps: *{anchor}", job)
-            self.assertIn("APP: prowlarr-definitions", job)
+    def test_it_calls_the_releases_jobs_and_upstream_yml_holds_none_of_it(self):
+        bump = self.job("bump")
+        self.assertIn("uses: ./.github/workflows/upstream-bump.yml", bump)
+        self.assertIn("app: prowlarr-definitions", bump)
+        self.assertNotIn("secrets: inherit", bump)
+        self.assertNotIn("APP: prowlarr-definitions", (self.WORKFLOWS / "upstream.yml").read_text())
 
-    def test_only_the_publish_job_writes_and_the_original_runs_without_a_token(self):
-        for name in ("record-prowlarr-definitions", "test-prowlarr-definitions"):
-            self.assertIn("permissions: {}", self.job(name))
-        self.assertIn("permissions: { contents: read, pull-requests: read }", self.job("definitions-prowlarr"))
-        self.assertIn("contents: write", self.job("publish-prowlarr-definitions"))
-        self.assertNotIn("secrets.", self.job("definitions-prowlarr"))
+    def test_the_other_jobs_hold_no_more_than_they_need(self):
+        self.assertIn("\npermissions: {}\n", self.TEXT)
+        triage = self.job("triage")
+        self.assertIn("permissions: { contents: read, pull-requests: read }", triage)
+        self.assertNotIn("secrets.", triage)
+        self.assertIn("permissions: { issues: write }", self.job("issue"))
+        for name in ("triage", "issue"):
+            self.assertIn("timeout-minutes:", self.job(name))
+        for ref in re.findall(r"uses:\s*([^\s#]+)", self.TEXT):
+            if not ref.startswith("./"):
+                self.assertRegex(ref, r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$")
 
     def test_the_pin_moves_only_after_a_triage_that_passed(self):
-        self.assertIn("needs.definitions-prowlarr.outputs.action == 'bump'", self.job("record-prowlarr-definitions"))
-        issue = self.job("definitions-issue-prowlarr")
-        self.assertIn("needs.definitions-prowlarr.outputs.failed == 'true'", issue)
-        self.assertIn("needs: [definitions-prowlarr, test-prowlarr-definitions]", issue)
+        self.assertIn("needs.triage.outputs.action == 'bump'", self.job("bump"))
+        issue = self.job("issue")
+        self.assertIn("needs.triage.outputs.failed == 'true'", issue)
+        self.assertIn("needs.bump.outputs.tested == 'success'", issue)
+        self.assertIn("needs: [triage, bump]", issue)
         self.assertIn("name: tested-prowlarr-definitions", issue)
-        self.assertNotIn("loop-prowlarr-definitions", self.TEXT)
+        self.assertNotIn("upstream-loop", self.TEXT)
 
-    def test_every_day_the_definitions_alone_and_a_day_with_nothing_new_ends_at_once(self):
+    def test_it_runs_every_day_and_a_day_with_nothing_new_ends_at_once(self):
         crons = re.findall(r'(?m)^    - cron: "([^"]+)"$', self.TEXT)
-        self.assertEqual(len(crons), 2)
-        daily = next(c for c in crons if c.endswith(" * * *"))
-        self.assertNotIn(daily.split()[0], ("0", "30"))
-        job = self.job("definitions-prowlarr")
-        self.assertIn(f"if: github.event.schedule == '{daily}' ||", job)
-        self.assertEqual(self.TEXT.count(f"github.event.schedule == '{daily}'"), 1)
+        self.assertEqual(len(crons), 1)
+        self.assertRegex(crons[0], r"^\d+ \d+ \* \* \*$")
+        self.assertNotIn(crons[0].split()[0], ("0", "30"))
+        self.assertIn("\n  workflow_dispatch:\n", self.TEXT)
         # Every step after the one that looks is left out when nothing changed.
-        steps = re.split(r"(?m)^      - ", job.split("    steps:\n", 1)[1])[1:]
+        steps = re.split(r"(?m)^      - ", self.job("triage").split("    steps:\n", 1)[1])[1:]
         after = steps[[i for i, s in enumerate(steps) if "id: changes" in s][0] + 1:]
         self.assertTrue(after)
         for step in after:

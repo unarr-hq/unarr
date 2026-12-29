@@ -669,7 +669,8 @@ Radarr's are, from `upstream/prowlarr.lock` on the stable branch `master`,
 whose `develop` builds GitHub publishes as pre-releases (`make
 upstream-prowlarr`, `make bump-prowlarr`, the Prowlarr chain of the
 workflow `upstream`); the definitions have their cursor in
-`upstream/prowlarr-definitions.pin` and a daily triage that runs the
+`upstream/prowlarr-definitions.pin` and a daily triage (the
+workflow `prowlarr-definitions`) that runs the
 list's definitions against the mocks (`make upstream-prowlarr-definitions
 RUN=1`; `upstream/README.md`, "Prowlarr's definitions"). The pin moves by
 itself: when the engine reads every definition, the workflow moves it to

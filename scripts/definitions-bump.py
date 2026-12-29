@@ -7,7 +7,7 @@ since it against the mocks every day; when the engine reads them all, this
 script moves the pin to the triage's target as a person did by hand: the
 new ``commit`` and ``date``, the copy fetched as ``make ui`` does, the
 tests, and the goldens that change recorded again by the pinned original
-reading the new copy. The workflow ``upstream`` then opens the draft PR from
+reading the new copy. The workflow ``prowlarr-definitions`` then opens the draft PR from
 ``prowlarr/definitions-<commit>``. It is the release chain of
 ``scripts/pin-bump.py`` and ``scripts/upstream-workflow.py``, reused::
 
