@@ -20,7 +20,7 @@ use serde_json::{json, Map, Value};
 
 use super::caps::Capabilities;
 use super::release::Protocol;
-use super::service::{NabIndexer, Service};
+use super::service::{IndexerEngine, NabIndexer, Service};
 use crate::db::Db;
 use crate::indexers::status::{self as status_rules, Policy};
 use crate::model::{Provider, ProviderKind};
@@ -357,6 +357,9 @@ pub enum AppError {
     },
     /// `JsonReaderException`.
     Json(String),
+    /// A Cardigann indexer whose definition cannot be read: the original
+    /// fails on its missing capabilities (`NullReferenceException`).
+    NoDefinition(String),
 }
 
 impl AppError {
@@ -371,7 +374,7 @@ impl AppError {
                 status_name(*status),
                 crate::http::redact(url)
             ),
-            AppError::Json(m) => m.clone(),
+            AppError::Json(m) | AppError::NoDefinition(m) => m.clone(),
         }
     }
 
@@ -662,13 +665,20 @@ impl Applications {
     // --- the indexers
 
     /// `GetIndexerCapabilities`: the indexer's own, else those stored.
-    async fn capabilities(&self, indexer: &SyncIndexer) -> Arc<Capabilities> {
+    async fn capabilities(&self, indexer: &SyncIndexer) -> Result<Arc<Capabilities>, AppError> {
         if let Some(nab) = &indexer.nab {
-            if let Ok(caps) = self.indexers.capabilities(nab).await {
-                return caps;
+            match self.indexers.capabilities(nab).await {
+                Ok(caps) => return Ok(caps),
+                Err(_) if matches!(nab.engine, IndexerEngine::Cardigann { .. }) => {
+                    return Err(AppError::NoDefinition(format!(
+                        "The definition of indexer {} [{}] cannot be read, it is left as it is",
+                        indexer.name, indexer.id
+                    )))
+                }
+                Err(_) => {}
             }
         }
-        Arc::new(Capabilities::from_stored(&indexer.stored_caps))
+        Ok(Arc::new(Capabilities::from_stored(&indexer.stored_caps)))
     }
 
     /// `BuildXIndexer`: the remote indexer for one of Prowlarr's, from the
@@ -801,7 +811,7 @@ impl Applications {
 
     /// `AddIndexer`.
     async fn add_indexer(&self, app: &Application, indexer: &SyncIndexer) -> Result<(), AppError> {
-        let caps = self.capabilities(indexer).await;
+        let caps = self.capabilities(indexer).await?;
         if !app.kind.search_available(&caps) {
             tracing::debug!(
                 "Skipping add for indexer {} [{}] due to missing search support by the indexer",
@@ -851,6 +861,7 @@ impl Applications {
             return Ok(());
         };
         let schema = self.schema(app).await?;
+        let caps = caps?;
         let mut local = self.build(app, &schema, indexer, &caps, mapping.remote_indexer_id)?;
         match self.remote_indexer(app, mapping.remote_indexer_id).await? {
             Some(remote) => {
@@ -1607,7 +1618,7 @@ fn test_failure(name: &str, e: &AppError) -> ValidationFailure {
                 ),
             },
         ),
-        AppError::Json(m) => ValidationFailure::error(
+        AppError::Json(m) | AppError::NoDefinition(m) => ValidationFailure::error(
             "BaseUrl",
             &format!("Unable to parse JSON response from application. {m}"),
         ),

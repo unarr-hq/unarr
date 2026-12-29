@@ -657,17 +657,6 @@
     ]
   },
   {
-    "after": "download-newznab",
-    "messages": [
-      {
-        "body": {
-          "action": "sync"
-        },
-        "name": "health"
-      }
-    ]
-  },
-  {
     "after": "notification-delete",
     "messages": [
       {
@@ -908,9 +897,15 @@
     "messages": [
       {
         "body": {
+          "action": "sync"
+        },
+        "name": "health"
+      },
+      {
+        "body": {
           "action": "created",
           "resource": {
-            "added": "2026-12-21T13:40:49Z",
+            "added": "2026-12-29T11:12:46Z",
             "appProfileId": 1,
             "capabilities": {
               "bookSearchParams": [
@@ -1717,7 +1712,7 @@
         "body": {
           "action": "created",
           "resource": {
-            "added": "2026-12-21T13:40:49Z",
+            "added": "2026-12-29T11:12:47Z",
             "appProfileId": 1,
             "capabilities": {
               "bookSearchParams": [

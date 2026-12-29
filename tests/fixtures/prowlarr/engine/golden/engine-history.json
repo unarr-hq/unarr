@@ -12,7 +12,7 @@
           "source": "Other",
           "url": "https://engine.test/form/dl/71.torrent"
         },
-        "date": "2026-12-21T13:19:19Z",
+        "date": "2026-12-29T11:05:12Z",
         "eventType": "releaseGrabbed",
         "id": 379774,
         "indexerId": 104,
@@ -26,7 +26,7 @@
           "source": "Other",
           "url": "https://engine.test/json/torrent/501"
         },
-        "date": "2026-12-21T13:19:17Z",
+        "date": "2026-12-29T11:05:10Z",
         "eventType": "releaseGrabbed",
         "id": 379773,
         "indexerId": 103,
@@ -34,14 +34,14 @@
       },
       {
         "data": {
-          "elapsedTime": "4",
+          "elapsedTime": "3",
           "grabMethod": "Proxy",
           "grabTitle": "Nightmare",
           "host": "localhost",
           "source": "Other",
           "url": "https://engine.test/post/download.php?id=21"
         },
-        "date": "2026-12-21T13:19:15Z",
+        "date": "2026-12-29T11:05:08Z",
         "eventType": "releaseGrabbed",
         "id": 379772,
         "indexerId": 102,
@@ -49,37 +49,17 @@
       },
       {
         "data": {
-          "elapsedTime": "3",
+          "elapsedTime": "2",
           "grabMethod": "Proxy",
           "grabTitle": "Nightmare",
           "host": "localhost",
           "source": "Other",
           "url": "https://engine.test/xml/download.php?id=11"
         },
-        "date": "2026-12-21T13:19:13Z",
+        "date": "2026-12-29T11:05:06Z",
         "eventType": "releaseGrabbed",
         "id": 379771,
         "indexerId": 101,
-        "successful": true
-      },
-      {
-        "data": {
-          "cached": "0",
-          "categories": "",
-          "elapsedTime": "3",
-          "host": "localhost",
-          "limit": "100",
-          "offset": "0",
-          "query": "Nightmare",
-          "queryResults": "2",
-          "queryType": "search",
-          "source": "Prowlarr",
-          "url": "https://engine.test/post/browse.php"
-        },
-        "date": "2026-12-21T13:19:07Z",
-        "eventType": "indexerQuery",
-        "id": 379769,
-        "indexerId": 102,
         "successful": true
       },
       {
@@ -96,7 +76,27 @@
           "source": "Prowlarr",
           "url": "https://engine.test/post/tv.php?search=NIGHTMARE"
         },
-        "date": "2026-12-21T13:19:07Z",
+        "date": "2026-12-29T11:05:00Z",
+        "eventType": "indexerQuery",
+        "id": 379769,
+        "indexerId": 102,
+        "successful": true
+      },
+      {
+        "data": {
+          "cached": "0",
+          "categories": "",
+          "elapsedTime": "3",
+          "host": "localhost",
+          "limit": "100",
+          "offset": "0",
+          "query": "Nightmare",
+          "queryResults": "2",
+          "queryType": "search",
+          "source": "Prowlarr",
+          "url": "https://engine.test/post/browse.php"
+        },
+        "date": "2026-12-29T11:05:00Z",
         "eventType": "indexerQuery",
         "id": 379770,
         "indexerId": 102,
@@ -116,7 +116,7 @@
           "source": "Prowlarr",
           "url": "https://engine.test/form/index.php?q=Nightmare"
         },
-        "date": "2026-12-21T13:19:05Z",
+        "date": "2026-12-29T11:04:58Z",
         "eventType": "indexerQuery",
         "id": 379768,
         "indexerId": 104,
@@ -136,7 +136,7 @@
           "source": "Prowlarr",
           "url": "https://engine.test/json/api/torrents?q=Nightmare"
         },
-        "date": "2026-12-21T13:19:03Z",
+        "date": "2026-12-29T11:04:56Z",
         "eventType": "indexerQuery",
         "id": 379767,
         "indexerId": 103,
@@ -156,7 +156,7 @@
           "source": "Prowlarr",
           "url": "https://engine.test/xml/rss.php?q=Nightmare"
         },
-        "date": "2026-12-21T13:18:59Z",
+        "date": "2026-12-29T11:04:52Z",
         "eventType": "indexerQuery",
         "id": 379766,
         "indexerId": 101,
@@ -174,7 +174,7 @@
           "source": "Other",
           "url": "https://engine.test/json/api/torrents?q=nomatch"
         },
-        "date": "2026-12-21T13:18:57Z",
+        "date": "2026-12-29T11:04:50Z",
         "eventType": "indexerQuery",
         "id": 379765,
         "indexerId": 103,
@@ -192,7 +192,7 @@
           "source": "Other",
           "url": "https://engine.test/json/api/torrents?q=Nightmare"
         },
-        "date": "2026-12-21T13:18:55Z",
+        "date": "2026-12-29T11:04:48Z",
         "eventType": "indexerQuery",
         "id": 379764,
         "indexerId": 103,
@@ -212,7 +212,7 @@
           "source": "Other",
           "url": "https://engine.test/post/tv.php?c[]=2&search=THE%2BPITT%2BS01E02"
         },
-        "date": "2026-12-21T13:18:53Z",
+        "date": "2026-12-29T11:04:46Z",
         "eventType": "indexerQuery",
         "id": 379763,
         "indexerId": 102,
@@ -230,9 +230,9 @@
           "source": "Other",
           "url": "https://engine.test/post/tv.php?search=NIGHT.ALLEY"
         },
-        "date": "2026-12-21T13:18:51Z",
+        "date": "2026-12-29T11:04:44Z",
         "eventType": "indexerQuery",
-        "id": 379761,
+        "id": 379762,
         "indexerId": 102,
         "successful": true
       },
@@ -248,9 +248,9 @@
           "source": "Other",
           "url": "https://engine.test/post/browse.php"
         },
-        "date": "2026-12-21T13:18:51Z",
+        "date": "2026-12-29T11:04:44Z",
         "eventType": "indexerQuery",
-        "id": 379762,
+        "id": 379761,
         "indexerId": 102,
         "successful": true
       },
@@ -267,7 +267,7 @@
           "source": "Other",
           "url": "https://engine.test/xml/rss.php?imdb=tt7740496"
         },
-        "date": "2026-12-21T13:18:47Z",
+        "date": "2026-12-29T11:04:40Z",
         "eventType": "indexerQuery",
         "id": 379760,
         "indexerId": 101,
@@ -285,7 +285,7 @@
           "source": "Other",
           "url": "https://engine.test/form/index.php"
         },
-        "date": "2026-12-21T13:18:39Z",
+        "date": "2026-12-29T11:04:32Z",
         "eventType": "indexerRss",
         "id": 379759,
         "indexerId": 104,
@@ -303,7 +303,7 @@
           "source": "Other",
           "url": "https://engine.test/json/api/torrents"
         },
-        "date": "2026-12-21T13:18:29Z",
+        "date": "2026-12-29T11:04:22Z",
         "eventType": "indexerRss",
         "id": 379758,
         "indexerId": 103,
@@ -313,7 +313,7 @@
         "data": {
           "cached": "0",
           "categories": "",
-          "elapsedTime": "4",
+          "elapsedTime": "3",
           "host": "localhost",
           "query": "",
           "queryResults": "1",
@@ -321,7 +321,7 @@
           "source": "Other",
           "url": "https://engine.test/post/tv.php?search="
         },
-        "date": "2026-12-21T13:18:27Z",
+        "date": "2026-12-29T11:04:20Z",
         "eventType": "indexerRss",
         "id": 379757,
         "indexerId": 102,
@@ -339,7 +339,7 @@
           "source": "Other",
           "url": "https://engine.test/post/browse.php"
         },
-        "date": "2026-12-21T13:18:27Z",
+        "date": "2026-12-29T11:04:20Z",
         "eventType": "indexerRss",
         "id": 379756,
         "indexerId": 102,
@@ -357,7 +357,7 @@
           "source": "Other",
           "url": "https://engine.test/xml/rss.php"
         },
-        "date": "2026-12-21T13:18:17Z",
+        "date": "2026-12-29T11:04:11Z",
         "eventType": "indexerRss",
         "id": 379755,
         "indexerId": 101,
@@ -368,7 +368,7 @@
     "sortKey": "date",
     "totalRecords": 20
   },
-  "recordedAt": "2026-12-21T13:19:27Z",
+  "recordedAt": "2026-12-29T11:05:20Z",
   "request": {
     "method": "GET",
     "path": "/api/v1/history?page=1&pageSize=50&sortKey=date&sortDirection=descending&indexerIds=101&indexerIds=102&indexerIds=103&indexerIds=104&indexerIds=105"

@@ -1,0 +1,135 @@
+# Follow Prowlarr's indexer definitions, which change without a release
+# (phase 5, decision 6C; upstream/README.md, "Prowlarr's definitions").
+#
+# Every day, and on request:
+#
+#   triage  the changes since upstream/prowlarr-definitions.pin; none: nothing
+#           else runs. Run against the mocks; when the engine reads them all,
+#           the plan to move the pin and, for a bump, the pinned originals and
+#           the two copies fetched (read-only token)
+#   bump    upstream-bump.yml with scripts/definitions-bump.py: the pinned
+#           original records with the new copy and the pinned one, the tests
+#           run, the pin and the goldens the new copy changes go on
+#           prowlarr/definitions-<commit>, a draft PR; one open at a time
+#   issue   the engine cannot read a definition, or the tests fail after the
+#           recording: the issue, unless it is open
+#
+# Upstream text is data: no expression of it reaches a `run:`.
+name: prowlarr-definitions
+
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  # Prowlarr's definitions (phase 5, decision 6C): users get them from the
+  # Servarr server at run time, as the original does; this job says, before
+  # them, which upstream change breaks Unarr's engine. The definitions are
+  # data the engine reads, run against the mocks only (no tracker is
+  # contacted); the job holds a read-only token and no secret. When the
+  # engine reads them all, the plan: the pin moves (bump) unless a move is
+  # already open.
+  triage:
+    name: triage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions: { contents: read, pull-requests: read }
+    env: { APP: prowlarr-definitions }
+    outputs:
+      failed: ${{ steps.triage.outputs.failed }}
+      action: ${{ steps.plan.outputs.action }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # Most days nothing changed: the job ends here.
+      - name: Whether a definition changed since the pin
+        id: changes
+        run: make upstream-prowlarr-definitions
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        if: steps.changes.outputs.changed == 'true'
+        with: { toolchain: stable }
+      # Restored from what CI saved on main; never saved from here.
+      - uses: Swatinem/rust-cache@f13886b937689c021905a6b90929199931d60db1 # v2.8.1
+        if: steps.changes.outputs.changed == 'true'
+        with: { save-if: false }
+      - name: The web UIs and the pinned definitions
+        if: steps.changes.outputs.changed == 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          UNARR_NO_ORIGINAL=1 make ui
+      - name: The changes since the pin, run against the mocks
+        id: triage
+        if: steps.changes.outputs.changed == 'true'
+        run: make upstream-prowlarr-definitions RUN=1
+      # The open pull requests and the prowlarr/definitions-* branches.
+      - name: Whether the pin moves
+        id: plan
+        if: steps.changes.outputs.changed == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: make upstream-plan-"$APP"
+      # The pinned tarballs `make ui` checked, and the two copies (git checks
+      # them by the commit): the record job has no network. Never run here.
+      - name: The pinned originals and the copies, fetched
+        if: steps.plan.outputs.action == 'bump'
+        run: |
+          make bump-"$APP" STEPS=fetch
+          cp -a ".cache/bump/$APP" ".cache/upstream-workflow/$APP/fetched"
+          git archive --format=tar.gz -o ".cache/upstream-workflow/$APP/source.tar.gz" HEAD
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: definitions-prowlarr
+          path: .cache/upstream-definitions
+          if-no-files-found: warn
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.plan.outputs.action == 'bump'
+        with:
+          name: fetched-${{ env.APP }}
+          path: .cache/upstream-workflow/${{ env.APP }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  bump:
+    name: bump
+    needs: triage
+    if: needs.triage.outputs.action == 'bump'
+    permissions: { contents: write, pull-requests: read }
+    uses: ./.github/workflows/upstream-bump.yml
+    with:
+      app: prowlarr-definitions
+      others: ui-sonarr ui-radarr ui-prowlarr ui-lidarr
+    secrets:
+      UPSTREAM_TOKEN: ${{ secrets.UPSTREAM_TOKEN }}
+
+  issue:
+    name: issue
+    needs: [triage, bump]
+    if: >-
+      !cancelled() && (needs.triage.outputs.failed == 'true' ||
+      needs.bump.outputs.tested == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: { issues: write }
+    concurrency: { group: upstream-definitions-issue, cancel-in-progress: false }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: definitions-prowlarr
+          path: .cache/upstream-definitions
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.bump.outputs.tested == 'success'
+        with:
+          name: tested-prowlarr-definitions
+          path: .cache/upstream-definitions/tested
+      - name: The issue of a failed run, unless it is open
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: make upstream-prowlarr-definitions-issue

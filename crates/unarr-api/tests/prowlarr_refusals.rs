@@ -12,8 +12,8 @@ use unarr_core::model::{Provider, ProviderKind};
 use unarr_core::{store, Db, Personality};
 use unarr_mock::{fixtures_dir, API_KEY};
 
-/// EZTV, a Cardigann indexer of the fixture.
-const EZTV: i64 = 21;
+/// LimeTorrents, a Cardigann indexer of the fixture.
+const LIMETORRENTS: i64 = 22;
 
 /// Prowlarr on the fixture, without the applications: a save would sync them.
 async fn prowlarr() -> AppState {
@@ -68,7 +68,8 @@ async fn set_definition_file(state: &AppState, file: Option<&'static str>) {
     state
         .db()
         .call(move |c| {
-            let mut p = store::providers::get_provider(c, ProviderKind::Indexer, EZTV)?.expect("EZTV");
+            let mut p = store::providers::get_provider(c, ProviderKind::Indexer, LIMETORRENTS)?
+                .expect("LimeTorrents");
             let settings = p.settings.as_object_mut().expect("settings");
             match file {
                 Some(f) => settings.insert("definitionFile".into(), json!(f)),
@@ -187,7 +188,7 @@ async fn the_other_applications_delete_a_tag_by_their_own_tables() {
 #[tokio::test]
 async fn a_cardigann_indexer_without_its_definition_is_not_saved() {
     let state = prowlarr().await;
-    let path = format!("indexer/{EZTV}");
+    let path = format!("indexer/{LIMETORRENTS}");
     let (_, good) = send(&state, "GET", &path, Value::Null).await;
     let (_, before) = send(&state, "GET", "indexer", Value::Null).await;
     let with_file = |file: Option<Value>| {
@@ -252,7 +253,7 @@ async fn a_cardigann_indexer_without_its_definition_is_not_saved() {
 #[tokio::test]
 async fn an_indexer_stored_without_its_definition_leaves_the_others_listed() {
     let state = prowlarr().await;
-    let path = format!("indexer/{EZTV}");
+    let path = format!("indexer/{LIMETORRENTS}");
     let (_, good) = send(&state, "GET", &path, Value::Null).await;
     let (_, before) = send(&state, "GET", "indexer", Value::Null).await;
     for file in [None, Some(""), Some("nosuch")] {
@@ -268,9 +269,18 @@ async fn an_indexer_stored_without_its_definition_leaves_the_others_listed() {
         };
         assert_eq!(names(&list), names(&before), "{file:?}");
         assert_eq!(send(&state, "GET", &path, Value::Null).await.0, 404, "{file:?}");
+        // What the applications ask of it is not found either.
+        for asked in ["newznab?t=caps", "newznab?t=search&q=x", "download?link=x&file=x"] {
+            let (status, body) = send(&state, "GET", &format!("{path}/{asked}"), Value::Null).await;
+            assert_eq!(status, 404, "{file:?} {asked}: {body}");
+            assert_eq!(
+                body["message"],
+                format!("IndexerDefinition with ID {LIMETORRENTS} does not exist")
+            );
+        }
 
         // The bulk edit is refused whole, the good indexer with the broken one.
-        let bulk = json!({"ids": [1, EZTV], "priority": 49});
+        let bulk = json!({"ids": [1, LIMETORRENTS], "priority": 49});
         assert_eq!(send(&state, "PUT", "indexer/bulk", bulk).await.0, 500, "{file:?}");
         assert_eq!(
             send(&state, "GET", "indexer", Value::Null).await.1,

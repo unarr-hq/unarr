@@ -330,6 +330,16 @@ async fn replay(app: Personality, name: &'static str, library: &'static str, lis
     if app == Personality::Prowlarr {
         state.prowlarr().set_upstream(Some(mock.url()));
         state.prowlarr().set_rate_limit(Duration::ZERO);
+        // These lists are not recorded again when the definitions move:
+        // each indexer has one, as in the recording, whichever upstream
+        // has removed since.
+        let own = "UPDATE providers SET settings = json_set(settings, '$.definitionFile', 'limetorrents')
+                   WHERE kind = 'indexer' AND implementation = 'Cardigann'";
+        let changed = state.db().call(move |c| Ok(c.execute(own, [])?)).await;
+        assert!(
+            changed.expect("the definitions given") > 0,
+            "the fixture has Cardigann indexers"
+        );
     }
     let goldens = load_goldens(&golden_dir);
     let times: Vec<DateTime<Utc>> = goldens.iter().filter_map(|g| g.recorded_at).collect();

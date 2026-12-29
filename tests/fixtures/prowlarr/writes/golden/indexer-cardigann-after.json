@@ -1,6 +1,6 @@
 {
   "body": {
-    "added": "2026-12-21T13:40:49Z",
+    "added": "2026-12-29T11:12:46Z",
     "appProfileId": 1,
     "capabilities": {
       "bookSearchParams": [
@@ -795,7 +795,7 @@
     "supportsSearch": true,
     "tags": []
   },
-  "recordedAt": "2026-12-21T13:40:49Z",
+  "recordedAt": "2026-12-29T11:12:47Z",
   "request": {
     "method": "GET",
     "path": "/api/v1/indexer/34"

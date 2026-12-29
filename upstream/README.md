@@ -38,7 +38,8 @@ Two commands, run in this order:
 Then the port: [`PORTING.md`](PORTING.md) is where it starts, and says how
 it goes from there to the PR.
 
-The workflow `upstream` runs each every Monday and on request, opens
+The workflow `upstream` runs each every Monday and on request (the
+definitions have `prowlarr-definitions`, every day), opens
 the draft PR the port starts from, and then runs the port's agent on it
 and the checks with the original when the port asks for them: see
 [The workflow: up to the draft PR](#the-workflow-up-to-the-draft-pr) and
@@ -290,17 +291,19 @@ the PR it opened, `loop-<app>` then calls `upstream-loop.yml`, which runs
 the port's agent and the checks that need the original running
 ([The loop](#the-loop-the-agent-and-the-checks)).
 
-Per personality, a chain of jobs; the two chains are the same steps and
-an error in one does not stop the other:
+Per personality, a chain of jobs; an error in one chain does not stop the
+others. `record`, `test` and `publish` are the jobs of
+`upstream-bump.yml`, which `bump-<app>` calls, and Prowlarr's definitions
+too:
 
 | Job | Permissions | What it does |
 |-----|-------------|--------------|
 | `plan-<app>` | `contents: read`, `pull-requests: read` | `make upstream-plan-<app>`: the triage (the release flags from the API with the job's token), then what to do (below); when it is a bump, `make bump-<app> STEPS=fetch TARGET=<target>` downloads and checks the tarball, without running it. Hands on the plan, the fetched work directory and the tree (`git archive`) |
 | `announce-<app>` | `issues: write` | a new major on the schedule: `make upstream-announce-<app>` opens the issue "<App> <version> is out" with the triage's counts, unless it is open |
-| `record-<app>` | none | `make bump-<app> STEPS=record`, through `scripts/run-unprivileged.sh` (below). No checkout (the tree comes from `plan-<app>`), no token, no secret, no cache. Hands on the work directory without the original |
-| `test-<app>` | none | the tree of `plan-<app>` as a local commit, `make upstream-assemble-<app>`, the other personality's web UI and `make bump-<app> STEPS=apply` as the runner's user (nothing of the new tarball runs); then, through `scripts/run-unprivileged.sh`, `cargo fetch` as a user of its own with the network and `make bump-<app> STEPS=test` as that user without it: the contract tests run the ffprobe the new original ships. Hands on `tests.json` and the logs, untrusted |
-| `publish-<app>` | `contents: write`, `pull-requests: read` | `make upstream-assemble-<app>` (with the tests' results, checked), `make upstream-apply-<app>` (the extracted original removed at once: nothing of it runs here) and `make bump-<app> STEPS=summary`, then `make upstream-pr-<app>`: the commit `Pin <App> <target>`, the branch `<app>/upstream-<target>`, and, with `UPSTREAM_TOKEN`, the draft PR into the default branch with the short body of `PORTING.md` (section 1, point 4), the label of the jump (`patch`, `minor`, `major`, created when missing) and the bump's summary as its first comment. Hands on the work directory as the artifact `bump-<app>` |
-| `loop-<app>` | `contents: write`, `pull-requests: write`, `issues: write`, the most the called jobs may ask for | only when `publish-<app>` opened the PR (`opened`): `upstream-loop.yml` on it, with `ANTHROPIC_API_KEY` passed by name. A major gets here only from a start by hand (on the schedule it is announced), and that start is the one issue #9 asks for: the agent goes on by itself |
+| `record` | none | `make bump-<app> STEPS=record`, through `scripts/run-unprivileged.sh` (below). No checkout (the tree comes from `plan-<app>`), no token, no secret, no cache. Hands on the work directory without the original |
+| `test` | none | the tree of `plan-<app>` as a local commit, `make upstream-assemble-<app>`, the other personality's web UI and `make bump-<app> STEPS=apply` as the runner's user (nothing of the new tarball runs); then, through `scripts/run-unprivileged.sh`, `cargo fetch` as a user of its own with the network and `make bump-<app> STEPS=test` as that user without it: the contract tests run the ffprobe the new original ships. Hands on `tests.json` and the logs, untrusted |
+| `publish` | `contents: write`, `pull-requests: read` | `make upstream-assemble-<app>` (with the tests' results, checked), `make upstream-apply-<app>` (the extracted original removed at once: nothing of it runs here) and `make bump-<app> STEPS=summary`, then `make upstream-pr-<app>`: the commit `Pin <App> <target>`, the branch `<app>/upstream-<target>`, and, with `UPSTREAM_TOKEN`, the draft PR into the default branch with the short body of `PORTING.md` (section 1, point 4), the label of the jump (`patch`, `minor`, `major`, created when missing) and the bump's summary as its first comment. Hands on the work directory as the artifact `bump-<app>` |
+| `loop-<app>` | `contents: write`, `pull-requests: write`, `issues: write`, the most the called jobs may ask for | only when `publish` opened the PR (`opened`): `upstream-loop.yml` on it, with `ANTHROPIC_API_KEY` passed by name. A major gets here only from a start by hand (on the schedule it is announced), and that start is the one issue #9 asks for: the agent goes on by itself |
 
 What `plan` decides (`scripts/upstream-workflow.py`, tested in
 `scripts/tests/test_upstream_workflow.py`), in this order:
@@ -324,13 +327,13 @@ What `plan` decides (`scripts/upstream-workflow.py`, tested in
    of a major starts by hand. A manual start bumps a major as any other.
 6. Otherwise **the bump**, and the draft PR.
 
-`publish-<app>` asks 3 and 4 again just before it pushes, and pushes
+`publish` asks 3 and 4 again just before it pushes, and pushes
 without force, so two runs never open two PRs for one personality; each
-`publish-<app>` and `announce-<app>` is one at a time per personality
+`publish` and `announce-<app>` is one at a time per personality
 (`concurrency`).
 
-**The original runs alone.** `record-<app>` runs the binary the planning
-job fetched, and `test-<app>` the ffprobe it ships (the contract tests
+**The original runs alone.** `record` runs the binary the planning
+job fetched, and `test` the ffprobe it ships (the contract tests
 use it); both trust nothing that job does not hand them: `record` checks
 the tarball against `bump.json` before it starts, `apply` downloads it
 again and checks it. On a GitHub-hosted runner the job's user has sudo and the docker
@@ -365,7 +368,7 @@ says, with no trailer; the title and the body name no tool.
 **What the maintainer sets**: the table of "What the maintainer sets",
 below, for the three workflows.
 
-What `loop-<app>` hooks on: the outputs of `publish-<app>` (`pr`,
+What `loop-<app>` hooks on: the outputs of `bump-<app>`, `publish`'s (`pr`,
 `branch`, `app`, `target`, `jump`, `url`, and `opened`, `true` only when
 this run opened the PR). The artifacts of the run (`plan-<app>`,
 `bump-<app>`) stay for a person.
@@ -379,9 +382,12 @@ GITHUB_REPOSITORY=unarr-hq/unarr EVENT=schedule make upstream-plan-radarr RELEAS
 
 ### Choices, and the alternatives left aside
 
-- **Two chains of jobs written once, by YAML anchors.** A matrix shares
-  one set of job outputs between its legs and joins them at every
-  `needs`; a reusable workflow is a second file. Left aside: both.
+- **The jobs that record, test and publish written once, in a called
+  workflow** (`upstream-bump.yml`), since the definitions have a workflow
+  of their own: YAML anchors, which the plan's steps still use, do not
+  cross files. Left aside: a composite action, which needs a checkout the
+  jobs that run an original do not have; a matrix, whose legs share one
+  set of outputs and join at every `needs`.
 - **The tarball is fetched by the planning job**, with the job's read
   token for the API, and handed on: the recording job has no token at all,
   and the API's anonymous limit is shared by every job of the runner's
@@ -626,7 +632,7 @@ get them at run time as the original does (the Servarr server, the disk as
 fallback: decision 7), and the repository keeps a pinned copy,
 `upstream/prowlarr-definitions.pin` (the commit, its date, the schema
 version), which `make ui` puts where the tests and the image read it. The
-pin is also the definitions' cursor, and a weekly triage tells, before the
+pin is also the definitions' cursor, and a daily triage tells, before the
 users meet it, which upstream change breaks Unarr's engine:
 
 ```sh
@@ -643,69 +649,73 @@ against the mock trackers. With `RUN=1`, two runs, each on a copy of the
 definitions put where the tests read them and the pinned copy put back
 after:
 
-| Run | Definitions | Tests | A failure says |
+| Run | Definitions | Tests | When a test fails |
 |---|---|---|---|
-| `list` | the pinned copy, the list's changed definitions at the target over it | `tests/contract_prowlarr.rs` | a definition of the list changed in a way the engine, or the mock's hand-made pages, no longer follows |
-| `all` | every definition at the target | `tests/cardigann_sweep.rs` | a definition the engine cannot read |
+| `list` | the pinned copy, the list's changed definitions at the target over it | `tests/contract_prowlarr.rs` | `differs`, not a failure: the goldens are the old copy's. The original records with the new copy, and the tests then compare Unarr with that |
+| `all` | every definition at the target | `tests/cardigann_sweep.rs` | `failed`: a definition the engine cannot read |
 
 A run with nothing of its own changed is skipped. No tracker is contacted:
 the tests answer from the mocks. The report is
 `.cache/upstream-definitions/report.md` (and `.json`); a folder for schema
-13 or later is warned of. The workflow `upstream` runs it every Monday
-(`definitions-prowlarr`, read-only token, no secret) and, when a run
-fails, opens the issue "Prowlarr definitions: an upstream change fails the
-tests" unless it is open (`definitions-issue-prowlarr`), and moves nothing.
+13 or later is warned of. `.github/workflows/prowlarr-definitions.yml`
+runs it every day at 03:41 UTC and on request (`triage`, read-only token,
+no secret). A day with no definition changed ends after the first step,
+with nothing built or opened.
+
+It opens the issue "Prowlarr definitions: an upstream change fails the
+tests", unless it is open (`issue`), and moves
+nothing, in two cases only: the engine cannot read a definition (`all`),
+or tests still fail after the recording below.
 
 ### The pin moves by itself
 
-When no run fails, the pin moves to the triage's target
+When the engine reads every definition, the pin moves to the triage's target
 (`scripts/definitions-bump.py`, tested in
 `scripts/tests/test_definitions_bump.py`), as a person moved it by hand:
 
 ```sh
-make upstream-prowlarr-definitions RUN=1   # first: the triage, which must pass
+make upstream-prowlarr-definitions RUN=1   # first: the triage; `all` must pass
 make bump-prowlarr-definitions             # STEPS=fetch,record,apply,test,summary; LISTS=
 ```
 
 | Step | What it does |
 |---|---|
-| `fetch` | the pinned original's tarball (`make ui` fetched it; checked against `upstream/prowlarr.pin`) and the definitions at the target and at the pin, into `.cache/bump/prowlarr-definitions`: the record step has no network |
-| `record` | the pinned original, the goldens' own binary, records the request lists of `make bump-prowlarr` twice, reading the copy at the target, then the pinned copy (the baseline): `golden`, `engine`, `writes`. Not the native indexers' (`natives-*`) and the custom scripts' (`golden-script*`), which read no definition, nor `sync`, which needs the real Sonarr and Radarr beside it |
-| `apply` | the recordings compared with HEAD's, read as untrusted; the copy at the target fetched where the tests read it; then the new `commit` and `date` in the pin, and only the recordings and schemas the new copy changed: changed beyond the instants with it and not with the pinned copy |
+| `fetch` | the pinned originals' tarballs (`make ui` fetched them; checked against their pins: Prowlarr, and the Sonarr and Radarr that `sync` runs beside it) and the definitions at the target and at the pin, into `.cache/bump/prowlarr-definitions`: the record step has no network |
+| `record` | the pinned original, the goldens' own binary, records the request lists of `make bump-prowlarr` twice, reading the copy at the target, then the pinned copy (the baseline): `golden`, `engine`, `sync`, `writes`. Not the native indexers' (`natives-*`), which read no definition, and the custom scripts' (`golden-script*`), whose replay gives every indexer one |
+| `apply` | the recordings compared with HEAD's, read as untrusted; the copy at the target fetched where the tests read it; then the new `commit` and `date` in the pin, and the lists and schemas the new copy changed: a recording that says neither what the tree's says nor what the baseline says. A list with one is written whole |
 | `test` | `cargo test --workspace` and the scripts' tests, as `make bump-<app>`'s |
 | `summary` | `summary.md`: the definitions, what was written, the tests, and what is left to check by hand |
 
-A recording of the same original changes from one run to the next
-(elapsed times, ids, the tokens of the download links: 43 of the 229 files
-of `golden` on 4 December 2026), hence the baseline. A file that changes
-with both copies is not written, nor `golden/log.json` (the original's
-own log lines, which one line logged earlier or later changes), and the
-summary names them: a change the new copy made there is hidden in the
-noise, and if a contract test fails on it, it is recorded again by hand
-(`make golden-prowlarr*`). So is the list `sync` when a definition of an
-indexer it syncs changed (`make golden-prowlarr-sync`, then `cargo test
--p unarr-api --test prowlarr_sync`). Tried on 4 December 2026, from
+A recording of the same original changes from one run to the next: the
+tokens of the download links, relative dates, elapsed times. Before two
+are compared, the links are read back and the rest is left out. What then
+still differs from the tree's with both copies follows the machine or the
+day (hence the baseline), as does `golden/log.json` (the original's own log
+lines): alone, it writes nothing, and the summary names it. A list is one
+session of the original, and its replay sets the clock from each answer:
+one recording renewed among older ones would give it two days at once, so
+the list is written whole. Tried on 4 December 2026, from
 `e33e63ba` to `b8358803` (13 definitions changed, one removed): the record
 step took 7 minutes, the move wrote `golden/indexer-schema.json` alone,
 and `contract_prowlarr`, which fails on the new copy with the old golden,
 passed with it.
 
-In the workflow it is the release chain's jobs, the same steps (YAML
-anchors), with `APP=prowlarr-definitions` and the Make targets of that
-name:
+In the workflow, `bump` calls the release chain's jobs
+(`upstream-bump.yml`) with `prowlarr-definitions` as the application, and
+so the Make targets of that name:
 
 | Job | Permissions | What it does |
 |-----|-------------|--------------|
-| `definitions-prowlarr` | `contents: read`, `pull-requests: read` | the triage; then `make upstream-plan-prowlarr-definitions` (below) and, for a bump, `make bump-prowlarr-definitions STEPS=fetch`, handed on with the tree |
-| `record-prowlarr-definitions` | none | `record-<app>`'s steps: `STEPS=record` as a user of its own, with no network |
-| `test-prowlarr-definitions` | none | `test-<app>`'s steps: `STEPS=apply` (it fetches the new copy), then `STEPS=test` as a user of its own, with no network |
-| `publish-prowlarr-definitions` | `contents: write`, `pull-requests: read` | `publish-<app>`'s steps: `STEPS=apply,summary`, then `make upstream-pr-prowlarr-definitions`: the commit `Move Prowlarr's definitions to <commit>` (the pin, the goldens, the schemas, nothing else), the branch `prowlarr/definitions-<commit>`, and, with `UPSTREAM_TOKEN`, the draft PR with the summary as its first comment. No label, no loop: there is nothing to port |
+| `triage` | `contents: read`, `pull-requests: read` | the triage; then `make upstream-plan-prowlarr-definitions` (below) and, for a bump, `make bump-prowlarr-definitions STEPS=fetch`, handed on with the tree |
+| `record` | none | `STEPS=record` as a user of its own, with no network |
+| `test` | none | `STEPS=apply` (it fetches the new copy), then `STEPS=test` as a user of its own, with no network |
+| `publish` | `contents: write`, `pull-requests: read` | `STEPS=apply,summary`, then `make upstream-pr-prowlarr-definitions`, which pushes nothing when a test still fails; otherwise the commit `Move Prowlarr's definitions to <commit>` (the pin, the goldens, the schemas, nothing else), the branch `prowlarr/definitions-<commit>`, and, with `UPSTREAM_TOKEN`, the draft PR with the summary as its first comment. No label, no loop: there is nothing to port |
 
-What the plan decides, in this order: `failed` (a run failed: the issue,
-and the pin stays), `none` (no definition changed), `untested` (the
-triage ran without `RUN=1`), `open` (a pull request from a
-`prowlarr/definitions-*` branch is open: one at a time; the newer commit
-comes with the next run after it is merged or closed), `branch` (a
+What the plan decides, in this order: `failed` (the engine cannot read a
+definition: the issue, and the pin stays), `none` (no definition
+changed), `untested` (the triage ran without `RUN=1`), `open` (a pull
+request from a `prowlarr/definitions-*` branch is open: one at a time; the
+newer commit comes with the next run after it is merged or closed), `branch` (a
 `prowlarr/definitions-*` branch exists with no pull request, as the
 publish job leaves it without `UPSTREAM_TOKEN`: nothing pushed until its
 PR is opened and merged or the branch deleted), `bump`.
@@ -714,25 +724,28 @@ without force.
 
 Choices, and the alternatives left aside:
 
-- **The tests the repository already has, on the new definitions.** Left
-  aside: recording the original again on each change (it runs an
-  unvetted binary every week, and a change to a definition's selectors
-  needs new mock pages, which only a person makes).
+- **The recording before the comparison.** A definition of the list that
+  changes changes the original's answers too, so the old goldens say
+  nothing about Unarr. Left aside: stopping when they fail, as until
+  December 2026: one definition removed or one new selector held the pin
+  back for all the others (issue #167). A mock page no longer matching a
+  new selector is still made by a person: the original then finds no
+  release in it, and Unarr is compared on that.
 - **The list's definitions alone over the pinned copy, for the replay.**
   Left aside: every definition at the target for the replay too, where a
   definition added upstream changes the indexer schema golden and hides
   what broke.
-- **An issue, not a PR, when a run fails.** What breaks is fixed in the
+- **An issue, not a PR, when the tests still fail.** What breaks is fixed in the
   engine or in the mock's pages, by a person; the pin moves after, by
   itself, at the next run that passes.
-- **A draft PR when the runs pass**, opened as the release chain opens
+- **A draft PR when they pass**, opened as the release chain opens
   its own. Left aside: pushing the pin to `main` by itself (a change of
   the goldens is reviewed), and updating the open PR to each newer commit
   (it would move under its reviewer; the next run after it is merged
   catches up in one step).
 - **The pinned original records the goldens again, with a baseline.**
   Left aside: recording once and writing every file that differs from
-  HEAD (the run-to-run noise would be committed every week), and writing
+  HEAD (the run-to-run noise would be committed every time), and writing
   no golden (a definition added or removed upstream changes
   `indexer/schema`, whose golden the contract tests compare).
 
@@ -755,7 +768,7 @@ hand and the loop is then started by hand with its number.
 |------|-------|-----|------------|
 | A ruleset on `main` with "Restrict updates" (steps below) | Settings, Rules, Rulesets | `upstream-port.yml` and `apply` of `upstream-checks.yml`: their token may write contents, and with it push to `main` or merge a PR through the API; the rule keeps it off `main`, and `make upstream-main-protected` checks it | the loop ends green saying so; the agent does not start; `apply` commits and pushes nothing (the report stays in the artifact) |
 | The secret `ANTHROPIC_API_KEY`: a key for this alone, in a workspace with a monthly spend limit (Claude Console), not the account's OAuth token | Settings, Secrets and variables, Actions | `upstream-port.yml`: the agent. It reads untrusted upstream text and its own process holds the key, so an injected instruction could get the key out: a key of its own with a limit bounds the cost, and is revoked alone | the loop ends green saying so; the agent does not start |
-| The secret `UPSTREAM_TOKEN` (optional): a fine-grained token for this repository only, *Contents* and *Pull requests* read and write | Settings, Secrets and variables, Actions | `upstream.yml`, in `publish-<app>` alone (no agent, nothing untrusted runs there): it opens the draft PR, and CI starts on it; the loop starts only on a PR so opened | the branch is pushed with the job's token and the PR is opened by hand, from the link in the run's summary; the loop is then started by hand |
+| The secret `UPSTREAM_TOKEN` (optional): a fine-grained token for this repository only, *Contents* and *Pull requests* read and write | Settings, Secrets and variables, Actions | `upstream.yml` and `prowlarr-definitions.yml`, in `publish` alone (no agent, nothing untrusted runs there): it opens the draft PR, and CI starts on it; the loop starts only on a PR so opened | the branch is pushed with the job's token and the PR is opened by hand, from the link in the run's summary; the loop is then started by hand |
 
 Nothing else needs setting:
 

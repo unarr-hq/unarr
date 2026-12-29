@@ -304,8 +304,9 @@ bump-lidarr: ## Bump upstream/lidarr.pin to the triage's target and record again
 upstream-prowlarr-definitions: ## Fetch Prowlarr/Indexers, list the definition changes since upstream/prowlarr-definitions.pin; RUN=1 runs the list's definitions at the newest commit against the mocks (TARGET=<commit>, FORMAT=json; report in .cache/upstream-definitions)
 	@python3 -I scripts/definitions-triage.py triage --fetch $(if $(TARGET),--target $(TARGET)) $(if $(RUN),--run) $(if $(FORMAT),--format $(FORMAT))
 
-upstream-prowlarr-definitions-issue: ## Open the issue of the definitions' triage when a change breaks a test, unless one is open (the workflow, GITHUB_TOKEN)
-	@python3 -I scripts/definitions-triage.py issue --report $(or $(UNARR_CACHE),.cache)/upstream-definitions/report.json
+upstream-prowlarr-definitions-issue: ## Open the issue when the engine cannot read a definition or the tests fail after the recording, unless one is open (the workflow, GITHUB_TOKEN)
+	@python3 -I scripts/definitions-triage.py issue --report $(or $(UNARR_CACHE),.cache)/upstream-definitions/report.json \
+		$(if $(wildcard $(or $(UNARR_CACHE),.cache)/upstream-definitions/tested),--tested $(or $(UNARR_CACHE),.cache)/upstream-definitions/tested)
 
 # The workflow `upstream` (.github/workflows/upstream.yml; upstream/README.md, "The workflow: up to the
 # draft PR"). UPSTREAM_SCHEDULED: the personalities its weekly run follows; a manual start runs any.

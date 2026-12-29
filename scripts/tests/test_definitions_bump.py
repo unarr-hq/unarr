@@ -70,8 +70,12 @@ class Decide(unittest.TestCase):
         self.assertNotIn("claude", plan["branch"])
         self.assertEqual((plan["from"]["commit"], plan["to"]["commit"]), (OLD, NEW))
 
-    def test_a_failed_run_keeps_the_issue_and_moves_nothing(self):
-        failing = report(runs={"list": {"status": "failed", "failures": ["x"]}, "all": {"status": "ok"}})
+    def test_a_list_that_differs_from_the_old_goldens_is_recorded(self):
+        differs = report(runs={"list": {"status": "differs", "failures": ["x"]}, "all": {"status": "ok"}})
+        self.assertEqual(db.decide(differs, [], [], REPO_SLUG)["action"], "bump")
+
+    def test_a_definition_the_engine_cannot_read_keeps_the_issue_and_moves_nothing(self):
+        failing = report(runs={"list": {"status": "ok"}, "all": {"status": "failed", "failures": ["x"]}})
         plan = db.decide(failing, [], [], REPO_SLUG)
         self.assertEqual(plan["action"], "failed")
         self.assertNotIn("branch", plan)
@@ -146,52 +150,114 @@ class Plan(unittest.TestCase):
 
 
 class Lists(unittest.TestCase):
-    def test_sync_is_left_to_a_person_and_the_natives_read_no_definition(self):
+    def test_every_list_but_the_natives_which_read_no_definition(self):
         ctx = db.bump.Context(app=db.APP, work=Path("/nonexistent"))
         keys = [g.key for g in db.recordable(ctx)]
         self.assertEqual(keys[0], "golden")
-        self.assertEqual(sorted(keys), ["engine", "golden", "writes"])
-        self.assertTrue(set(db.BY_HAND) <= {g.key for g in db.bump.golden_lists(db.APP)})
+        self.assertEqual(sorted(keys), ["engine", "golden", "sync", "writes"])
+
+    def test_the_originals_beside_are_the_pinned_ones(self):
+        script = (SCRIPTS / "prowlarr-fixture.sh").read_text()
+        for key, variable in db.BESIDE.items():
+            self.assertTrue((REPO / "upstream" / f"{key}.pin").is_file(), key)
+            self.assertIn(variable, script)
 
 
 class Written(unittest.TestCase):
     """Only what the new copy changed reaches the tree."""
 
-    def test_a_file_changed_with_the_new_copy_alone_is_written_and_noise_is_named(self):
-        work = Path("/w")
-        golden = REPO / "tests/fixtures/prowlarr/golden"
-        changes = {"lists": {"golden": {"indexer-schema.json": {"kind": "shape"},
-                                        "history.json": {"kind": "values"},
-                                        "system-status.json": {"kind": "time"},
-                                        "tag.json": {"kind": "same"}, "log.json": {"kind": "values"}}},
-                   "copy": [(str(work / "recorded/golden" / n), str(golden / n))
-                            for n in ("indexer-schema.json", "history.json", "system-status.json", "tag.json",
-                                      "log.json")]}
-        base = {"lists": {"golden": {"indexer-schema.json": {"kind": "time"}, "history.json": {"kind": "values"},
-                                     "system-status.json": {"kind": "time"}, "tag.json": {"kind": "same"},
-                                     "log.json": {"kind": "time"}}}}
-        schemas = {"files": {"notification-schema.json": {"kind": "same"}},
-                   "copy": [(str(work / "recorded/schemas/notification-schema.json"),
-                             str(REPO / "crates/unarr-api/schemas/prowlarr/notification-schema.json"))]}
-        out, noisy = db.written(changes, schemas, base, {"files": {"notification-schema.json": {"kind": "same"}}})
-        self.assertEqual([Path(d).name for _, d in out], ["indexer-schema.json"])
-        self.assertEqual(noisy, ["tests/fixtures/prowlarr/golden/history.json",
-                                 "tests/fixtures/prowlarr/golden/log.json"])
+    # One link of the fixture, protected twice: the same text, another IV.
+    LINKS = ("TURFeU16UTFOamM0T1dGaVkyUmxacTJ0Zi9YNkJkS3B2Y3Y3M04wa2M3eSt5R0tHbzlqNG9kbkxKV0UwWmEwaA",
+             "Wm1Wa1kySmhPVGczTmpVME16SXhNQ0YxQ0lTb0FjK1BxdDhGUndHcXd4WWJGZXE4N1gvNDhjS3htWDFtME9oMg")
 
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="definitions-bump-written-"))
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.ctx = db.bump.Context(app=db.APP, work=self.tmp / "work")
+        patch = mock.patch.object(db, "REPO", self.tmp)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def written(self, files: dict, folder: str = "golden") -> tuple[list[str], list[str]]:
+        """`written` on `files`: name -> the tree's, the new copy's and the
+        pinned copy's value (None: not there)."""
+        dest = self.tmp / "tests/fixtures/prowlarr/golden"
+        kinds, base_kinds, copies = {}, {}, []
+        for name, (tree, new, base) in files.items():
+            for root, value in ((dest, tree), (self.ctx.path("recorded", folder), new),
+                                (self.ctx.path("baseline", folder), base)):
+                root.mkdir(parents=True, exist_ok=True)
+                (root / name).unlink(missing_ok=True)
+                if value is not None:
+                    (root / name).write_text(json.dumps(value))
+            kinds[name] = db.bump.compare_json(tree, new)
+            base_kinds[name] = db.bump.compare_json(tree, base) if base is not None else {"kind": "not recorded"}
+            copies.append((str(self.ctx.path("recorded", folder, name)), str(dest / name)))
+        none = {"files": {}, "copy": []}
+        if folder == "schemas":
+            changes = {"lists": {}, "copy": []}, {"files": kinds, "copy": copies}
+            base = {"lists": {}}, {"files": base_kinds}
+        else:
+            changes = {"lists": {folder: kinds}, "copy": copies}, none
+            base = {"lists": {folder: base_kinds}}, none
+        out, noisy = db.written(self.ctx, *changes, *base)
+        return [Path(d).name for _, d in out], [Path(n).name for n in noisy]
+
+    def test_what_the_new_copy_changed_is_written_and_the_rest_named(self):
+        quiet = {
+            "machine.json": ({"a": 1}, {"a": 2}, {"a": 2}),
+            "back.json": ({"a": 1}, {"a": 1}, {"a": 2}),
+            "log.json": ([1], [2], [1]),
+        }
+        self.assertEqual(self.written(quiet), ([], ["log.json", "machine.json"]))
+        for changed in (({"a": 1}, {"a": 2}, {"a": 1}),
+                        # The tree's is older than both: written when the copies differ.
+                        ({"a": 1}, {"a": 2}, {"a": 3}),
+                        (None, {"a": 1}, {"a": 2})):
+            # One session of the original: the list is written whole.
+            self.assertEqual(self.written({**quiet, "changed.json": changed}),
+                             (["machine.json", "back.json", "log.json", "changed.json"], []))
+
+    def test_a_schema_is_written_alone(self):
+        self.assertEqual(self.written({
+            "changed.json": ({"a": 1}, {"a": 2}, {"a": 1}),
+            "machine.json": ({"a": 1}, {"a": 2}, {"a": 2}),
+        }, "schemas"), (["changed.json"], ["machine.json"]))
+
+    def test_the_run_s_own_values_are_no_change(self):
+        def served(link: str, day: str, ms: str, title: str = "x") -> dict:
+            return {"status": 200, "body": {
+                "xml": f"<title>{title}</title><pubDate>{day}</pubDate><link>http://h/1/download?link={link}&amp;f=x",
+                "elapsedTime": ms}}
+
+        one, two = self.LINKS
+        tree = served(one, "Mon, 07 Dec 2026", "4")
+        self.assertEqual(self.written({
+            "same.json": (tree, served(two, "Tue, 08 Dec 2026", "9"), served(one, "Tue, 08 Dec 2026", "1")),
+            "title.json": (tree, served(two, "Tue, 08 Dec 2026", "9", "y"), served(one, "Tue, 08 Dec 2026", "1")),
+        }), (["same.json", "title.json"], []))
+        self.assertEqual(self.written({"same.json": (tree, served(two, "Tue, 08 Dec 2026", "9"),
+                                                     served(one, "Tue, 08 Dec 2026", "1"))}), ([], []))
+
+    def test_a_command_that_started_before_it_answered_is_no_change(self):
+        def command(status: str, **more) -> dict:
+            return {"status": 201, "body": {"commandName": "Sync", "status": status, **more}}
+
+        queued, started = command("queued"), command("started", started="2026-12-29T10:26:52Z")
+        self.assertEqual(self.written({"sync.json": (queued, started, queued)}), ([], []))
+        self.assertEqual(self.written({"done.json": (command("completed"), command("failed"), command("completed"))}),
+                         (["done.json"], []))
+
+    def test_a_link_is_read_back_and_what_is_none_is_left(self):
+        one, two = self.LINKS
+        self.assertNotEqual(one, two)
+        self.assertEqual(db.plain_link(one), "https://a.test/x")
+        self.assertEqual(db.plain_link(two), "https://a.test/x")
+        self.assertEqual(db.plain_link("x" * 24), "x" * 24)
 
     def test_a_list_or_schema_the_baseline_did_not_record_is_not_written(self):
-        work = Path("/w")
-        dest = REPO / "tests/fixtures/prowlarr/engine/golden/a.json"
-        schema = REPO / "crates/unarr-api/schemas/prowlarr/notification-schema.json"
-        changes = {"lists": {"engine": {"a.json": {"kind": "values"}}},
-                   "copy": [(str(work / "recorded/engine/a.json"), str(dest))]}
-        schemas = {"files": {"notification-schema.json": {"kind": "values"}},
-                   "copy": [(str(work / "recorded/schemas/notification-schema.json"), str(schema))]}
-        out, noisy = db.written(changes, schemas, {"lists": {}},
-                                {"files": {"notification-schema.json": {"kind": "not recorded"}}})
-        self.assertEqual(out, [])
-        self.assertEqual(noisy, ["crates/unarr-api/schemas/prowlarr/notification-schema.json",
-                                 "tests/fixtures/prowlarr/engine/golden/a.json"])
+        for folder in ("golden", "schemas"):
+            self.assertEqual(self.written({"a.json": ({"a": 1}, {"a": 2}, None)}, folder), ([], ["a.json"]))
 
 
 class Paths(unittest.TestCase):
@@ -217,7 +283,7 @@ def write_work(work: Path) -> None:
     record = {"lists": [{"list": "golden", "exit": 0, "seconds": 60.0, "ok": True, "missing": []},
                         {"list": "writes", "exit": 1, "seconds": 9.0, "ok": False, "missing": ["x.json"]}],
               "baseline": {"lists": [{"list": "golden", "exit": 0, "seconds": 59.0, "ok": True}]},
-              "seconds": 130.0, "by_hand": ["sync"]}
+              "seconds": 130.0}
     (work / "record.json").write_text(json.dumps(record))
     applied = {"pin": data["to"], "recordings": {"golden": {"indexer-schema.json": {"kind": "shape"}}},
                "schemas": {}, "written": ["tests/fixtures/prowlarr/golden/indexer-schema.json"],
@@ -227,6 +293,13 @@ def write_work(work: Path) -> None:
                        "failures": [{"name": "golden_responses_match", "target": "tests/contract_prowlarr",
                                      "args": [], "output": [], "rerun": "failed"}]},
              "scripts": {"exit": 0, "failures": []}, "seconds": 300.0}
+    (work / "tests.json").write_text(json.dumps(tests))
+
+
+def green(work: Path) -> None:
+    """The same tests, the failed one passed when run again."""
+    tests = json.loads((work / "tests.json").read_text())
+    tests["cargo"]["failures"][0]["rerun"] = "passed"
     (work / "tests.json").write_text(json.dumps(tests))
 
 
@@ -243,7 +316,6 @@ class Summary(unittest.TestCase):
         self.assertIn(f"`{OLD[:12]}` → `{NEW[:12]}`", text)
         self.assertIn("`tests/fixtures/prowlarr/golden/indexer-schema.json`", text)
         self.assertIn("`tests/fixtures/prowlarr/golden/history.json`", text)
-        self.assertIn("`make golden-prowlarr-sync`", text)
         self.assertIn("`writes`", text)
         self.assertIn("900 passed, 1 failed", text)
         self.assertEqual((data["written"], data["failed_lists"]), (1, ["writes"]))
@@ -295,6 +367,7 @@ class PullRequest(unittest.TestCase):
         self.remote = str(remote)
         self.work = self.tmp / "work"
         write_work(self.work)
+        green(self.work)
         ctx = db.bump.Context(app=db.APP, work=self.work)
         text, data = db.render_summary(ctx)
         (self.work / "summary.md").write_text(text)
@@ -329,6 +402,17 @@ class PullRequest(unittest.TestCase):
         self.assertEqual((out["opened"], out["pr"]), ("false", ""))
         self.assertNotIn(("POST", "/pulls"), fake.calls)
         self.assertTrue((self.work / "pr-body.md").exists())
+
+    def test_nothing_is_pushed_when_a_test_still_fails_after_the_recording(self):
+        tests = json.loads((self.work / "tests.json").read_text())
+        tests["cargo"]["failures"][0]["rerun"] = "failed"
+        (self.work / "tests.json").write_text(json.dumps(tests))
+        out, fake = self.run_pr([], "a-token")
+        self.assertEqual((out["opened"], out["pr"], out["branch"]), ("false", "", ""))
+        self.assertEqual(fake.calls, [])
+        pushed = subprocess.run(["git", "-C", self.remote, "branch", "--list"], capture_output=True, text=True,
+                                check=True).stdout
+        self.assertEqual(pushed, "")
 
     def test_a_move_opened_since_the_plan_wins(self):
         out, fake = self.run_pr([pull(90, "prowlarr/definitions-0123456789ab")], "a-token")
@@ -372,32 +456,59 @@ class OfflineCheckout(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
-    """The definitions' chain reuses the release chain's jobs, with their rules."""
+    """The definitions' workflow shares the releases' jobs, with their rules
+    (tests/test_upstream_workflow.py has those of upstream-bump.yml)."""
 
-    TEXT = (REPO / ".github" / "workflows" / "upstream.yml").read_text()
+    WORKFLOWS = REPO / ".github" / "workflows"
+    TEXT = (WORKFLOWS / "prowlarr-definitions.yml").read_text()
 
     def job(self, name: str) -> str:
-        match = re.search(rf"(?ms)^  {re.escape(name)}:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)", self.TEXT)
+        match = re.search(rf"(?ms)^  {re.escape(name)}:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)",
+                          self.TEXT.split("\njobs:\n", 1)[1])
         self.assertIsNotNone(match, name)
         return match.group(1)
 
-    def test_the_chain_reuses_the_release_jobs_steps(self):
-        for name, anchor in (("record", "record-steps"), ("test", "test-steps"), ("publish", "publish-steps")):
-            job = self.job(f"{name}-prowlarr-definitions")
-            self.assertIn(f"steps: *{anchor}", job)
-            self.assertIn("APP: prowlarr-definitions", job)
+    def test_it_calls_the_releases_jobs_and_upstream_yml_holds_none_of_it(self):
+        bump = self.job("bump")
+        self.assertIn("uses: ./.github/workflows/upstream-bump.yml", bump)
+        self.assertIn("app: prowlarr-definitions", bump)
+        self.assertNotIn("secrets: inherit", bump)
+        self.assertNotIn("APP: prowlarr-definitions", (self.WORKFLOWS / "upstream.yml").read_text())
 
-    def test_only_the_publish_job_writes_and_the_original_runs_without_a_token(self):
-        for name in ("record-prowlarr-definitions", "test-prowlarr-definitions"):
-            self.assertIn("permissions: {}", self.job(name))
-        self.assertIn("permissions: { contents: read, pull-requests: read }", self.job("definitions-prowlarr"))
-        self.assertIn("contents: write", self.job("publish-prowlarr-definitions"))
-        self.assertNotIn("secrets.", self.job("definitions-prowlarr"))
+    def test_the_other_jobs_hold_no_more_than_they_need(self):
+        self.assertIn("\npermissions: {}\n", self.TEXT)
+        triage = self.job("triage")
+        self.assertIn("permissions: { contents: read, pull-requests: read }", triage)
+        self.assertNotIn("secrets.", triage)
+        self.assertIn("permissions: { issues: write }", self.job("issue"))
+        for name in ("triage", "issue"):
+            self.assertIn("timeout-minutes:", self.job(name))
+        for ref in re.findall(r"uses:\s*([^\s#]+)", self.TEXT):
+            if not ref.startswith("./"):
+                self.assertRegex(ref, r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$")
 
     def test_the_pin_moves_only_after_a_triage_that_passed(self):
-        self.assertIn("needs.definitions-prowlarr.outputs.action == 'bump'", self.job("record-prowlarr-definitions"))
-        self.assertIn("needs.definitions-prowlarr.outputs.failed == 'true'", self.job("definitions-issue-prowlarr"))
-        self.assertNotIn("loop-prowlarr-definitions", self.TEXT)
+        self.assertIn("needs.triage.outputs.action == 'bump'", self.job("bump"))
+        issue = self.job("issue")
+        self.assertIn("needs.triage.outputs.failed == 'true'", issue)
+        self.assertIn("needs.bump.outputs.tested == 'success'", issue)
+        self.assertIn("needs: [triage, bump]", issue)
+        self.assertIn("name: tested-prowlarr-definitions", issue)
+        self.assertNotIn("upstream-loop", self.TEXT)
+
+    def test_it_runs_every_day_and_a_day_with_nothing_new_ends_at_once(self):
+        crons = re.findall(r'(?m)^    - cron: "([^"]+)"$', self.TEXT)
+        self.assertEqual(len(crons), 1)
+        self.assertRegex(crons[0], r"^\d+ \d+ \* \* \*$")
+        self.assertNotIn(crons[0].split()[0], ("0", "30"))
+        self.assertIn("\n  workflow_dispatch:\n", self.TEXT)
+        # Every step after the one that looks is left out when nothing changed.
+        steps = re.split(r"(?m)^      - ", self.job("triage").split("    steps:\n", 1)[1])[1:]
+        after = steps[[i for i, s in enumerate(steps) if "id: changes" in s][0] + 1:]
+        self.assertTrue(after)
+        for step in after:
+            self.assertRegex(step, r"if: (steps\.changes\.outputs\.changed == 'true'"
+                                   r"|steps\.plan\.outputs\.action == 'bump'|\$\{\{ !cancelled\(\) \}\})")
 
     def test_the_makefile_has_the_targets_the_chain_calls(self):
         makefile = (REPO / "Makefile").read_text()

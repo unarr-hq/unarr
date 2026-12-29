@@ -63,7 +63,12 @@ fn mode(name: &str) -> Mode {
         | "history-since-event-undefined"
         | "history-indexer-limit-invalid" => Mode::Exact(&["traceId"]),
         // The original's exception names its stack.
-        n if n.ends_with("-404") => Mode::Exact(&["description"]),
+        n if n.ends_with("-404")
+            || n.starts_with("served-eztv-")
+            || n == "served-cardigann-caps-categories" =>
+        {
+            Mode::Exact(&["description"])
+        }
         // The scheduled tasks' clocks are the recording's start.
         "system-task" | "system-task-1" | "system-task-7" | "signalr-negotiate" => Mode::Shape,
         // Each program logs its own lines.
@@ -75,6 +80,8 @@ fn mode(name: &str) -> Mode {
         // The original lists the definitions in the order its folder reads
         // them (`DirectoryInfo.GetFiles`), which no other folder repeats.
         "indexer-schema" => Mode::Multiset(&[]),
+        // The original keeps the results in a hash table.
+        n if n.starts_with("health") => Mode::Multiset(&[]),
         // The searches' rows: their clock, their ids and their timings.
         "history-after-5b" | "history-after-5c" | "engine-history" => {
             Mode::Multiset(&["id", "date", "elapsedTime"])
@@ -148,6 +155,15 @@ fn readable(name: &str, body: &Value) -> Value {
         // own clocks and ids.
         "history-after-5b" | "history-after-5c" | "engine-history" => body["records"].clone(),
         n if n.starts_with("native-") && n.ends_with("-history") => body["records"].clone(),
+        // A failure is a moment older than the answer the clock is set
+        // from: its instants are read from the last one, in seconds.
+        n if n.contains("indexerstatus") => Value::Array(
+            body.as_array()
+                .into_iter()
+                .flatten()
+                .map(|status| from_last_failure(status.clone()))
+                .collect(),
+        ),
         // The indexer proxies' check: FlareSolverr is milestone 5c's,
         // the other proxies 5e's. The original's FlareSolverr proxy, on
         // the LAN, fails it.
@@ -164,6 +180,23 @@ fn readable(name: &str, body: &Value) -> Value {
         ),
         _ => body,
     }
+}
+
+/// An indexer's status with its instants as seconds from its last failure.
+fn from_last_failure(mut status: Value) -> Value {
+    let at = |v: &Value| {
+        v.as_str()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|t| t.timestamp())
+    };
+    if let Some(last) = at(&status["mostRecentFailure"]) {
+        for key in ["disabledTill", "initialFailure", "mostRecentFailure"] {
+            if let Some(t) = at(&status[key]) {
+                status[key] = serde_json::json!(t - last);
+            }
+        }
+    }
+    status
 }
 
 /// The goldens of the trackers whose pages give relative dates.

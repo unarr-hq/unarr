@@ -14,13 +14,13 @@
       {
         "host": "localhost",
         "numberOfGrabs": 13,
-        "numberOfQueries": 65
+        "numberOfQueries": 62
       }
     ],
     "indexers": [
       {
-        "averageGrabResponseTime": 3,
-        "averageResponseTime": 742,
+        "averageGrabResponseTime": 2,
+        "averageResponseTime": 750,
         "indexerId": 13,
         "indexerName": "Knaben",
         "numberOfAuthQueries": 0,
@@ -48,7 +48,7 @@
       },
       {
         "averageGrabResponseTime": 0,
-        "averageResponseTime": 338,
+        "averageResponseTime": 340,
         "indexerId": 24,
         "indexerName": "altHUB",
         "numberOfAuthQueries": 0,
@@ -62,7 +62,7 @@
       },
       {
         "averageGrabResponseTime": 0,
-        "averageResponseTime": 909,
+        "averageResponseTime": 915,
         "indexerId": 1,
         "indexerName": "NZBgeek",
         "numberOfAuthQueries": 0,
@@ -76,7 +76,7 @@
       },
       {
         "averageGrabResponseTime": 0,
-        "averageResponseTime": 354,
+        "averageResponseTime": 357,
         "indexerId": 3,
         "indexerName": "NzbPlanet",
         "numberOfAuthQueries": 0,
@@ -90,7 +90,7 @@
       },
       {
         "averageGrabResponseTime": 0,
-        "averageResponseTime": 586,
+        "averageResponseTime": 599,
         "indexerId": 25,
         "indexerName": "Miatrix",
         "numberOfAuthQueries": 0,
@@ -202,7 +202,7 @@
       },
       {
         "averageGrabResponseTime": 1,
-        "averageResponseTime": 198,
+        "averageResponseTime": 202,
         "indexerId": 23,
         "indexerName": "TheRarBg",
         "numberOfAuthQueries": 0,
@@ -216,7 +216,7 @@
       },
       {
         "averageGrabResponseTime": 0,
-        "averageResponseTime": 427,
+        "averageResponseTime": 419,
         "indexerId": 29,
         "indexerName": "NzbNoob",
         "numberOfAuthQueries": 0,
@@ -258,7 +258,7 @@
       },
       {
         "averageGrabResponseTime": 0,
-        "averageResponseTime": 3,
+        "averageResponseTime": 2,
         "indexerId": 22,
         "indexerName": "LimeTorrents",
         "numberOfAuthQueries": 0,
@@ -272,17 +272,17 @@
       },
       {
         "averageGrabResponseTime": 0,
-        "averageResponseTime": 2,
+        "averageResponseTime": 0,
         "indexerId": 21,
         "indexerName": "EZTV",
         "numberOfAuthQueries": 0,
         "numberOfFailedAuthQueries": 0,
         "numberOfFailedGrabs": 0,
-        "numberOfFailedQueries": 0,
+        "numberOfFailedQueries": 1,
         "numberOfFailedRssQueries": 0,
         "numberOfGrabs": 0,
-        "numberOfQueries": 3,
-        "numberOfRssQueries": 1
+        "numberOfQueries": 1,
+        "numberOfRssQueries": 0
       }
     ],
     "userAgents": [
@@ -303,7 +303,7 @@
       },
       {
         "numberOfGrabs": 13,
-        "numberOfQueries": 40,
+        "numberOfQueries": 37,
         "userAgent": "Other"
       },
       {
@@ -313,7 +313,7 @@
       }
     ]
   },
-  "recordedAt": "2026-12-21T20:53:35Z",
+  "recordedAt": "2026-12-29T11:03:59Z",
   "request": {
     "method": "GET",
     "path": "/api/v1/indexerstats?startDate=2026-12-01T00:00:00Z"

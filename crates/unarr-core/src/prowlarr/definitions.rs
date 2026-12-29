@@ -190,8 +190,9 @@ impl Definitions {
     }
 
     /// The definition files, by key (file name without `.yml`), each
-    /// once: the main folder's with the built-in ones it lacks, sorted by
-    /// name, then `Custom`'s. The
+    /// once: those the server listed at the last update or, before any, the
+    /// main folder's with the built-in ones it lacks, sorted by name, then
+    /// `Custom`'s. The
     /// original lists them in the order the file system gives; a file
     /// whose key is already listed is left out, as the original leaves out
     /// a duplicate (a duplicate indexer name is left out by
@@ -199,8 +200,14 @@ impl Definitions {
     pub fn files(&self) -> Vec<String> {
         match &self.source {
             Source::Dir(dir) => {
-                let mut keys = yml_keys(dir);
-                keys.extend(embedded_keys());
+                let mut keys = match std::fs::read_to_string(dir.join(super::source::LISTED)) {
+                    Ok(listed) => listed.lines().map(str::to_string).collect(),
+                    Err(_) => {
+                        let mut keys = yml_keys(dir);
+                        keys.extend(embedded_keys());
+                        keys
+                    }
+                };
                 keys.sort();
                 keys.dedup();
                 for key in yml_keys(&dir.join("Custom")) {

@@ -3,11 +3,11 @@
 
 The definitions' pin, ``upstream/prowlarr-definitions.pin``, is their cursor
 (phase 5, decision 6C). ``scripts/definitions-triage.py`` runs the changes
-since it against the mocks every week; when no run fails, this script moves
-the pin to the triage's target as a person did by hand: the new ``commit``
-and ``date``, the copy fetched as ``make ui`` does, the tests, and the
-goldens that change recorded again by the pinned original reading the new
-copy. The workflow ``upstream`` then opens the draft PR from
+since it against the mocks every day; when the engine reads them all, this
+script moves the pin to the triage's target as a person did by hand: the
+new ``commit`` and ``date``, the copy fetched as ``make ui`` does, the
+tests, and the goldens that change recorded again by the pinned original
+reading the new copy. The workflow ``prowlarr-definitions`` then opens the draft PR from
 ``prowlarr/definitions-<commit>``. It is the release chain of
 ``scripts/pin-bump.py`` and ``scripts/upstream-workflow.py``, reused::
 
@@ -19,9 +19,9 @@ copy. The workflow ``upstream`` then opens the draft PR from
     scripts/definitions-bump.py pr --work DIR
 
 ``plan``
-    What the run does, from the triage's ``report.json``: ``failed`` (a run
-    failed: the issue is opened by ``definitions-triage.py issue`` and the
-    pin does not move), ``untested`` (the tests were not run), ``none``
+    What the run does, from the triage's ``report.json``: ``failed`` (the
+    engine cannot read a definition: ``definitions-triage.py issue`` opens
+    the issue and the pin does not move), ``untested`` (the tests were not run), ``none``
     (no definition changed), ``open`` (a pull request from a
     ``prowlarr/definitions-*`` branch is open: one at a time, the newer
     commit comes after it), ``branch`` (such a branch exists with no pull
@@ -34,8 +34,9 @@ so that they run in different jobs, as the release's do:
 
 ``fetch``
     The plan again from the report (``bump`` only), then what the record
-    step needs without a network: the pinned original's tarball, checked
-    against ``upstream/prowlarr.pin``, and the definitions at the target
+    step needs without a network: the pinned originals' tarballs (Prowlarr,
+    and the Sonarr and Radarr the list ``sync`` runs beside it), checked
+    against their pins, and the definitions at the target
     and at the pin (``scripts/prowlarr-fixture.sh fetch-definitions``, git
     checks them by the commit). Writes ``bump.json``, and the report as
     ``triage.json`` and ``triage.md``, which ``upstream-workflow.py
@@ -44,27 +45,26 @@ so that they run in different jobs, as the release's do:
     The pinned original, the same binary as the goldens', records the
     request lists of ``pin-bump.py`` twice: reading the copy at the target,
     then the pinned copy (the baseline). Not the native indexers' lists
-    (``natives-*``), which read no definition, nor those it cannot record
-    with no network (``BY_HAND``: ``sync`` needs the real Sonarr and Radarr
-    beside it). Writes only the work directory.
+    (``natives-*``), which read no definition. Writes only the work
+    directory.
 ``apply``
     The recordings compared with HEAD's (``pin-bump.py``, the work directory
     read as untrusted); the definitions at the target fetched where the
     tests read them (``prowlarr-fixture.sh definitions``); then the writes:
     the pin's ``commit`` and ``date``, and only the recordings and schemas
-    the new copy changed: changed beyond the instants with it, and not with
-    the pinned copy. A recording of the same original changes from one run
-    to the next (elapsed times, ids, the links' tokens: 43 of the 229 files
-    of ``golden`` on 4 December 2026); a file that changes with both copies
-    is not written, nor the original's own log lines (``RUNS_OWN``), and
-    the summary names them.
+    the new copy changed: neither the tree's nor what the same run recorded
+    with the pinned copy, once the protected links are read back and the
+    relative dates and response times left out. What differs from the
+    tree's with both copies (the machine, the day) is not written, nor the
+    original's own log lines (``RUNS_OWN``), and the summary names them.
 ``test``
     ``pin-bump.py``'s: ``cargo test --workspace`` and the scripts' tests.
 ``summary``
     ``summary.md`` and ``summary.json``: the definitions, the goldens
     recorded again, the tests, and what is left to check by hand.
 
-``pr`` commits what ``apply`` wrote (only the pin, the goldens and the
+``pr`` stops when the tests still fail (the issue, and the pin stays);
+otherwise it commits what ``apply`` wrote (only the pin, the goldens and the
 schemas), pushes ``prowlarr/definitions-<commit 12>`` and, with
 ``UPSTREAM_TOKEN``, opens the draft PR with the summary as its first
 comment (``upstream-workflow.py``'s ``push_branch`` and ``open_draft``).
@@ -77,12 +77,15 @@ the PR; definition names are printed in code spans.
 from __future__ import annotations
 
 import argparse
+import base64
 import importlib.util
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tarfile
 import time
 from pathlib import Path
 
@@ -95,22 +98,30 @@ BRANCH_PREFIX = "prowlarr/definitions-"
 STEPS = ("fetch", "record", "apply", "test", "summary")
 ACTIONS = ("failed", "untested", "none", "open", "branch", "bump")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$")
-# The request lists the record step leaves to a person, and why.
-BY_HAND = {
-    "sync": "it records the original syncing into the real Sonarr and Radarr, which the job without a network "
-            "does not have: `make golden-prowlarr-sync`, then `cargo test -p unarr-api --test prowlarr_sync`",
-}
+# The originals the list `sync` runs beside Prowlarr, and where the fixture
+# script looks for them (scripts/prowlarr-fixture.sh).
+BESIDE = {"sonarr": "SONARR_CACHE", "radarr": "RADARR_CACHE"}
 # The suite whose lists read no definition: the native indexers are code of
 # the original, not Cardigann definitions (tests/fixtures/prowlarr/natives).
 UNTIED = "natives"
 # Recordings that are the run's own, whatever the definitions: the
 # original's log lines (the contract tests compare their shape only), which
-# a line logged a moment earlier or later changes. Named, never written.
+# a line logged a moment earlier or later changes. No reason to write a list.
 RUNS_OWN = ("tests/fixtures/prowlarr/golden/log.json",)
-# What a recording becomes in the tree: written when it changed beyond the
-# instants with the new copy, and stayed QUIET with the pinned one.
+# What a recording becomes against the tree's: the new copy's doing when it
+# is not ALIKE the tree's, nor the one made in the same run with the pinned
+# copy.
 WRITTEN = ("values", "shape", "status", "new")
-QUIET = ("same", "time")
+ALIKE = ("same", "time")
+# What the original writes anew at each recording, read back or blanked
+# before two are compared: the protected links (a random IV each; the key is
+# the fixture's), the relative dates, how long a request took, where the
+# original runs, its connection's id.
+LINK = re.compile(r"(?<=link=)[A-Za-z0-9_-]{20,}")
+LINK_KEY = b"f94597e223cd40ab8f8ab5a9665eb541"
+ANEW = (re.compile(r"(?<=<pubDate>)[^<]*"), re.compile(r'(?<="elapsedTime": ")\d+'),
+        re.compile(r'(?<=ResponseTime": )\d+'), re.compile(r'(?<="startupPath": ")[^"]*'),
+        re.compile(r'(?<="connectionId": ")[^"]*'), re.compile(r"(?<= posted at )[\d/]+ [\d:]+"))
 
 
 def _load(name: str, file: str):
@@ -166,7 +177,7 @@ def decide(report: dict, pulls: list, branches: list[str], repo: str) -> dict:
                   "to": {"commit": target.get("commit"), "date": target.get("date")}}
     if dt.failed(report):
         plan["action"] = "failed"
-        plan["message"] = "a run of the triage failed: the issue, and the pin stays"
+        plan["message"] = "the engine cannot read a definition: the issue, and the pin stays"
         return plan
     if not report.get("commits") or target.get("commit") == pin.get("commit"):
         plan["action"] = "none"
@@ -187,7 +198,7 @@ def decide(report: dict, pulls: list, branches: list[str], repo: str) -> dict:
         return plan
     # Any definitions branch left without its pull request, not only this
     # target's: without UPSTREAM_TOKEN the publish job pushes a branch and
-    # opens nothing, and next week's target would push another one.
+    # opens nothing, and the next target would push another one.
     left = sorted(b for b in branches if b.startswith(BRANCH_PREFIX))
     if left:
         same = branch if branch in left else left[0]
@@ -274,9 +285,14 @@ def read_bump(ctx) -> dict:
     return data
 
 
-def tarball_of(version: str) -> str:
-    lock = bump.triage.read_lock(UPSTREAM / "prowlarr.lock")
-    return APP.asset.format(branch=lock.branch, version=version)
+def pinned_tarball(app) -> tuple[Path, dict]:
+    """The pinned tarball of `app` as `make ui` left it, checked, and its pin."""
+    pin = bump.read_pin(UPSTREAM / f"{app.key}.pin")
+    lock = bump.triage.read_lock(UPSTREAM / f"{app.key}.lock")
+    src = bump.fixture_cache(app) / app.asset.format(branch=lock.branch, version=pin["version"])
+    if not src.is_file() or bump.sha256_file(src) != pin["sha256"]:
+        die(f"no {src} with the pinned SHA-256: run `make ui` first (UNARR_NO_ORIGINAL=1 is enough)")
+    return src, pin
 
 
 def step_fetch(ctx) -> None:
@@ -287,15 +303,16 @@ def step_fetch(ctx) -> None:
     if plan["action"] != "bump":
         log(plan["message"])
         raise SystemExit(0 if plan["action"] in ("none", "open", "branch") else 1)
-    pin = bump.read_pin(UPSTREAM / "prowlarr.pin")
-    asset = tarball_of(pin["version"])
-    src = bump.fixture_cache(APP) / asset
-    if not src.is_file() or bump.sha256_file(src) != pin["sha256"]:
-        die(f"no {src} with the pinned SHA-256: run `make ui` first (UNARR_NO_ORIGINAL=1 is enough)")
+    src, pin = pinned_tarball(APP)
+    asset = src.name
+    beside = {key: pinned_tarball(bump.APPS[key])[0] for key in BESIDE}
     if ctx.work.exists():
         shutil.rmtree(ctx.work)
     original = ctx.path("original")
     original.mkdir(parents=True)
+    for key, tarball in beside.items():
+        ctx.path("original", key).mkdir()
+        shutil.copyfile(tarball, ctx.path("original", key, "original.tar.gz"))
     for cache, side in ((original, "to"), (ctx.path("original", "baseline"), "from")):
         cache.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, cache / asset)
@@ -317,10 +334,10 @@ def step_fetch(ctx) -> None:
 
 
 def recordable(ctx) -> list:
-    """The lists the record step records: not those left to a person, nor
-    the native indexers' and the custom scripts', which read no definition."""
+    """The lists the record step records: not the native indexers' and the
+    custom scripts', whose replay gives every indexer a definition."""
     return [g for g in bump.golden_lists(APP, ctx.lists)
-            if g.key not in BY_HAND and not g.key.startswith((f"{UNTIED}-", bump.SCRIPT_LISTS))]
+            if not g.key.startswith((f"{UNTIED}-", bump.SCRIPT_LISTS))]
 
 
 def step_record(ctx) -> None:
@@ -330,14 +347,22 @@ def step_record(ctx) -> None:
         tarball = cache / data["prowlarr"]["asset"]
         if not tarball.is_file() or bump.sha256_file(tarball) != sha:
             die(f"{tarball} is missing or not the pinned one: run the fetch step again")
+    env = {}
+    for key, variable in BESIDE.items():
+        folder = ctx.path("original", key)
+        tarball = folder / "original.tar.gz"
+        if not tarball.is_file() or bump.sha256_file(tarball) != bump.read_pin(UPSTREAM / f"{key}.pin")["sha256"]:
+            die(f"{tarball} is missing or not the pinned one: run the fetch step again")
+        with tarfile.open(tarball) as tar:
+            tar.extractall(folder, filter="data")
+        env[variable] = str(folder)
     started = time.monotonic()
     result = bump.record_with(ctx, version, sha, ctx.path("original"), ctx.path("recorded"), ctx.path("logs"),
                               recordable(ctx), migrate=False,
-                              extra_env={"PROWLARR_DEFINITIONS_COMMIT": data["to"]["commit"]})
+                              extra_env=dict(env, PROWLARR_DEFINITIONS_COMMIT=data["to"]["commit"]))
     result["baseline"] = bump.record_with(ctx, version, sha, ctx.path("original", "baseline"), ctx.path("baseline"),
                                           ctx.path("baseline-logs"), recordable(ctx), migrate=False,
-                                          extra_env={"PROWLARR_DEFINITIONS_COMMIT": data["from"]["commit"]})
-    result["by_hand"] = sorted(BY_HAND)
+                                          extra_env=dict(env, PROWLARR_DEFINITIONS_COMMIT=data["from"]["commit"]))
     result["seconds"] = round(time.monotonic() - started, 1)
     bump.write_json(ctx.path("record.json"), result)
     failed = [e["list"] for e in result["lists"] if not e["ok"]]
@@ -364,31 +389,69 @@ def read_record(ctx) -> dict:
     return record
 
 
-def written(changes: dict, schemas: dict, base: dict, base_schemas: dict) -> tuple[list[tuple[str, str]], list[str]]:
-    """The recordings and schema files the new copy changed: changed beyond
-    the instants with it, and not with the pinned copy (`base`, the
-    baseline). The only ones copied into the tree; those that changed with
-    both, or that the baseline did not record, are noise or a change hidden
-    in it, and are named (the tree's paths)."""
-    out, noisy = [], []
+def plain_link(token: str) -> str:
+    """A protected link read back (AES in CBC, the IV first, in base64
+    twice), or the token when it cannot be."""
+    try:
+        data = base64.b64decode(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)), validate=True)
+    except ValueError:
+        return token
+    done = subprocess.run(["openssl", "enc", "-d", "-aes-256-cbc", "-K", LINK_KEY.hex(), "-iv", data[:16].hex()],
+                          input=data[16:], capture_output=True)
+    return json.dumps(done.stdout.decode(errors="replace"))[1:-1] if done.returncode == 0 else token
 
-    def kind(where: dict, key: str | None, name: str):
-        files = where.get(key, {}) if key is not None else where
-        return files.get(name, {}).get("kind")
 
-    pairs = [(src, dest, changes["lists"], base["lists"], Path(src).parent.name) for src, dest in changes["copy"]]
-    pairs += [(src, dest, schemas["files"], base_schemas["files"], None) for src, dest in schemas["copy"]]
-    for src, dest, new, old, key in pairs:
-        name = Path(src).name
-        if kind(new, key, name) not in WRITTEN:
+def alike(old: bytes, new: bytes, name: str) -> bool:
+    """Whether two recordings of one answer say the same."""
+    if not name.endswith(".json"):
+        return old == new
+
+    def settled(raw: bytes):
+        text = LINK.sub(lambda m: plain_link(m.group()), json.dumps(bump.load(raw), ensure_ascii=False))
+        for pattern in ANEW:
+            text = pattern.sub("0", text)
+        value = json.loads(text)
+        # A command just accepted answers before or after it starts.
+        command = value.get("body") if isinstance(value, dict) else None
+        if isinstance(command, dict) and "commandName" in command and command.get("status") in ("queued", "started"):
+            for key in ("status", "started", "stateChangeTime"):
+                command.pop(key, None)
+        return bump.without_order(value) if name in APP.unordered else value
+
+    return bump.compare_json(settled(old), settled(new))["kind"] in ALIKE
+
+
+def written(ctx, changes: dict, schemas: dict, base: dict, base_schemas: dict) -> tuple[list[tuple[str, str]],
+                                                                                        list[str]]:
+    """The files to copy into the tree. A recording or schema is the new
+    copy's doing when it is not alike the tree's, nor what the same run
+    recorded with the pinned copy (`base`, the baseline). A list with one
+    such recording is written whole: it is one session of the original, and
+    its replay follows the instants of its answers. The others that are not
+    alike the tree's follow the machine or the day, or have no baseline:
+    they are named (the tree's paths)."""
+    out, noisy, moved = [], [], set()
+    pairs = [(src, dest, changes["lists"][Path(src).parent.name], base["lists"].get(Path(src).parent.name, {}))
+             for src, dest in changes["copy"]]
+    pairs += [(src, dest, schemas["files"], base_schemas["files"]) for src, dest in schemas["copy"]]
+    for src, dest, new, old in pairs:
+        name, rel = Path(src).name, str(Path(dest).relative_to(REPO))
+        if new.get(name, {}).get("kind") not in WRITTEN:
             continue
-        # The baseline must have compared the file and found it unchanged:
-        # a list or schema the baseline did not record counts as noise.
-        if kind(old, key, name) not in QUIET or str(Path(dest).relative_to(REPO)) in RUNS_OWN:
-            noisy.append(str(Path(dest).relative_to(REPO)))
-        else:
+        raw = Path(src).read_bytes()
+        if Path(dest).exists() and alike(Path(dest).read_bytes(), raw, name):
+            continue
+        other = ctx.path("baseline") / Path(src).relative_to(ctx.path("recorded"))
+        recorded = old.get(name, {}).get("kind") not in (None, "gone", "not recorded")
+        if rel in RUNS_OWN or not recorded or alike(other.read_bytes(), raw, name):
+            noisy.append(rel)
+        elif new is schemas["files"]:
             out.append((src, dest))
-    return out, sorted(noisy)
+        else:
+            moved.add(Path(src).parent)
+    out += [(src, dest) for src, dest in changes["copy"] if Path(src).parent in moved]
+    whole = {str(Path(dest).relative_to(REPO)) for _, dest in out}
+    return out, sorted(set(noisy) - whole)
 
 
 def step_apply(ctx) -> None:
@@ -402,7 +465,7 @@ def step_apply(ctx) -> None:
     schemas = bump.schema_changes(ctx)
     base = bump.recorded_changes(ctx, record, "baseline")
     base_schemas = bump.schema_changes(ctx, "baseline")
-    copies, noisy = written(changes, schemas, base, base_schemas)
+    copies, noisy = written(ctx, changes, schemas, base, base_schemas)
     code = bump.run(["bash", str(APP.fixture_script), "definitions"], ctx.path("logs", "definitions.log"),
                     dict(os.environ, PROWLARR_DEFINITIONS_COMMIT=data["to"]["commit"]))
     if code != 0:
@@ -439,7 +502,7 @@ def render_summary(ctx) -> tuple[str, dict]:
     if runs:
         lines.append("- The triage's runs against the mocks: " + "; ".join(
             f"`{name}` {r.get('status')}" for name, r in sorted(runs.items())
-            if name in dt.RUNS and r.get("status") in ("ok", "skipped", "failed")) + ".")
+            if name in dt.RUNS and r.get("status") in ("ok", "skipped", "failed", "differs")) + ".")
     lines.append(f"- Recorded with the pinned original, Prowlarr {data['prowlarr']['version']} "
                  "(`upstream/prowlarr.pin`), reading the copy at the target, with no network.")
     lines.append("")
@@ -452,13 +515,13 @@ def render_summary(ctx) -> tuple[str, dict]:
         lines.append("")
         files = applied.get("written", [])
         if files:
-            lines.append(f"Written, changed beyond the instants ({len(files)}):")
+            lines.append(f"Written, changed by the new copy ({len(files)}):")
             lines.append("")
             lines += [f"- `{f}`" for f in files[:200]]
             if len(files) > 200:
                 lines.append(f"- … {len(files) - 200} more")
         else:
-            lines.append("No recording changed beyond the instants: the pin alone moves.")
+            lines.append("The new copy changed no recording: the pin alone moves.")
         lines.append("")
         summary["written"] = len(files)
     if tests:
@@ -477,12 +540,9 @@ def render_summary(ctx) -> tuple[str, dict]:
     lines += ["## Left to check by hand", ""]
     noisy = applied.get("noisy", [])
     if noisy:
-        lines.append(f"- {len(noisy)} recordings that change from one recording to the next, so not written: "
-                     "a change the new copy made in them is hidden in that noise. A contract test that fails on "
-                     "one is recorded again by hand (`make golden-prowlarr*`): "
+        lines.append(f"- {len(noisy)} recordings that differ from the tree's with the pinned copy too (the "
+                     "machine, the day), so not written: "
                      + ", ".join(f"`{n}`" for n in noisy[:60]) + (" …" if len(noisy) > 60 else "") + ".")
-    for name, why in sorted(BY_HAND.items()):
-        lines.append(f"- The list `{name}`, not recorded: {why}, if a definition of an indexer it syncs changed.")
     failed = [e["list"] for e in record.get("lists", []) if not e["ok"]]
     if failed:
         lines.append("- Lists whose recording failed, so left as they were: " + ", ".join(f"`{n}`" for n in failed)
@@ -525,8 +585,8 @@ def render_pr(data: dict, summary: dict, run_url: str) -> tuple[str, str]:
     tests = summary.get("tests") or {}
     lines = ["## Definitions", "",
              f"`upstream/prowlarr-definitions.pin` moves from `Prowlarr/Indexers` `{old[:12]}` to `{new[:12]}` "
-             f"({data['commits']} commits, {data['changed']} definitions changed), after the weekly triage "
-             "ran them against the mocks and no run failed.", ""]
+             f"({data['commits']} commits, {data['changed']} definitions changed), after the daily triage "
+             "found that the engine reads them all.", ""]
     parts = [f"{summary.get('written', 0)} recordings and schemas written again by the pinned original reading "
              "the new copy"]
     if wf.as_int(tests.get("passed")) is not None and wf.as_int(tests.get("failed")) is not None:
@@ -552,12 +612,19 @@ def cmd_pr(args) -> int:
     stray = [p for p in paths if not allowed_path(p)]
     if stray:
         die("files the bump does not write have changed, nothing committed: " + ", ".join(stray[:20]))
+    outputs = {"pr": "", "branch": "", "app": KEY, "target": data["to"]["commit"], "jump": "", "url": "",
+               "opened": "false"}
+    broken = dt.still_failing(bump.read_json(ctx.path("tests.json")))
+    if broken:
+        msg = f"nothing pushed, {len(broken)} tests still fail after the recording: the issue, and the pin stays"
+        print(msg)
+        wf.append_summary(f"**Prowlarr definitions**: {msg}")
+        wf.write_outputs(args.github_output, outputs)
+        return 0
     write_token = os.environ.get("UPSTREAM_TOKEN") or None
     gh = wf.github_from_env(("UPSTREAM_TOKEN", "GITHUB_TOKEN"))
     report = {"pin": {"commit": data["from"]["commit"]}, "target": data["to"], "commits": [None], "runs": {"x": {}}}
     again = decide(report, gh.open_pulls(), branches_of(gh), gh.repo)
-    outputs = {"pr": "", "branch": "", "app": KEY, "target": data["to"]["commit"], "jump": "", "url": "",
-               "opened": "false"}
     if again["action"] != "bump":
         print(again["message"])
         wf.append_summary(f"**Prowlarr definitions**: nothing pushed, {again['message']}")
@@ -565,7 +632,7 @@ def cmd_pr(args) -> int:
         return 0
     branch = data["branch"]
     body = (f"The copy of Prowlarr/Indexers goes from {data['from']['commit'][:12]} to {data['to']['commit'][:12]}, "
-            "after the weekly triage ran the changes against the mocks: the pin, and the goldens the pinned "
+            "after the daily triage found that the engine reads them all: the pin, and the goldens the pinned "
             "original records differently from the new copy.")
     wf.push_branch(gh, args.remote, branch, paths, f"Move Prowlarr's definitions to {data['to']['commit'][:12]}",
                    body)

@@ -606,10 +606,12 @@ class Loop(unittest.TestCase):
         text = (self.WORKFLOWS / "upstream.yml").read_text()
         for app in ("radarr", "sonarr"):
             job = self.jobs(text)[f"loop-{app}"]
-            self.assertIn(f"if: needs.publish-{app}.outputs.opened == 'true'", job)
+            self.assertIn(f"if: needs.bump-{app}.outputs.opened == 'true'", job)
             self.assertIn("uses: ./.github/workflows/upstream-loop.yml", job)
             self.assertIn("ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}", job)
-            self.assertIn(f"opened: ${{{{ steps.pr.outputs.opened }}}}", self.jobs(text)[f"publish-{app}"])
+        called = (self.WORKFLOWS / "upstream-bump.yml").read_text()
+        self.assertIn('opened: { value: "${{ jobs.publish.outputs.opened }}" }', called)
+        self.assertIn("opened: ${{ steps.pr.outputs.opened }}", self.jobs(called)["publish"])
 
     def test_the_makefile_has_the_targets(self):
         import re

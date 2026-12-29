@@ -172,11 +172,7 @@ async fn grabber(state: &AppState) -> ApiResult<Grabber> {
 }
 
 async fn nab_indexer(state: &AppState, id: i64) -> ApiResult<NabIndexer> {
-    let row = state
-        .db()
-        .call(move |c| store::providers::get_provider(c, ProviderKind::Indexer, id))
-        .await?
-        .ok_or_else(|| super::indexers::not_found(ProviderKind::Indexer, id))?;
+    let row = super::newznab::indexer_row(state, id).await?;
     NabIndexer::from_provider(&row).ok_or_else(|| {
         ApiError::ClientMessage(StatusCode::CONFLICT, "Getting release from indexer failed".into())
     })
