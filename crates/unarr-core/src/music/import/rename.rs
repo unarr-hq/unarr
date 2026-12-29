@@ -251,6 +251,8 @@ fn rename(
         }
         file.path = new_path;
         super::filedate::change_file_date(db, &env.config, &file.path, file.album_id);
+        // `TransferFile` sets them after a rename too.
+        transfer::set_permissions(&env.config, Path::new(&file.path));
         let (f, prev, artist_id) = (file.clone(), previous.clone(), artist.id);
         let written = db.call_blocking(move |conn| {
             let tx = conn.transaction()?;
@@ -375,7 +377,11 @@ mod tests {
             fpcalc: None,
             allow_fingerprinting: AllowFingerprinting::Never,
             metadata: None,
-            config: MediaManagementConfig::default(),
+            config: MediaManagementConfig {
+                set_permissions_linux: true,
+                chmod_folder: "770".into(),
+                ..Default::default()
+            },
             tags: Default::default(),
             now: chrono::Utc::now(),
             changes: Default::default(),
@@ -394,6 +400,12 @@ mod tests {
         let moved = PathBuf::from(&rows[0]);
         assert_ne!(moved, tracked, "the file with a track is renamed");
         assert!(moved.is_file() && !tracked.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&moved).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o660, "a rename sets the permissions too");
+        }
         assert_eq!(
             PathBuf::from(&rows[1]),
             trackless,

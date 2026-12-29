@@ -52,10 +52,10 @@ fn matches(re: &Regex, s: &str) -> bool {
     re.is_match(s).unwrap_or(false)
 }
 
-/// `GetVideoFiles(path, allDirectories)`.
+/// `GetVideoFiles(path, allDirectories)`, in the order the disk lists them.
 pub fn video_files(path: &str, all_directories: bool) -> io::Result<Vec<String>> {
     tracing::debug!("Scanning '{path}' for video files");
-    let files = files_in(path, all_directories)?;
+    let files = files_as_listed(path, all_directories)?;
     let video: Vec<String> = files
         .iter()
         .filter(|f| is_media_extension(super::extension(f)))
@@ -69,18 +69,23 @@ pub fn video_files(path: &str, all_directories: bool) -> io::Result<Vec<String>>
 /// The files under `path`, sorted, as forward-slash strings. What cannot be
 /// read is skipped or an error as in [`transfer::files_under`].
 pub fn files_in(path: &str, all_directories: bool) -> io::Result<Vec<String>> {
+    let mut files = files_as_listed(path, all_directories)?;
+    files.sort();
+    Ok(files)
+}
+
+/// [`files_in`] in the order the disk lists them.
+pub fn files_as_listed(path: &str, all_directories: bool) -> io::Result<Vec<String>> {
     let root = Path::new(path);
     let files = if all_directories {
-        transfer::files_under(root)?
+        transfer::files_as_listed(root)?
     } else {
         transfer::files_directly_under(root)?
     };
-    let mut out: Vec<String> = files
+    Ok(files
         .into_iter()
         .map(|p| p.to_string_lossy().into_owned())
-        .collect();
-    out.sort();
-    Ok(out)
+        .collect())
 }
 
 /// `FilterPaths(basePath, paths, filterExtras)`.
@@ -319,10 +324,9 @@ pub fn scan(
     let mut to_update = Vec::new();
     for mut file in series_files {
         let path = super::join(&series.path, &file.relative_path);
-        let Ok(meta) = std::fs::metadata(&path) else {
+        let Ok(size) = transfer::file_size(&path) else {
             continue;
         };
-        let size = meta.len() as i64;
         if file.size == size {
             continue;
         }
@@ -758,5 +762,24 @@ mod tests {
             vec!["/tv/Show/Season 01/Show.S01E01.mkv".to_string()]
         );
         assert_eq!(filter_paths(base, &paths, false).len(), 3);
+    }
+
+    /// Of two equally good files an import takes the first listed.
+    #[test]
+    fn a_folders_video_files_come_before_those_below_it() {
+        let dir = std::env::temp_dir().join(format!("unarr-scan-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("A")).unwrap();
+        let (above, below) = (dir.join("b.mkv"), dir.join("A/a.mkv"));
+        std::fs::write(&above, b"v").unwrap();
+        std::fs::write(&below, b"v").unwrap();
+        let path = dir.to_string_lossy();
+        let listed = [above, below].map(|f| f.to_string_lossy().into_owned());
+        assert_eq!(video_files(&path, true).unwrap(), listed);
+        assert_eq!(
+            crate::movies::import::scan::video_files(&path, true).unwrap(),
+            listed
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

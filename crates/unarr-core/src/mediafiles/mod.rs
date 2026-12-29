@@ -37,6 +37,8 @@ pub use local::{
     DeleteReason, ImportDecision, ImportMode, ImportRejection, ImportResult, LocalEpisode, RejectionReason,
 };
 
+use unicode_normalization::UnicodeNormalization;
+
 use crate::parser::media_extensions::path_extension;
 
 /// `Path.Combine` for the forward-slash paths the library keeps.
@@ -209,6 +211,16 @@ pub fn path_equals(a: &str, b: &str) -> bool {
         a.trim_end_matches('/').as_bytes(),
         b.trim_end_matches('/').as_bytes(),
     )
+}
+
+/// The composed Unicode form, in which `PathEqualityComparer` compares two
+/// paths: one letter written in either form is the same letter.
+pub fn composed(path: &str) -> std::borrow::Cow<'_, str> {
+    if path.is_ascii() {
+        path.into()
+    } else {
+        path.nfc().collect::<String>().into()
+    }
 }
 
 /// Whether two paths name one folder once their `.` and `..` are resolved,

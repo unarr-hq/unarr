@@ -151,7 +151,7 @@ pub enum ManualImportError {
 }
 
 fn file_size(path: &str) -> i64 {
-    std::fs::metadata(path).map(|m| m.len() as i64).unwrap_or(0)
+    crate::mediafiles::transfer::file_size(path).unwrap_or(0)
 }
 
 fn blank(s: Option<&str>) -> bool {
@@ -292,7 +292,8 @@ pub fn get_media_files_for_movie(
         let path = &movie.path;
         return Err(anyhow::anyhow!("Could not find a part of the path '{path}'.").into());
     }
-    let on_disk = video_files(&movie.path, true).map_err(anyhow::Error::from)?;
+    let mut on_disk = video_files(&movie.path, true).map_err(anyhow::Error::from)?;
+    on_disk.sort();
     let media = filter_paths(&movie.path, &on_disk, true);
     for file in decide::filter_existing(&media, &files, &movie) {
         let mut item = ManualImportItem::bare(&file, &movie.path, None);
@@ -397,7 +398,8 @@ fn process_folder(
     let Some(movie) = movie else {
         // Filtered against the root folder, so that what a subfolder to
         // ignore holds is ignored too.
-        let on_disk = video_files(base_folder, false).map_err(anyhow::Error::from)?;
+        let mut on_disk = video_files(base_folder, false).map_err(anyhow::Error::from)?;
+        on_disk.sort();
         let files = filter_paths(root_folder, &on_disk, true);
         if files.len() > 100 {
             tracing::warn!(
@@ -430,7 +432,8 @@ fn process_folder(
         return Ok(out);
     };
     let folder_info = parse_movie_title(&folder_name, false);
-    let on_disk = video_files(base_folder, true).map_err(anyhow::Error::from)?;
+    let mut on_disk = video_files(base_folder, true).map_err(anyhow::Error::from)?;
+    on_disk.sort();
     let files = filter_paths(root_folder, &on_disk, true);
     let probes = Probes::probe_all_for(&files, crate::Personality::Radarr);
     let scene = scene_source(&movie, base_folder);

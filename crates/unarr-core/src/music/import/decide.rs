@@ -85,21 +85,25 @@ pub fn is_audio_file(path: &str) -> bool {
     EXTENSIONS.contains(&ext.as_str())
 }
 
-/// `DiskScanService.GetAudioFiles(path, allDirectories)`, sorted as the
-/// disk lists them by name.
+/// `DiskScanService.GetAudioFiles(path, allDirectories)`, in the order the
+/// disk lists them. Lidarr's listing, unlike the other two's, passes over
+/// what is hidden, a folder with all it holds.
 pub fn audio_files(path: &Path, all_directories: bool) -> std::io::Result<Vec<String>> {
     let files: Vec<std::path::PathBuf> = if all_directories {
-        crate::mediafiles::transfer::files_under(path)?
+        crate::mediafiles::transfer::files_as_listed(path)?
     } else {
         crate::mediafiles::transfer::files_directly_under(path)?
     };
-    let mut out: Vec<String> = files
+    let hidden = |file: &Path| {
+        file.strip_prefix(path)
+            .is_ok_and(|below| below.iter().any(|name| name.as_encoded_bytes().starts_with(b".")))
+    };
+    Ok(files
         .into_iter()
+        .filter(|p| !hidden(p))
         .map(|p| p.to_string_lossy().into_owned())
         .filter(|p| is_audio_file(p))
-        .collect();
-    out.sort();
-    Ok(out)
+        .collect())
 }
 
 static EXCLUDED_SUBFOLDERS: std::sync::LazyLock<fancy_regex::Regex> = std::sync::LazyLock::new(|| {
@@ -212,6 +216,8 @@ pub fn local_tracks(
     let mut tracks = Vec::with_capacity(files.len());
     for (i, path) in files.into_iter().enumerate() {
         tracing::debug!("Reading file {}/{count}", i + 1);
+        // Of the file a link leads to: Lidarr takes the link's own size and
+        // time (`docs/DESIGN.md`, section 33).
         let meta = std::fs::metadata(&path).ok();
         let file_track_info = crate::music::tags::read_tags(Path::new(&path));
         let mut t = MusicLocalTrack {
@@ -897,4 +903,34 @@ fn track_specifications(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_files_are_not_listed_and_a_folders_files_come_first() {
+        // The folder asked for may be hidden itself.
+        let dir = std::env::temp_dir().join(format!(".unarr-music-listed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for folder in ["A", ".hidden/B"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        for file in [
+            "b.flac",
+            "A/a.flac",
+            ".c.flac",
+            "A/.d.flac",
+            ".hidden/B/e.flac",
+            "A/f.txt",
+        ] {
+            std::fs::write(dir.join(file), b"x").unwrap();
+        }
+        assert_eq!(
+            audio_files(&dir, true).unwrap(),
+            [dir.join("b.flac"), dir.join("A/a.flac")].map(|f| f.to_string_lossy().into_owned())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

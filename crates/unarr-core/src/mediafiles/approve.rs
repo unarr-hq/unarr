@@ -587,9 +587,7 @@ fn import_one(
         season_number: local.season_number().map_err(Failure::Other)?,
         relative_path: String::new(),
         original_file_path: None,
-        size: std::fs::metadata(&local.path)
-            .map(|m| m.len() as i64)
-            .unwrap_or(0),
+        size: super::transfer::file_size(&local.path).unwrap_or(0),
         date_added: now,
         scene_name: None,
         release_group: local.release_group.clone(),

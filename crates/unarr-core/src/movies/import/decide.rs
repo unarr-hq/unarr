@@ -12,7 +12,7 @@ use crate::decision::upgradable;
 use crate::downloadclients::DownloadClientItem;
 use crate::mediafiles::decide::Probes;
 use crate::mediafiles::sample::DetectSampleResult;
-use crate::mediafiles::{file_name, is_parent_path, join, path_equals};
+use crate::mediafiles::{composed, file_name, is_parent_path, join, path_equals};
 use crate::model::{CustomFormat, ReleaseType};
 use crate::movies::decision::{MovieCatalog, MovieLookup, StoreMovieLookup};
 use crate::movies::formats::facts;
@@ -231,7 +231,7 @@ fn decide(
     tracked_flags: Option<i64>,
 ) -> MovieImportDecision {
     local.file_movie_info = parser::parse_movie_path(&local.path);
-    let decision = match std::fs::metadata(&local.path) {
+    let decision = match crate::mediafiles::transfer::file_size(&local.path) {
         // `DiskProvider.GetFileSize` throws for a file that is not there.
         Err(e) => {
             tracing::error!("Couldn't import file. {}: {e}", local.path);
@@ -240,8 +240,8 @@ fn decide(
                 MovieImportRejection::new(R::Error, "Unexpected error processing file"),
             )
         }
-        Ok(metadata) => {
-            local.size = metadata.len() as i64;
+        Ok(size) => {
+            local.size = size;
             let media_info = if !local.existing_file || env.config.enable_media_info {
                 probes.get(&local.path)
             } else {
@@ -299,14 +299,17 @@ fn decide(
 pub fn filter_existing(files: &[String], existing: &[MovieFile], movie: &Movie) -> Vec<String> {
     let known: Vec<String> = existing
         .iter()
-        .map(|f| join(&movie.path, &f.relative_path))
+        .map(|f| composed(&join(&movie.path, &f.relative_path)).into_owned())
         .collect();
     if known.is_empty() {
         return files.to_vec();
     }
     files
         .iter()
-        .filter(|f| !known.iter().any(|k| path_equals(k, f)))
+        .filter(|f| {
+            let file = composed(f);
+            !known.iter().any(|k| path_equals(k, &file))
+        })
         .cloned()
         .collect()
 }
@@ -628,7 +631,18 @@ mod tests {
         // `filter_should_return_none_existing_files_not_ignoring_case`: in
         // another case it is another file, except on Windows.
         let left = if cfg!(windows) { &files[2..] } else { &files[1..] };
-        assert_eq!(filter_existing(&files, &[held], &movie), left);
+        assert_eq!(filter_existing(&files, std::slice::from_ref(&held), &movie), left);
+
+        // The same name in the other Unicode form is the same file.
+        let held = MovieFile {
+            relative_path: "Am\u{e9}lie.mkv".into(),
+            ..held
+        };
+        let files = [
+            "/C/Test/Movie/Ame\u{301}lie.mkv".to_string(),
+            "/C/Test/Movie/Amelie.mkv".to_string(),
+        ];
+        assert_eq!(filter_existing(&files, &[held], &movie), files[1..]);
     }
 
     /// Without a scene name, the release title is still the file's own

@@ -196,9 +196,17 @@ fn decide(
     tracked_flags: Option<i64>,
 ) -> ImportDecision {
     local.file_episode_info = parser::parse_path(&local.path);
-    local.size = std::fs::metadata(&local.path)
-        .map(|m| m.len() as i64)
-        .unwrap_or(0);
+    local.size = match super::transfer::file_size(&local.path) {
+        Ok(size) => size,
+        // `DiskProvider.GetFileSize` throws for a link that leads nowhere.
+        Err(e) => {
+            tracing::error!("Couldn't import file. {}: {e}", local.path);
+            return ImportDecision::rejected(
+                Some(local),
+                ImportRejection::new(R::Error, "Unexpected error processing file"),
+            );
+        }
+    };
     local.release_type = local
         .download_client_episode_info
         .as_ref()
@@ -249,14 +257,93 @@ pub fn filter_existing(
 ) -> Vec<String> {
     let known: Vec<String> = existing
         .iter()
-        .map(|f| super::join(&series.path, &f.relative_path))
+        .map(|f| super::composed(&super::join(&series.path, &f.relative_path)).into_owned())
         .collect();
     if known.is_empty() {
         return files.to_vec();
     }
     files
         .iter()
-        .filter(|f| !known.iter().any(|k| super::path_equals(k, f)))
+        .filter(|f| {
+            let file = super::composed(f);
+            !known.iter().any(|k| super::path_equals(k, &file))
+        })
         .cloned()
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Db;
+    use crate::decision::testing;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_leads_nowhere_is_refused() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("unarr-decide-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // The second leads to itself: it has a size, its own.
+        let broken = dir.join("The.Show.S01E01.720p.HDTV.x264-GRP.mkv");
+        let circle = dir.join("The.Show.S01E02.720p.HDTV.x264-GRP.mkv");
+        symlink(dir.join("nowhere.mkv"), &broken).unwrap();
+        symlink(&circle, &circle).unwrap();
+        let files: Vec<String> = [&broken, &circle]
+            .iter()
+            .map(|f| f.to_string_lossy().into_owned())
+            .collect();
+        let decisions = Db::open_in_memory()
+            .unwrap()
+            .call_blocking(move |conn| {
+                store::catalog::insert_quality_profile(conn, &testing::default_profile(&[], 7, true))?;
+                let series = testing::series(1, "The Show", 1);
+                store::series::insert(conn, &series)?;
+                let env = Environment::load(conn, Utc::now())?;
+                let probes = Probes::default();
+                get_import_decisions(conn, &env, &probes, &files, &series, None, None, true, true, None)
+            })
+            .unwrap();
+        let errors: Vec<bool> = decisions
+            .iter()
+            .map(|d| d.rejections.iter().any(|r| r.reason == R::Error))
+            .collect();
+        assert_eq!(errors, [true, false]);
+        assert_eq!(decisions[0].rejections.len(), 1);
+        assert_eq!(
+            decisions[0].rejections[0].message,
+            "Unexpected error processing file"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_known_file_is_known_in_either_unicode_form() {
+        let mut series = testing::series(1, "The Show", 1);
+        series.path = "/tv/Pok\u{e9}mon".into();
+        let held = crate::model::EpisodeFile {
+            id: 1,
+            series_id: 1,
+            season_number: 1,
+            relative_path: "Pok\u{e9}mon - S01E01.mkv".into(),
+            original_file_path: None,
+            size: 1,
+            date_added: Utc::now(),
+            scene_name: None,
+            release_group: None,
+            release_hash: None,
+            quality: Default::default(),
+            languages: vec![1],
+            media_info: None,
+            indexer_flags: 0,
+            release_type: ReleaseType::SingleEpisode,
+        };
+        let files = [
+            "/tv/Pok\u{e9}mon/Pok\u{e9}mon - S01E01.mkv".to_string(),
+            "/tv/Pok\u{e9}mon/Poke\u{301}mon - S01E01.mkv".to_string(),
+            "/tv/Pok\u{e9}mon/Pokemon - S01E01.mkv".to_string(),
+        ];
+        assert_eq!(filter_existing(&files, &[held], &series), files[2..]);
+    }
 }

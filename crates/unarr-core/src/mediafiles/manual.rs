@@ -126,7 +126,7 @@ pub enum ManualImportError {
 }
 
 fn file_size(path: &str) -> i64 {
-    std::fs::metadata(path).map(|m| m.len() as i64).unwrap_or(0)
+    super::transfer::file_size(path).unwrap_or(0)
 }
 
 /// `SceneSource(series, folder)`: anything outside the series folder.
@@ -252,7 +252,8 @@ pub fn get_media_files_for_series(
             let path = &series.path;
             return Err(anyhow::anyhow!("Could not find a part of the path '{path}'.").into());
         }
-        let on_disk = scan::video_files(&series.path, true).map_err(anyhow::Error::from)?;
+        let mut on_disk = scan::video_files(&series.path, true).map_err(anyhow::Error::from)?;
+        on_disk.sort();
         let media = scan::filter_paths(&series.path, &on_disk, true);
         for file in decide::filter_existing(&media, &files, &series) {
             let mut item = ManualImportItem::bare(&file, &series.path, None);
@@ -326,9 +327,11 @@ fn process_folder(
 ) -> Vec<ManualImportItem> {
     // Only shown: a folder that cannot be read shows nothing.
     let listed = |all_directories| {
-        scan::video_files(base_folder, all_directories)
+        let mut files = scan::video_files(base_folder, all_directories)
             .inspect_err(|e| tracing::error!(error = %e, "Unable to read {base_folder}"))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        files.sort();
+        files
     };
     let folder_name = super::file_name(base_folder).to_string();
     let mut series: Option<Series> = match series_id {

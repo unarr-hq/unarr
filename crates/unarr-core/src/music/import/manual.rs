@@ -206,9 +206,10 @@ pub fn media_files(
             .map(|a| (**a).clone());
     }
     // Only shown: a folder that cannot be read shows nothing.
-    let files = decide::audio_files(Path::new(&path), true)
+    let mut files = decide::audio_files(Path::new(&path), true)
         .inspect_err(|e| tracing::error!(error = %e, "Unable to read {path}"))
         .unwrap_or_default();
+    files.sort();
     if artist.is_none() && files.len() > 100 {
         tracing::warn!(
             "Unable to determine artist from folder name and found more than 100 files. Skipping parsing"

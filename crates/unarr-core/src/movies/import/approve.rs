@@ -386,9 +386,7 @@ fn import_one(
     // Radarr 7 starts from the local movie's own file: its scene name, its
     // original path and its indexer flags, whatever the kind of import.
     let mut file = local.to_movie_file(now);
-    file.size = std::fs::metadata(&local.path)
-        .map(|m| m.len() as i64)
-        .unwrap_or(0);
+    file.size = crate::mediafiles::transfer::file_size(&local.path).unwrap_or(0);
     // With a download id, the flags of its grab, when it has any.
     if let Some(download_id) = item.map(|i| i.download_id.trim()).filter(|d| !d.is_empty()) {
         let id = download_id.to_string();

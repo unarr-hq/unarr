@@ -423,6 +423,8 @@ pub fn import_episode(
                 Ok(None) => {}
                 Ok(Some(relative)) => {
                     extra.relative_path = relative;
+                    // Not in Sonarr, which sets those of the file it came
+                    // from (`docs/DESIGN.md`, section 33).
                     transfer::set_permissions(
                         config,
                         Path::new(&super::join(&series.path, &extra.relative_path)),
