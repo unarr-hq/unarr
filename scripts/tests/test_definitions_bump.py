@@ -187,6 +187,7 @@ class Written(unittest.TestCase):
             for root, value in ((dest, tree), (self.ctx.path("recorded", folder), new),
                                 (self.ctx.path("baseline", folder), base)):
                 root.mkdir(parents=True, exist_ok=True)
+                (root / name).unlink(missing_ok=True)
                 if value is not None:
                     (root / name).write_text(json.dumps(value))
             kinds[name] = db.bump.compare_json(tree, new)
