@@ -124,6 +124,15 @@ pub fn delete_track_file(
     Ok(())
 }
 
+/// The row an earlier file left at `path` gone, before that of the file now
+/// there is written.
+fn delete_row_at(conn: &Connection, path: &str, artist_id: i64, now: DateTime<Utc>) -> anyhow::Result<()> {
+    for previous in store::track_files_where(conn, "WHERE f.path = ?1", [path])? {
+        delete_track_file(conn, &previous, artist_id, DeleteReason::ManualOverride, now)?;
+    }
+    Ok(())
+}
+
 /// `FileNameBuilder.BuildTrackFilePath`: the artist's folder and the
 /// file's name, as the naming settings say.
 pub fn build_track_file_path(
@@ -366,8 +375,9 @@ pub fn import(
         )
     });
 
-    // Each imported file, the files it replaced, the index of its result.
-    let mut imported: Vec<(TrackFile, &MusicLocalTrack, Vec<TrackFile>, usize)> = Vec::new();
+    // Each imported file, the files it replaced, the index of its result,
+    // whether it was copied.
+    let mut imported: Vec<(TrackFile, &MusicLocalTrack, Vec<TrackFile>, usize, bool)> = Vec::new();
     for decision in qualified {
         let local = decision.item.as_ref().expect("approved");
         let track_ids: Vec<i64> = local.tracks().iter().map(|t| t.id).collect();
@@ -437,15 +447,7 @@ pub fn import(
         } else {
             // A file of the library matched again: its old row goes.
             let (path, artist_id) = (file.path.clone(), artist.id);
-            let removed = db.call_blocking(move |conn| {
-                if let Some(previous) = store::track_files_where(conn, "WHERE f.path = ?1", [path])?
-                    .into_iter()
-                    .next()
-                {
-                    delete_track_file(conn, &previous, artist_id, DeleteReason::ManualOverride, now)?;
-                }
-                Ok(())
-            });
+            let removed = db.call_blocking(move |conn| delete_row_at(conn, &path, artist_id, now));
             if let Err(e) = removed {
                 tracing::warn!(error = %e, "Unable to remove the old row of {}", file.path);
             }
@@ -454,7 +456,7 @@ pub fn import(
         match outcome {
             Ok(()) => {
                 results.push(TrackImportResult::new(decision.clone(), Vec::new()));
-                imported.push((file, local, old_files, results.len() - 1));
+                imported.push((file, local, old_files, results.len() - 1, copy_only));
             }
             Err(e) => {
                 tracing::warn!(error = %e, "Couldn't import track {}", local.path());
@@ -468,14 +470,20 @@ pub fn import(
 
     // The rows, then the events of each file.
     let new_download = |t: &MusicLocalTrack| !t.local.existing_file;
-    let rows: Vec<(TrackFile, Vec<i64>)> = imported
+    let rows: Vec<(TrackFile, i64, Vec<i64>)> = imported
         .iter()
-        .map(|(f, t, ..)| (f.clone(), t.tracks().iter().map(|x| x.id).collect()))
+        .map(|(f, t, ..)| {
+            let artist_id = t.artist.as_ref().map_or(0, |a| a.id);
+            (f.clone(), artist_id, t.tracks().iter().map(|x| x.id).collect())
+        })
         .collect();
     let written = db.call_blocking(move |conn| {
         let tx = conn.transaction()?;
         let mut out = Vec::new();
-        for (mut f, tracks) in rows {
+        for (mut f, artist_id, tracks) in rows {
+            // A row whose file was gone from the disk: the original's insert
+            // fails on it, with every file of the import moved.
+            delete_row_at(&tx, &f.path, artist_id, now)?;
             insert_track_file(&tx, &mut f)?;
             for t in tracks {
                 tx.execute("UPDATE tracks SET track_file_id = ?1 WHERE id = ?2", [f.id, t])?;
@@ -488,10 +496,14 @@ pub fn import(
     let mut inserted: Vec<TrackFile> = match written {
         Ok(files) => files,
         Err(e) => {
-            // The files are moved but have no row: none of them counts
-            // as imported, so the download is not completed on them.
+            // No file has a row: the new ones go back where they were, and
+            // none counts as imported, so the download is not completed on
+            // them.
             tracing::error!(error = %e, "Failed to record {} imported track files", imported.len());
-            for (.., i) in &imported {
+            for (file, local, _, i, copied) in &imported {
+                if new_download(local) {
+                    put_back(env, &file.path, local.path(), *copied);
+                }
                 results[*i].errors.push("Failed to import track".into());
             }
             Vec::new()
@@ -552,7 +564,7 @@ pub fn import(
                 .collect();
             let old_files: Vec<TrackFile> = imported
                 .iter()
-                .flat_map(|(_, _, old, _)| old.iter().cloned())
+                .flat_map(|(_, _, old, ..)| old.iter().cloned())
                 .filter(|f| f.album_id == album_id)
                 .collect();
             events.push(MusicImportEvent::AlbumImported(Box::new(AlbumImported {
@@ -699,6 +711,20 @@ fn upgrade_track_file(
     transfer::set_folder_last_write_time(Path::new(&plan.artist.path), now);
     transfer::set_permissions(config, Path::new(&plan.destination));
     Ok(())
+}
+
+/// An import undone on the disk: the file moved back to `source`, or its
+/// copy deleted.
+fn put_back(env: &DecisionEnv, path: &str, source: &str, copy_only: bool) {
+    env.changes.report(&[path, source]);
+    let undone = if copy_only {
+        std::fs::remove_file(path).map_err(TransferError::from)
+    } else {
+        transfer::transfer_file(Path::new(path), Path::new(source), TransferMode::Move).map(|_| ())
+    };
+    if let Err(e) = undone {
+        tracing::error!(error = %e, "Unable to undo the import of {source} to {path}");
+    }
 }
 
 /// The history of `TrackImportedEvent`: one row per track, and the

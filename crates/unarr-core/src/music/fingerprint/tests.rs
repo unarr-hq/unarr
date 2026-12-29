@@ -157,6 +157,34 @@ fn a_stand_in_fpcalc_is_run_with_the_originals_arguments() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// An answer without end is stopped, a long one is read whole.
+#[test]
+fn the_output_of_fpcalc_is_limited() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("unarr-fpcalc-limit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let clip = dir.join("clip.mp3");
+    std::fs::write(&clip, b"x").unwrap();
+    let answer = |name: &str, script: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let fpcalc = Fpcalc {
+            path,
+            version: Some((1, 6, 0)),
+            args: args_for(Some((1, 6, 0))),
+        };
+        fpcalc.fingerprint_uncached(&clip)
+    };
+    assert_eq!(answer("endless", "exec cat /dev/zero"), None);
+    let long = answer(
+        "long",
+        "printf '{\"duration\": 6, \"fingerprint\": \"'; head -c 300000 /dev/zero | tr '\\0' A; echo '\"}'",
+    );
+    assert_eq!(long.unwrap().fingerprint.len(), 300_000);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The lookup as AcoustID receives it: a gzip form, answered by fingerprint.
 #[tokio::test]
 async fn the_lookup_posts_a_gzip_form_and_reads_the_answer() {

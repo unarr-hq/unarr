@@ -74,9 +74,16 @@ pub fn broadcast_queue(state: &AppState) {
             tracing::warn!(error = %e, "unable to refresh the queue for its status");
         }
         let queue = downloads.queue();
+        let pending = match pending_queue(&state).await {
+            Ok(pending) => pending.len(),
+            Err(e) => {
+                tracing::warn!(error = ?e, "unable to read the pending releases");
+                0
+            }
+        };
         state.hub().broadcast(
             "queue/status",
-            json!({"action": "updated", "resource": status_resource(&queue)}),
+            json!({"action": "updated", "resource": status_resource(&queue, pending)}),
         );
     });
 }
@@ -268,7 +275,8 @@ pub fn state_name(s: TrackedDownloadState) -> &'static str {
     }
 }
 
-fn status_resource(queue: &[AlbumQueueItem]) -> Value {
+/// `pending`: how many releases are held back, in both counts.
+fn status_resource(queue: &[AlbumQueueItem], pending: usize) -> Value {
     let known = |q: &&AlbumQueueItem| q.artist_id.is_some();
     let unknown = |q: &&AlbumQueueItem| q.artist_id.is_none();
     let any = |pick: &dyn Fn(&&AlbumQueueItem) -> bool, status: TrackedDownloadStatus| {
@@ -278,8 +286,8 @@ fn status_resource(queue: &[AlbumQueueItem]) -> Value {
             .any(|q| q.tracked_download_status == Some(status))
     };
     json!({
-        "totalCount": queue.len(),
-        "count": queue.iter().filter(known).count(),
+        "totalCount": queue.len() + pending,
+        "count": queue.iter().filter(known).count() + pending,
         "unknownCount": queue.iter().filter(unknown).count(),
         "errors": any(&known, TrackedDownloadStatus::Error),
         "warnings": any(&known, TrackedDownloadStatus::Warning),
@@ -426,11 +434,7 @@ pub async fn list(State(state): State<AppState>, uri: Uri) -> ApiResult<Json<Val
 pub async fn status(State(state): State<AppState>) -> ApiResult<Json<Value>> {
     let queue = fresh_queue(&state).await?;
     let pending = pending_queue(&state).await?;
-    let mut out = status_resource(&queue);
-    // `TotalCount` and `Count` add the held releases.
-    out["totalCount"] = json!(queue.len() + pending.len());
-    out["count"] = json!(queue.iter().filter(|q| q.artist_id.is_some()).count() + pending.len());
-    Ok(Json(out))
+    Ok(Json(status_resource(&queue, pending.len())))
 }
 
 /// `GET /queue/details?artistId&albumIds&includeArtist&includeAlbum`.

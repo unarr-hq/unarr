@@ -52,6 +52,22 @@ an original (issue #9) is an entry of its own. How a version is cut:
   imported.
 - Lidarr: the keys in the answers of the indexers are hidden in the log, as in
   the original.
+- Lidarr: an edit of many artists changes all of them or none.
+- Lidarr: an edit of many artists is refused when the new root folder is not
+  one of the library's, as in the original, and when it would give two artists
+  the same folder. *Differs*: the original lets them share it.
+- Lidarr: an edit of many artists that does not move the files keeps the names
+  of their folders, as in the original. *Differs*: the files' entries follow the
+  new folder also when its name is not the one of the naming settings.
+- Lidarr: an old entry for a file that is gone no longer makes an import fail
+  after its files were moved. When the import cannot be recorded, the new files
+  go back where they were. *Differs*: the original fails and leaves them moved.
+- Lidarr: a scan of a folder and of one inside it keeps the new files it finds.
+- Lidarr: the queue count that open pages receive includes the releases on
+  hold, as in the original.
+- Lidarr: writing the tags of a link changes the file it leads to and keeps the
+  link, as in the original.
+- Lidarr: limits on the output of fpcalc, as for the other probes.
 - Sonarr, Radarr and Lidarr: when a request to an indexer fails during a search
   or an RSS sync, the releases that the indexer already gave are kept.
   *Differs* from the originals for the pages of one query: they drop the

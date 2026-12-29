@@ -428,7 +428,9 @@ impl Runtime {
     }
 
     /// `Execute(BulkMoveArtistCommand)`: each artist to the folder the
-    /// naming gives it under the root folder.
+    /// naming gives it under the root folder. When the files stay, the rows
+    /// follow the path the edit gave the artist; the original's go to the
+    /// naming's folder, which may be another.
     pub(super) async fn bulk_move_artists(
         &self,
         id: i64,
@@ -439,22 +441,26 @@ impl Runtime {
         self.progress(id, format!("Moving {} artist to '{root}'", artists.len()));
         for (index, (artist_id, source)) in artists.iter().enumerate() {
             let artist_id = *artist_id;
-            let folder = self
+            let new_root = root.trim_end_matches('/').to_string();
+            let destination = self
                 .db
                 .call(move |conn| {
                     let a = crate::music::store::get_artist(conn, artist_id)?
                         .ok_or_else(|| anyhow::anyhow!("Artist with ID {artist_id} does not exist"))?;
+                    if !move_files {
+                        return Ok(a.path);
+                    }
                     let naming = crate::music::store::naming(conn)?;
-                    Ok(crate::music::naming::artist_folder(
+                    let folder = crate::music::naming::artist_folder(
                         &a.metadata.name,
                         a.metadata.genres.get(0).and_then(|g| g.as_str()),
                         &a.metadata.foreign_artist_id,
                         a.metadata.disambiguation.as_deref(),
                         &naming,
-                    ))
+                    );
+                    Ok(format!("{new_root}/{folder}"))
                 })
                 .await?;
-            let destination = format!("{}/{folder}", root.trim_end_matches('/'));
             self.move_artist(
                 id,
                 artist_id,
