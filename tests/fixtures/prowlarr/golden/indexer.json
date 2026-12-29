@@ -1351,36 +1351,10 @@
     {
       "added": "2026-10-30T22:41:45Z",
       "appProfileId": 2,
-      "capabilities": {
-        "bookSearchParams": [],
-        "categories": [
-          {
-            "id": 5000,
-            "name": "TV",
-            "subCategories": []
-          }
-        ],
-        "limitsDefault": 100,
-        "limitsMax": 100,
-        "movieSearchParams": [],
-        "musicSearchParams": [],
-        "searchParams": [
-          "q",
-          "q"
-        ],
-        "supportsRawSearch": false,
-        "tvSearchParams": [
-          "q",
-          "season",
-          "ep"
-        ]
-      },
       "configContract": "CardigannSettings",
       "definitionName": "eztv",
-      "description": "EZTV is a Public torrent site for TV shows",
       "downloadClientId": 0,
       "enable": true,
-      "encoding": "Unicode (UTF-8)",
       "fields": [
         {
           "advanced": false,
@@ -1512,46 +1486,12 @@
           "privacy": "normal",
           "type": "checkbox",
           "value": false
-        },
-        {
-          "advanced": false,
-          "helpLink": "https://wiki.servarr.com/prowlarr/faq#can-i-use-flaresolverr-indexers",
-          "isFloat": false,
-          "label": "FlareSolverr Info",
-          "name": "info_flaresolverr",
-          "order": 0,
-          "privacy": "normal",
-          "type": "info",
-          "value": "This site may use Cloudflare DDoS Protection, therefore Prowlarr requires <a href=\"https://wiki.servarr.com/prowlarr/faq#can-i-use-flaresolverr-indexers\" target=\"_blank\" rel=\"noreferrer\">FlareSolverr</a> to access it."
         }
       ],
       "id": 21,
       "implementation": "Cardigann",
       "implementationName": "Cardigann",
-      "indexerUrls": [
-        "https://eztvx.to/",
-        "https://eztv.wf/",
-        "https://eztv.tf/",
-        "https://eztv.yt/",
-        "https://eztv1.xyz/"
-      ],
       "infoLink": "https://wiki.servarr.com/prowlarr/supported-indexers#eztv",
-      "language": "en-US",
-      "legacyUrls": [
-        "https://eztv.ag/",
-        "https://eztv.it/",
-        "https://eztv.ch/",
-        "https://eztv.io/",
-        "https://eztv.re/",
-        "https://eztv.li/",
-        "https://eztv.mrunblock.bond/",
-        "https://eztv.nocensor.cloud/",
-        "https://eztv.unblockninja.com/",
-        "https://eztv.ninjaproxy1.com/",
-        "https://eztv.proxyninja.org/",
-        "https://eztv.abcproxy.org/",
-        "https://eztv.unblockit.download/"
-      ],
       "name": "EZTV",
       "priority": 25,
       "privacy": "public",
@@ -2562,15 +2502,12 @@
       "implementation": "Cardigann",
       "implementationName": "Cardigann",
       "indexerUrls": [
-        "https://kickass.ws/",
+        "https://kickasst.net/",
         "https://kickasstorrents.bz/",
         "https://kkickass.com/",
         "https://kkat.net/",
-        "https://kick4ss.com/",
-        "https://kickasst.net/",
         "https://kickasstorrents.id/",
-        "https://thekat.cc/",
-        "https://kattracker.com/"
+        "https://thekat.cc/"
       ],
       "infoLink": "https://wiki.servarr.com/prowlarr/supported-indexers#kickasstorrents-ws",
       "language": "en-US",
@@ -2586,7 +2523,12 @@
         "https://kickasstorrents.unblockninja.com/",
         "https://kickass-kat.com/",
         "https://kickass.sh/",
-        "https://kickasshydra.dev/"
+        "https://kattracker.com/",
+        "https://kickasshydra.dev/",
+        "https://kickasskat.org/",
+        "https://thekat.app/",
+        "https://kickass.ws/",
+        "https://kick4ss.com/"
       ],
       "name": "kickasstorrents.ws",
       "priority": 35,
@@ -9757,6 +9699,11 @@
             "subCategories": []
           },
           {
+            "id": 158058,
+            "name": "Anime One Piece",
+            "subCategories": []
+          },
+          {
             "id": 4000,
             "name": "PC",
             "subCategories": [
@@ -9814,6 +9761,11 @@
               {
                 "id": 3020,
                 "name": "Audio/Video",
+                "subCategories": []
+              },
+              {
+                "id": 3050,
+                "name": "Audio/Other",
                 "subCategories": []
               }
             ]
@@ -9932,7 +9884,18 @@
           {
             "id": 2000,
             "name": "Movies",
-            "subCategories": []
+            "subCategories": [
+              {
+                "id": 2060,
+                "name": "Movies/3D",
+                "subCategories": []
+              },
+              {
+                "id": 2020,
+                "name": "Movies/Other",
+                "subCategories": []
+              }
+            ]
           },
           {
             "id": 100467,
@@ -9940,8 +9903,23 @@
             "subCategories": []
           },
           {
+            "id": 128776,
+            "name": "Movies 3D Movies",
+            "subCategories": []
+          },
+          {
             "id": 135672,
             "name": "Movies Action",
+            "subCategories": []
+          },
+          {
+            "id": 133051,
+            "name": "Movies Adventure",
+            "subCategories": []
+          },
+          {
+            "id": 120233,
+            "name": "Movies Animation",
             "subCategories": []
           },
           {
@@ -9970,8 +9948,18 @@
             "subCategories": []
           },
           {
+            "id": 150328,
+            "name": "Movies Drama",
+            "subCategories": []
+          },
+          {
             "id": 122149,
             "name": "Movies Dubbed Movies",
+            "subCategories": []
+          },
+          {
+            "id": 163528,
+            "name": "Movies Fantasy",
             "subCategories": []
           },
           {
@@ -9982,6 +9970,11 @@
           {
             "id": 124884,
             "name": "Movies Horror",
+            "subCategories": []
+          },
+          {
+            "id": 145985,
+            "name": "Movies Other",
             "subCategories": []
           },
           {
@@ -10030,7 +10023,7 @@
             "subCategories": []
           },
           {
-            "id": 116228,
+            "id": 103908,
             "name": "Music Mp3",
             "subCategories": []
           },
@@ -10042,6 +10035,11 @@
           {
             "id": 145681,
             "name": "Music Rap",
+            "subCategories": []
+          },
+          {
+            "id": 137445,
+            "name": "Music Soundtracks",
             "subCategories": []
           },
           {
@@ -12760,7 +12758,7 @@
       ]
     }
   ],
-  "recordedAt": "2026-12-21T20:51:53Z",
+  "recordedAt": "2026-12-29T10:22:03Z",
   "request": {
     "method": "GET",
     "path": "/api/v1/indexer"

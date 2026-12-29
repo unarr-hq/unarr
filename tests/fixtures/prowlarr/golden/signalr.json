@@ -22,7 +22,7 @@
     ]
   },
   {
-    "after": "indexer",
+    "after": "indexerstats-protocols",
     "messages": [
       {
         "body": {
@@ -39,7 +39,7 @@
         "body": {
           "action": "created",
           "resource": {
-            "added": "2026-12-21T20:52:26Z",
+            "added": "2026-12-29T10:22:44Z",
             "appProfileId": 1,
             "capabilities": {
               "bookSearchParams": [],
@@ -837,12 +837,6 @@
     "messages": [
       {
         "body": {
-          "action": "sync"
-        },
-        "name": "system/task"
-      },
-      {
-        "body": {
           "action": "updated",
           "resource": {
             "body": {
@@ -861,10 +855,10 @@
             "id": 62330,
             "name": "CheckHealth",
             "priority": "normal",
-            "queued": "2026-12-21T20:52:36Z",
+            "queued": "2026-12-29T10:22:55Z",
             "sendUpdatesToClient": true,
-            "started": "2026-12-21T20:52:36Z",
-            "stateChangeTime": "2026-12-21T20:52:36Z",
+            "started": "2026-12-29T10:22:55Z",
+            "stateChangeTime": "2026-12-29T10:22:55Z",
             "status": "started",
             "trigger": "manual",
             "updateScheduledTask": true
@@ -889,15 +883,52 @@
             },
             "clientUserAgent": "Python-urllib/3.12",
             "commandName": "Clean Up History",
-            "duration": "00:00:00.0200194",
-            "ended": "2026-12-21T20:52:36Z",
             "id": 62331,
             "name": "CleanUpHistory",
             "priority": "normal",
-            "queued": "2026-12-21T20:52:36Z",
+            "queued": "2026-12-29T10:22:55Z",
             "sendUpdatesToClient": true,
-            "started": "2026-12-21T20:52:36Z",
-            "stateChangeTime": "2026-12-21T20:52:36Z",
+            "started": "2026-12-29T10:22:55Z",
+            "stateChangeTime": "2026-12-29T10:22:55Z",
+            "status": "started",
+            "trigger": "manual",
+            "updateScheduledTask": true
+          }
+        },
+        "name": "command"
+      },
+      {
+        "body": {
+          "action": "sync"
+        },
+        "name": "system/task"
+      },
+      {
+        "body": {
+          "action": "updated",
+          "resource": {
+            "body": {
+              "clientUserAgent": "Python-urllib/3.12",
+              "isExclusive": false,
+              "isTypeExclusive": false,
+              "name": "CleanUpHistory",
+              "requiresDiskAccess": false,
+              "sendUpdatesToClient": true,
+              "suppressMessages": true,
+              "trigger": "manual",
+              "updateScheduledTask": true
+            },
+            "clientUserAgent": "Python-urllib/3.12",
+            "commandName": "Clean Up History",
+            "duration": "00:00:00.1275999",
+            "ended": "2026-12-29T10:22:55Z",
+            "id": 62331,
+            "name": "CleanUpHistory",
+            "priority": "normal",
+            "queued": "2026-12-29T10:22:55Z",
+            "sendUpdatesToClient": true,
+            "started": "2026-12-29T10:22:55Z",
+            "stateChangeTime": "2026-12-29T10:22:55Z",
             "status": "completed",
             "trigger": "manual",
             "updateScheduledTask": true
@@ -940,15 +971,15 @@
             },
             "clientUserAgent": "Python-urllib/3.12",
             "commandName": "Check Health",
-            "duration": "00:00:00.3982974",
-            "ended": "2026-12-21T20:52:37Z",
+            "duration": "00:00:02.2779114",
+            "ended": "2026-12-29T10:22:58Z",
             "id": 62330,
             "name": "CheckHealth",
             "priority": "normal",
-            "queued": "2026-12-21T20:52:36Z",
+            "queued": "2026-12-29T10:22:55Z",
             "sendUpdatesToClient": true,
-            "started": "2026-12-21T20:52:36Z",
-            "stateChangeTime": "2026-12-21T20:52:36Z",
+            "started": "2026-12-29T10:22:55Z",
+            "stateChangeTime": "2026-12-29T10:22:55Z",
             "status": "completed",
             "trigger": "manual",
             "updateScheduledTask": true
@@ -973,21 +1004,43 @@
             },
             "clientUserAgent": "Python-urllib/3.12",
             "commandName": "Housekeeping",
-            "duration": "00:00:00.0484469",
-            "ended": "2026-12-21T20:52:37Z",
+            "duration": "00:00:00.0309124",
+            "ended": "2026-12-29T10:22:58Z",
             "id": 62332,
             "name": "Housekeeping",
             "priority": "normal",
-            "queued": "2026-12-21T20:52:36Z",
+            "queued": "2026-12-29T10:22:55Z",
             "sendUpdatesToClient": true,
-            "started": "2026-12-21T20:52:37Z",
-            "stateChangeTime": "2026-12-21T20:52:37Z",
+            "started": "2026-12-29T10:22:58Z",
+            "stateChangeTime": "2026-12-29T10:22:58Z",
             "status": "completed",
             "trigger": "manual",
             "updateScheduledTask": true
           }
         },
         "name": "command"
+      }
+    ]
+  },
+  {
+    "after": "search-cardigann",
+    "messages": [
+      {
+        "body": {
+          "action": "sync"
+        },
+        "name": "indexerstatus"
+      }
+    ]
+  },
+  {
+    "after": "indexer-test-ilcorsaroblu",
+    "messages": [
+      {
+        "body": {
+          "action": "sync"
+        },
+        "name": "health"
       }
     ]
   }

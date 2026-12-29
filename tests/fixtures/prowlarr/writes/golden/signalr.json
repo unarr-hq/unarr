@@ -657,17 +657,6 @@
     ]
   },
   {
-    "after": "download-newznab",
-    "messages": [
-      {
-        "body": {
-          "action": "sync"
-        },
-        "name": "health"
-      }
-    ]
-  },
-  {
     "after": "notification-delete",
     "messages": [
       {
@@ -910,7 +899,7 @@
         "body": {
           "action": "created",
           "resource": {
-            "added": "2026-12-21T13:40:49Z",
+            "added": "2026-12-29T10:32:52Z",
             "appProfileId": 1,
             "capabilities": {
               "bookSearchParams": [
@@ -1711,13 +1700,24 @@
     ]
   },
   {
+    "after": "indexer-create-newznab-invalid",
+    "messages": [
+      {
+        "body": {
+          "action": "sync"
+        },
+        "name": "health"
+      }
+    ]
+  },
+  {
     "after": "indexer-create-warning-forced",
     "messages": [
       {
         "body": {
           "action": "created",
           "resource": {
-            "added": "2026-12-21T13:40:49Z",
+            "added": "2026-12-29T10:32:54Z",
             "appProfileId": 1,
             "capabilities": {
               "bookSearchParams": [

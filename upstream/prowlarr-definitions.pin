@@ -11,6 +11,6 @@
 # schema   the schema version the original asks the server for (12); the
 #          copy is definitions/v11 with definitions/v12 laid over it, as the
 #          server falls back to v11 for a definition v12 does not hold
-commit = 9956f6807a0428b8cd9292562e141ea552836968
-date = 2026-12-07T01:37:06+01:00
+commit = 230d753a51a3a3766d2a3aca20d8359511626aea
+date = 2026-12-28T21:48:03+01:00
 schema = 12

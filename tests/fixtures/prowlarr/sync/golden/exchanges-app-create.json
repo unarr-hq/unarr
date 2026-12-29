@@ -164,7 +164,8 @@
                 3000,
                 3030,
                 3040,
-                3010
+                3010,
+                3050
               ]
             },
             {
@@ -271,7 +272,7 @@
       "status": 200
     }
   ],
-  "recordedAt": "2026-12-21T20:48:45Z",
+  "recordedAt": "2026-12-29T10:30:39Z",
   "request": {
     "method": "GET",
     "path": "/mock/exchanges",

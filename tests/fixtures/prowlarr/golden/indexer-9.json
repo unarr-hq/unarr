@@ -84,6 +84,11 @@
           "subCategories": []
         },
         {
+          "id": 158058,
+          "name": "Anime One Piece",
+          "subCategories": []
+        },
+        {
           "id": 4000,
           "name": "PC",
           "subCategories": [
@@ -141,6 +146,11 @@
             {
               "id": 3020,
               "name": "Audio/Video",
+              "subCategories": []
+            },
+            {
+              "id": 3050,
+              "name": "Audio/Other",
               "subCategories": []
             }
           ]
@@ -259,7 +269,18 @@
         {
           "id": 2000,
           "name": "Movies",
-          "subCategories": []
+          "subCategories": [
+            {
+              "id": 2060,
+              "name": "Movies/3D",
+              "subCategories": []
+            },
+            {
+              "id": 2020,
+              "name": "Movies/Other",
+              "subCategories": []
+            }
+          ]
         },
         {
           "id": 100467,
@@ -267,8 +288,23 @@
           "subCategories": []
         },
         {
+          "id": 128776,
+          "name": "Movies 3D Movies",
+          "subCategories": []
+        },
+        {
           "id": 135672,
           "name": "Movies Action",
+          "subCategories": []
+        },
+        {
+          "id": 133051,
+          "name": "Movies Adventure",
+          "subCategories": []
+        },
+        {
+          "id": 120233,
+          "name": "Movies Animation",
           "subCategories": []
         },
         {
@@ -297,8 +333,18 @@
           "subCategories": []
         },
         {
+          "id": 150328,
+          "name": "Movies Drama",
+          "subCategories": []
+        },
+        {
           "id": 122149,
           "name": "Movies Dubbed Movies",
+          "subCategories": []
+        },
+        {
+          "id": 163528,
+          "name": "Movies Fantasy",
           "subCategories": []
         },
         {
@@ -309,6 +355,11 @@
         {
           "id": 124884,
           "name": "Movies Horror",
+          "subCategories": []
+        },
+        {
+          "id": 145985,
+          "name": "Movies Other",
           "subCategories": []
         },
         {
@@ -357,7 +408,7 @@
           "subCategories": []
         },
         {
-          "id": 116228,
+          "id": 103908,
           "name": "Music Mp3",
           "subCategories": []
         },
@@ -369,6 +420,11 @@
         {
           "id": 145681,
           "name": "Music Rap",
+          "subCategories": []
+        },
+        {
+          "id": 137445,
+          "name": "Music Soundtracks",
           "subCategories": []
         },
         {
@@ -718,7 +774,7 @@
       6
     ]
   },
-  "recordedAt": "2026-12-21T20:51:53Z",
+  "recordedAt": "2026-12-29T10:22:03Z",
   "request": {
     "method": "GET",
     "path": "/api/v1/indexer/9"
