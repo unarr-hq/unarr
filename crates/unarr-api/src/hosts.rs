@@ -157,8 +157,8 @@ pub async fn require_allowed_host(State(state): State<AppState>, request: Reques
         request
             .headers()
             .get(header::HOST)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned)
+            // Whatever its characters: a host that is not listed.
+            .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
     });
     if settings.allowed_hosts.allows(host.as_deref()) {
         return next.run(request).await;

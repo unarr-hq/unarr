@@ -11,6 +11,14 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+**Fixed**
+
+- Sonarr, Radarr, Lidarr and Prowlarr: a forwarded header with unusual
+  characters is read like the originals do.
+- Sonarr, Radarr, Lidarr and Prowlarr: limits on feeds, torrents, covers and
+  probe output, far above what real ones need. *Differs* from the originals:
+  what is larger is refused or left as it is, and the log says so.
+
 ## 0.5.2 — 2026-12-28
 
 **Before you upgrade**

@@ -221,13 +221,68 @@ fn preferred_enclosure<'a>(item: Node<'a, 'a>, preferred: &[&str]) -> Option<Enc
     None
 }
 
-/// An XML document as the originals read one: a `DOCTYPE` is no error.
-pub(crate) fn read_xml(text: &str) -> Result<Document<'_>, roxmltree::Error> {
+/// Most nodes (elements and texts) a feed or a `caps` document may have:
+/// some seven thousand releases of twenty attributes each. A node takes
+/// under a hundred bytes of memory.
+const MAX_FEED_NODES: u32 = 1_000_000;
+
+/// Most attributes on one element, and most namespace prefixes in one
+/// document: the parser compares each with the others.
+const MAX_ELEMENT_ATTRIBUTES: usize = 256;
+const MAX_PREFIXES: usize = 32;
+
+/// An XML document as the originals read one: a `DOCTYPE` is no error. One
+/// that declares entities is: the parser would write out every use of them.
+pub(crate) fn read_xml(text: &str) -> Result<Document<'_>, String> {
+    read_xml_within(text, MAX_FEED_NODES)
+}
+
+/// [`read_xml`] for a document of at most `max_nodes` nodes, and as many
+/// attributes.
+pub(crate) fn read_xml_within(text: &str, max_nodes: u32) -> Result<Document<'_>, String> {
+    if text.contains("<!DOCTYPE") && text.contains("<!ENTITY") {
+        return Err("entity declarations are not allowed".into());
+    }
+    // The parser makes room for a node at each `<` and for an attribute at
+    // each `=` before it reads anything.
+    let max = max_nodes as usize;
+    let count = |byte: u8| text.bytes().filter(|b| *b == byte).count();
+    if count(b'<') > 2 * max || count(b'=') > max || !attributes_within_limits(text) {
+        return Err("the document is too large".into());
+    }
     let options = roxmltree::ParsingOptions {
         allow_dtd: true,
+        nodes_limit: max_nodes,
         ..Default::default()
     };
-    Document::parse_with_options(text, options)
+    Document::parse_with_options(text, options).map_err(|e| e.to_string())
+}
+
+/// Whether no element has more than [`MAX_ELEMENT_ATTRIBUTES`] and the
+/// document no more than [`MAX_PREFIXES`]. No `<` stands in an attribute's
+/// value, so an element's attributes end before the next one.
+fn attributes_within_limits(text: &str) -> bool {
+    let mut prefixes = std::collections::HashSet::new();
+    text.split('<')
+        .skip(1)
+        .filter(|tag| !tag.starts_with(['!', '?', '/']))
+        .all(|tag| {
+            let mut attributes = 0;
+            for (at, _) in tag.match_indices('=') {
+                if !tag[at + 1..].trim_start().starts_with(['"', '\'']) {
+                    continue;
+                }
+                attributes += 1;
+                let name = tag[..at]
+                    .trim_end()
+                    .rsplit(|c: char| c.is_whitespace() || matches!(c, '"' | '\''))
+                    .next();
+                if let Some(prefix) = name.and_then(|n| n.strip_prefix("xmlns:")) {
+                    prefixes.insert(prefix);
+                }
+            }
+            attributes <= MAX_ELEMENT_ATTRIBUTES && prefixes.len() <= MAX_PREFIXES
+        })
 }
 
 /// `XElementExtensions.ParseDate`: what .NET reads as a date, else that
@@ -917,6 +972,46 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn a_document_is_read_within_limits() {
+        // A plain DOCTYPE is ignored, and the word alone declares nothing.
+        assert!(read_xml(r#"<!DOCTYPE rss SYSTEM "rss.dtd"><rss/>"#).is_ok());
+        assert!(read_xml("<rss><![CDATA[<!ENTITY a>]]></rss>").is_ok());
+        let declared = r#"<!DOCTYPE rss [<!ENTITY a "b">]><rss>&a;</rss>"#;
+        assert_eq!(
+            read_xml(declared).unwrap_err(),
+            "entity declarations are not allowed"
+        );
+        assert!(matches!(
+            parse_feed(
+                declared,
+                IndexerKind::Newznab,
+                "http://127.0.0.1/",
+                Personality::Sonarr
+            ),
+            Err(IndexerError::Xml(_))
+        ));
+        // The nodes: the root, the element and what it holds.
+        let of = |n: usize| format!("<a>{}</a>", "<b/>".repeat(n));
+        assert!(read_xml_within(&of(98), 100).is_ok());
+        assert!(read_xml_within(&of(99), 100).is_err());
+        assert!(read_xml_within(&of(1000), 100).is_err());
+        assert!(read_xml_within(&"=".repeat(101), 100).is_err());
+        // The attributes of one element, and the prefixes of a document.
+        let of = |n: usize| {
+            let attributes: String = (0..n).map(|i| format!(" a{i} = '{i}'")).collect();
+            format!("<a{attributes}/>")
+        };
+        assert!(read_xml(&of(MAX_ELEMENT_ATTRIBUTES)).is_ok());
+        assert!(read_xml(&of(MAX_ELEMENT_ATTRIBUTES + 1)).is_err());
+        let of = |n: usize| {
+            let open: String = (0..n).map(|i| format!("<a xmlns:p{i}=\"u\">")).collect();
+            format!("{open}{}", "</a>".repeat(n))
+        };
+        assert!(read_xml(&of(MAX_PREFIXES)).is_ok());
+        assert!(read_xml(&of(MAX_PREFIXES + 1)).is_err());
     }
 
     /// `int.Parse` throws on a number it cannot read, which loses the item;

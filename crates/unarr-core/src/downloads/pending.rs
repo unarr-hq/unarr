@@ -492,31 +492,40 @@ pub fn remove_pending_queue_items(
     Ok(true)
 }
 
-/// `OldestPendingRelease`: the age in hours of the oldest pending release
-/// for any of the episodes, for the delay specification.
-pub fn oldest_pending_release_age_hours(
-    lookup: &dyn Lookup,
-    rows: Vec<PendingRelease>,
-    episode_ids: &[i64],
-    now: DateTime<Utc>,
-) -> Option<f64> {
-    let mut oldest: Option<f64> = None;
+/// The episodes each pending release of a series is for, and when it was
+/// published: what [`oldest_pending_release_age_hours`] asks of them.
+pub fn pending_episodes(lookup: &dyn Lookup, rows: Vec<PendingRelease>) -> Vec<(Vec<i64>, DateTime<Utc>)> {
+    let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        let series = lookup.series_by_id(row.series_id)?;
+        let Some(series) = lookup.series_by_id(row.series_id) else {
+            return Vec::new();
+        };
         let parsed = parser::parse_title(&row.title).unwrap_or_default();
+        let published = row.release.publish_date;
         let episodes = if mapping::validate_for_series_type(&parsed, &series) {
-            mapping::map_to_series(lookup, row.release.clone(), parsed, Arc::new(series))
-                .map(|r| r.episodes.to_vec())
+            mapping::map_to_series(lookup, row.release, parsed, Arc::new(series))
+                .map(|r| r.episodes.iter().map(|e| e.id).collect())
                 .unwrap_or_default()
         } else {
             Vec::new()
         };
-        if episodes.iter().any(|e| episode_ids.contains(&e.id)) {
-            let hours = (now - row.release.publish_date).num_milliseconds() as f64 / 3_600_000.0;
-            oldest = Some(oldest.map_or(hours, |o: f64| o.max(hours)));
-        }
+        out.push((episodes, published));
     }
-    oldest
+    out
+}
+
+/// `OldestPendingRelease`: the age in hours of the oldest pending release
+/// for any of the episodes, for the delay specification.
+pub fn oldest_pending_release_age_hours(
+    pending: &[(Vec<i64>, DateTime<Utc>)],
+    episode_ids: &[i64],
+    now: DateTime<Utc>,
+) -> Option<f64> {
+    pending
+        .iter()
+        .filter(|(episodes, _)| episodes.iter().any(|e| episode_ids.contains(e)))
+        .map(|(_, published)| (now - *published).num_milliseconds() as f64 / 3_600_000.0)
+        .reduce(f64::max)
 }
 
 /// `Handle(EpisodeGrabbedEvent)`: pending releases of the same episodes

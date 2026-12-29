@@ -212,15 +212,29 @@ fn ensure_resized(root: &Path, series_id: i64, cover_type: &str, force: bool, ti
     }
 }
 
+/// Most pixels on a side of a cover, or of its thumbnail, and most memory
+/// it may take once decoded: 5000 by 5000 pixels with transparency. A
+/// larger one is not resized, and is served as it is.
+const MAX_COVER_SIDE: u32 = 16_384;
+const MAX_COVER_BYTES: u64 = 100_000_000;
+
 /// `ImageResizer.Resize`: to `height`, the width following the ratio, in
 /// the source's format (JPEG at quality 92).
 pub fn resize(source: &Path, destination: &Path, height: u32) -> anyhow::Result<()> {
-    let image = image::ImageReader::open(source)?
-        .with_guessed_format()?
-        .decode()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_COVER_SIDE);
+    limits.max_image_height = Some(MAX_COVER_SIDE);
+    limits.max_alloc = Some(MAX_COVER_BYTES);
+    let mut reader = image::ImageReader::open(source)?.with_guessed_format()?;
+    reader.limits(limits);
+    let image = reader.decode()?;
     let width = ((image.width() as f64) * (height as f64) / (image.height().max(1) as f64))
         .round()
         .max(1.0) as u32;
+    anyhow::ensure!(
+        width <= MAX_COVER_SIDE,
+        "a thumbnail {width} pixels wide is too large"
+    );
     let resized = image.resize_exact(width, height, image::imageops::FilterType::CatmullRom);
     let mut out = std::io::BufWriter::new(std::fs::File::create(destination)?);
     match destination.extension().and_then(|e| e.to_str()) {
@@ -300,6 +314,33 @@ mod tests {
         std::fs::write(&source, gif).unwrap();
         let err = resize(&source, &dir.join("poster-250.jpg"), 250).unwrap_err();
         assert!(err.to_string().contains("Gif"), "{err}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_cover_of_absurd_size_is_not_resized() {
+        let dir = std::env::temp_dir().join(format!("unarr_covers_size_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (source, thumb) = (dir.join("poster.jpg"), dir.join("poster-500.jpg"));
+        let refused = || resize(&source, &thumb, 500).unwrap_err().to_string();
+        let write = |width, height| {
+            image::GrayImage::new(width, height)
+                .save_with_format(&source, image::ImageFormat::Jpeg)
+                .unwrap()
+        };
+        // The thumbnail would be 50,000 pixels wide.
+        write(100, 1);
+        assert_eq!(refused(), "a thumbnail 50000 pixels wide is too large");
+        assert!(!thumb.exists());
+        write(MAX_COVER_SIDE + 1, 1);
+        assert!(refused().contains("limit"), "{}", refused());
+        // A header that announces 12000 by 12000 pixels is enough.
+        write(1, 1);
+        let mut jpeg = std::fs::read(&source).unwrap();
+        let frame = jpeg.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+        jpeg[frame + 5..frame + 9].copy_from_slice(&[0x2e, 0xe0, 0x2e, 0xe0]);
+        std::fs::write(&source, jpeg).unwrap();
+        assert!(refused().contains("limit"), "{}", refused());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

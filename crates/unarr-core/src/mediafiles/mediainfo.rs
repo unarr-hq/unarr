@@ -17,8 +17,9 @@
 use crate::mediafiles::format;
 use crate::sync::Recover;
 use crate::Personality;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -178,6 +179,43 @@ fn run_ffprobe(args: &[&str], file: &Path, deadline: Option<Instant>) -> anyhow:
     run_until(&ffprobe_path(), args, file, deadline)
 }
 
+/// Most of ffprobe's answer about one file that is read, a thousand times
+/// the usual, and most of its errors that are kept.
+const MAX_PROBE_OUTPUT: u64 = 16 * 1024 * 1024;
+const MAX_PROBE_ERRORS: u64 = 64 * 1024;
+
+/// `Child::wait_with_output`, for an answer of at most `max` bytes: a child
+/// that writes more is stopped, and an error.
+fn output_within(mut child: Child, max: u64) -> anyhow::Result<Output> {
+    let mut errors = child.stderr.take().expect("stderr is piped");
+    let errors = std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let _ = errors.by_ref().take(MAX_PROBE_ERRORS).read_to_end(&mut kept);
+        // Read on, or the child would wait for room in the pipe.
+        let _ = std::io::copy(&mut errors, &mut std::io::sink());
+        kept
+    });
+    let mut stdout = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .expect("stdout is piped")
+        .take(max + 1)
+        .read_to_end(&mut stdout);
+    let too_long = stdout.len() as u64 > max;
+    if too_long || read.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    read?;
+    anyhow::ensure!(!too_long, "ffprobe answered more than {max} bytes");
+    Ok(Output {
+        status,
+        stdout,
+        stderr: errors.join().unwrap_or_default(),
+    })
+}
+
 /// `program` with `args` and `file`, its JSON output; stopped, and an
 /// error, when it is still running at `deadline`.
 fn run_until(program: &Path, args: &[&str], file: &Path, deadline: Option<Instant>) -> anyhow::Result<Value> {
@@ -190,12 +228,12 @@ fn run_until(program: &Path, args: &[&str], file: &Path, deadline: Option<Instan
         .spawn()
         .map_err(|e| anyhow::anyhow!("unable to start ffprobe ({}): {e}", program.display()))?;
     let out = match deadline {
-        None => child.wait_with_output()?,
+        None => output_within(child, MAX_PROBE_OUTPUT)?,
         Some(deadline) => {
             let pid = child.id();
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let _ = tx.send(child.wait_with_output());
+                let _ = tx.send(output_within(child, MAX_PROBE_OUTPUT));
             });
             match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok(out) => out?,
@@ -359,7 +397,7 @@ const FIRST_PACKET_HEAD: usize = 64 * 1024;
 /// four-byte prefix) the packet is spread over 188-byte transport packets,
 /// whose headers are taken out, so that the stream's bytes read on.
 fn first_packet_head(file: &Path, select: &str) -> Option<Vec<u8>> {
-    use std::io::{Read, Seek, SeekFrom};
+    use std::io::{Seek, SeekFrom};
     let lookup = [
         "-loglevel",
         "error",
@@ -1016,6 +1054,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(answered, json!({"a": 1}));
+    }
+
+    #[test]
+    fn a_probe_that_writes_without_end_is_stopped() {
+        let run = |script: &str, deadline| {
+            run_until(Path::new("sh"), &["-c", script], Path::new("movie.mkv"), deadline)
+        };
+        let soon = Some(Instant::now() + Duration::from_secs(60));
+        for deadline in [None, soon] {
+            let e = run("exec cat /dev/zero", deadline).unwrap_err();
+            assert_eq!(e.to_string(), "ffprobe answered more than 16777216 bytes");
+        }
+        // Errors beyond what is kept do not stop it.
+        let noisy = "head -c 300000 /dev/zero >&2; echo '{\"a\": 1}'";
+        assert_eq!(run(noisy, None).unwrap(), json!({"a": 1}));
     }
 
     #[test]

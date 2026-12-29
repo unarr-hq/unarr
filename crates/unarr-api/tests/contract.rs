@@ -841,6 +841,26 @@ async fn ui_auth_rejects_bad_sessions_and_forwarded_locals() {
         StatusCode::FOUND,
         "LAN peer behind a proxy"
     );
+    // An entry of unusual characters is an entry all the same.
+    for lines in [
+        &[b"\xff".as_slice()][..],
+        &[b"\xff, 203.0.113.9"],
+        &[b"203.0.113.9, \xff"],
+        &[b"\xff", b"203.0.113.9"],
+    ] {
+        let mut request = from("192.168.1.5", false);
+        for line in lines {
+            request.headers_mut().append(
+                "x-forwarded-for",
+                axum::http::HeaderValue::from_bytes(line).unwrap(),
+            );
+        }
+        assert_eq!(
+            status_of(&local_app, request).await,
+            StatusCode::FOUND,
+            "LAN peer behind a proxy, {lines:?}"
+        );
+    }
     assert_eq!(
         status_of(&local_app, from("8.8.8.8", false)).await,
         StatusCode::FOUND,
