@@ -360,7 +360,7 @@ def main():
 
 
     # The original is started by the script that starts this: the same user.
-    user = pwd.getpwuid(os.geteuid()).pw_name
+    run_as = pwd.getpwuid(os.geteuid()).pw_name
     args.out.mkdir(parents=True, exist_ok=True)
     base = args.base_url.rstrip("/")
 
@@ -513,7 +513,7 @@ def main():
             # list do not drift as the calendar moves on.
             "recordedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "status": status,
-            "body": as_root(body, user),
+            "body": as_root(body, run_as),
         }
         if to_mock:
             golden["request"]["target"] = "mock"
