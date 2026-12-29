@@ -557,9 +557,11 @@ fn has_end_tag(tail: &[u8]) -> bool {
 /// and the last `old_tail` bytes `tail`, what lies between them kept. In
 /// place when the head keeps its length (the tail rewritten or appended);
 /// else the file is written anew beside itself, the middle streamed from
-/// the old one, and renamed over it with the old one's mode and owner.
+/// the old one, and renamed over it with the old one's mode and owner. Of a
+/// link, the file it leads to is written, as the original does.
 pub(super) fn rewrite(path: &Path, head: &[u8], old_head: u64, tail: &[u8], old_tail: u64) -> TagResult<()> {
     use std::io::{Read, Seek, SeekFrom};
+    let path = &std::fs::canonicalize(path)?;
     let len = std::fs::metadata(path)?.len();
     let middle = len
         .checked_sub(old_head + old_tail)
@@ -716,6 +718,39 @@ mod tests {
         }
         assert_eq!(std::fs::metadata(&mp3).unwrap().len(), len);
         assert_eq!(std::fs::read(&flac).unwrap(), bytes);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Written anew and in place, the file a link leads to has the tags and
+    /// the link stays one.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_written_through() {
+        let dir = std::env::temp_dir().join(format!("unarr-write-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("files")).unwrap();
+        let file = dir.join("files/song.mp3");
+        std::fs::write(&file, mp3(4, &frame(b"TIT2", b"\x03Title", 6))).unwrap();
+        let link = dir.join("link.mp3");
+        std::os::unix::fs::symlink("files/song.mp3", &link).unwrap();
+        for title in [
+            "A title longer than the one before",
+            "B title longer than the one before",
+        ] {
+            let tag = AudioTag {
+                title: Some(title.into()),
+                ..Default::default()
+            };
+            write(&link, &tag, None, false).unwrap();
+            assert!(link.is_symlink(), "{title}");
+            let written = std::fs::read(&file).unwrap();
+            assert!(
+                written.windows(title.len()).any(|w| w == title.as_bytes()),
+                "{title}"
+            );
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        assert_eq!(std::fs::read_dir(dir.join("files")).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

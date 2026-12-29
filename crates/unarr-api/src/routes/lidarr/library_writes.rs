@@ -565,15 +565,8 @@ fn artist_path_failure(
         )));
     }
     let paths = store::all_artist_paths(conn)?;
-    if own.is_some_and(|own| {
-        paths
-            .iter()
-            .any(|(id, p)| *id != own && unarr_core::mediafiles::same_path(p, path))
-    }) {
-        return Ok(Some(refused(
-            "ArtistPathValidator",
-            format!("Path '{path}' is already configured for an existing artist"),
-        )));
+    if let Some(failure) = own.and_then(|own| taken_path_failure(&paths, property, path, own)) {
+        return Ok(Some(failure));
     }
     if paths
         .iter()
@@ -607,6 +600,26 @@ fn artist_path_failure(
         return Ok(Some(f));
     }
     Ok(None)
+}
+
+/// `ArtistPathValidator`: `path` is the folder of another artist than `own`.
+fn taken_path_failure(
+    paths: &[(i64, String)],
+    property: &str,
+    path: &str,
+    own: i64,
+) -> Option<ValidationFailure> {
+    paths
+        .iter()
+        .any(|(id, p)| *id != own && unarr_core::mediafiles::same_path(p, path))
+        .then(|| {
+            path_rule(
+                property,
+                "ArtistPathValidator",
+                format!("Path '{path}' is already configured for an existing artist"),
+                path,
+            )
+        })
 }
 
 /// The two profiles of an artist, as the rules name them.
@@ -1078,6 +1091,9 @@ pub async fn artist_editor(State(state): State<AppState>, Json(body): Json<Value
                     ));
                 }
             }
+            if !b["rootFolderPath"].as_str().unwrap_or("").trim().is_empty() {
+                failures.extend(root_failure(conn, "RootFolderPath", &b["rootFolderPath"])?);
+            }
             Ok(failures)
         })
         .await?;
@@ -1089,8 +1105,18 @@ pub async fn artist_editor(State(state): State<AppState>, Json(body): Json<Value
     let moves = state
         .db()
         .call(move |conn| {
+            // All the artists or none (`UpdateMany`).
+            let tx = conn.transaction()?;
+            let conn = &tx;
             let mut moves = Vec::new();
             let root = b["rootFolderPath"].as_str().filter(|r| !r.trim().is_empty());
+            let naming = store::naming(conn)?;
+            let mut paths = store::all_artist_paths(conn)?;
+            let move_files = b["moveFiles"].as_bool().unwrap_or(false);
+            let roots: Vec<String> = unarr_core::store::catalog::list_root_folders(conn)?
+                .into_iter()
+                .map(|r| r.path)
+                .collect();
             for id in &ids {
                 let Some(a) = store::get_artist(conn, *id)? else {
                     continue;
@@ -1120,15 +1146,30 @@ pub async fn artist_editor(State(state): State<AppState>, Json(body): Json<Value
                     )?;
                 }
                 if let Some(root) = root {
-                    let naming = store::naming(conn)?;
-                    let folder = unarr_core::music::naming::artist_folder(
-                        &a.metadata.name,
-                        a.metadata.genres.get(0).and_then(Value::as_str),
-                        &a.metadata.foreign_artist_id,
-                        a.metadata.disambiguation.as_deref(),
-                        &naming,
-                    );
+                    // `ArtistPathBuilder.BuildPath`: files that stay keep
+                    // the folder they have below their root folder.
+                    let folder = if move_files || a.path.trim().is_empty() {
+                        unarr_core::music::naming::artist_folder(
+                            &a.metadata.name,
+                            a.metadata.genres.get(0).and_then(Value::as_str),
+                            &a.metadata.foreign_artist_id,
+                            a.metadata.disambiguation.as_deref(),
+                            &naming,
+                        )
+                    } else {
+                        let own = unarr_core::mediafiles::best_root_folder_path(&a.path, &roots);
+                        unarr_core::mediafiles::relative_path(&own, &a.path).to_string()
+                    };
                     let path = format!("{}/{folder}", root.trim_end_matches('/'));
+                    // Not in the original, which gives two artists one
+                    // folder: the paths as the artists before this one left
+                    // them, since the moves follow the same order.
+                    if let Some(failure) = taken_path_failure(&paths, "Path", &path, *id) {
+                        return Ok(Err(failure));
+                    }
+                    if let Some((_, own)) = paths.iter_mut().find(|(i, _)| i == id) {
+                        own.clone_from(&path);
+                    }
                     conn.execute(
                         "UPDATE artists SET path = ?2 WHERE id = ?1",
                         rusqlite::params![id, path],
@@ -1160,9 +1201,11 @@ pub async fn artist_editor(State(state): State<AppState>, Json(body): Json<Value
                     )?;
                 }
             }
-            Ok(moves)
+            tx.commit()?;
+            Ok(Ok(moves))
         })
-        .await?;
+        .await?
+        .map_err(|failure| ApiError::Validation(vec![failure]))?;
     if !moves.is_empty() {
         push(
             &state,
