@@ -15,6 +15,7 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::Context;
@@ -29,6 +30,8 @@ const SIZE_LIMIT: u64 = MEGABYTE;
 const MAX_ARCHIVES: usize = 50;
 /// Lines of the start kept for the personalities still to be added.
 const EARLY_LIMIT: usize = 2000;
+/// How long a file that could not be written is left alone.
+const RETRY_AFTER: Duration = Duration::from_secs(30);
 
 /// The three files, by what follows the application's name and the least
 /// severe level each takes.
@@ -47,7 +50,8 @@ struct Rolling {
     size: u64,
     limit: u64,
     archives: usize,
-    failed: bool,
+    /// After a failed write: when the next one is tried.
+    retry_at: Option<Instant>,
 }
 
 impl Rolling {
@@ -59,7 +63,7 @@ impl Rolling {
             size: 0,
             limit,
             archives,
-            failed: false,
+            retry_at: None,
         }
     }
 
@@ -98,7 +102,7 @@ impl Rolling {
     }
 
     fn write(&mut self, line: &str) {
-        if self.failed {
+        if self.retry_at.is_some_and(|at| Instant::now() < at) {
             return;
         }
         let result = (|| {
@@ -119,11 +123,25 @@ impl Rolling {
             self.size += line.len() as u64;
             Ok::<(), std::io::Error>(())
         })();
+        let failed_before = self.retry_at.take().is_some();
         if let Err(e) = result {
-            // Not through `tracing`: this runs inside its layer.
-            eprintln!("log file {} disabled: {e}", self.path().display());
-            self.failed = true;
-            self.file = None;
+            // Not through `tracing`: this runs inside its layer. Once, not
+            // at every try.
+            if !failed_before {
+                eprintln!(
+                    "log file {} cannot be written, trying again every {} seconds: {e}",
+                    self.path().display(),
+                    RETRY_AFTER.as_secs()
+                );
+            }
+            // The part of the line a full disk took goes, or the next line
+            // would continue it.
+            if let Some(file) = self.file.take() {
+                if file.metadata().is_ok_and(|m| m.len() > self.size) {
+                    let _ = file.set_len(self.size);
+                }
+            }
+            self.retry_at = Some(Instant::now() + RETRY_AFTER);
         }
     }
 }
@@ -290,6 +308,25 @@ impl<S: Subscriber> Layer<S> for ProcessLog {
     }
 }
 
+/// The text of a message or an error as one record holds it: the lines
+/// after the first are indented, as those of a .NET stack are, so a line
+/// that starts with a date is always a record's first. Other control
+/// characters become spaces.
+fn within_a_record(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' => out.push_str("\n   "),
+            '\t' => out.push(c),
+            c if c.is_control() => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// `FILE_LOG_LAYOUT`: `date|Level|logger|message`, the error after a blank
 /// line under the version.
 fn layout(
@@ -308,12 +345,17 @@ fn layout(
     };
     // `yyyy-MM-dd HH:mm:ss.f`: tenths of a second.
     let mut line = format!(
-        "{}.{}|{name}|{logger}|{message}",
+        "{}.{}|{name}|{logger}|{}",
         time.format("%Y-%m-%d %H:%M:%S"),
-        (time.timestamp_subsec_millis() / 100).min(9)
+        (time.timestamp_subsec_millis() / 100).min(9),
+        within_a_record(message)
     );
     if let Some(error) = error {
-        line.push_str(&format!("\n\n[v{}] {error}\n", env!("CARGO_PKG_VERSION")));
+        line.push_str(&format!(
+            "\n\n[v{}] {}\n",
+            env!("CARGO_PKG_VERSION"),
+            within_a_record(error)
+        ));
     }
     line.push('\n');
     line
@@ -388,6 +430,49 @@ mod tests {
         again.write("more\n");
         assert!(read("sonarr.txt").ends_with("ab\nmore\n"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file that cannot be written is tried again after a pause, not at
+    /// every line.
+    #[test]
+    fn a_failed_write_is_tried_again_later() {
+        let dir = temp("retry");
+        // A file where the folder goes.
+        std::fs::write(&dir, "").unwrap();
+        let mut file = Rolling::new(&dir, "sonarr", 1000, 2);
+        file.write("lost\n");
+        std::fs::remove_file(&dir).unwrap();
+        file.write("in the pause\n");
+        assert!(!dir.exists());
+        file.retry_at = Some(Instant::now());
+        file.write("after it\n");
+        file.write("and on\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("sonarr.txt")).unwrap(),
+            "after it\nand on\n"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// One record, one line that starts with a date: what follows a line
+    /// break in a message or an error is indented, as a stack is.
+    #[test]
+    fn the_lines_of_a_record_after_the_first_are_indented() {
+        let at = chrono::Local.with_ymd_and_hms(2026, 11, 10, 9, 5, 7).unwrap();
+        let other = "2026-11-10 09:05:07.0|Info|Auth|x";
+        for line_break in ["\n", "\r\n", "\r", "\u{85}", "\u{2028}"] {
+            let text = format!("first{line_break}{other}");
+            let record = layout(at, Level::WARN, "unarr_core", &text, Some(&text));
+            assert_eq!(
+                record,
+                format!(
+                    "2026-11-10 09:05:07.0|Warn|unarr_core|first\n   {other}\n\n[v{}] first\n   {other}\n\n",
+                    env!("CARGO_PKG_VERSION")
+                ),
+                "{line_break:?}"
+            );
+        }
+        assert_eq!(within_a_record("a\tb\u{1b}[31mc\0"), "a\tb [31mc ");
     }
 
     #[test]

@@ -103,6 +103,11 @@ fn migrations(personality: Personality) -> &'static [&'static str] {
     }
 }
 
+/// The newest `user_version` of a personality's database this build opens.
+pub fn schema_version(personality: Personality) -> i64 {
+    migrations(personality).len() as i64
+}
+
 type Job = Box<dyn FnOnce(&mut Connection) + Send + 'static>;
 
 /// How long a write waits for the lock another connection holds: the

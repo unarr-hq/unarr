@@ -129,6 +129,9 @@ pub fn delete_meta(conn: &Connection, key: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The row holding the key session cookies are signed with.
+pub const SESSION_SECRET: &str = "session.secret";
+
 pub fn meta(conn: &Connection, key: &str) -> anyhow::Result<Option<String>> {
     Ok(conn
         .query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| {

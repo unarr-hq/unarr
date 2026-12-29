@@ -562,9 +562,10 @@ fn remove_if_there(path: &Path) -> anyhow::Result<()> {
 /// Take up a restore the API staged in `<own dir>/restore` (see
 /// `unarr_core::backup`), or the one a start cut short left there. The
 /// current database and `config.xml` are set aside as `*.before-restore`
-/// first. A backup of Unarr's own replaces the database right here; for a
-/// backup the original application wrote, the folder is returned: the
-/// importer reads it into a blank database, as on a first start.
+/// first. A backup of Unarr's own replaces the database right here; one the
+/// original application wrote is for the importer, which reads it into a
+/// blank database, as on a first start. The folder is returned, for the
+/// caller to open the database and then finish the restore or abandon it.
 fn begin_restore(personality: Personality, own_dir: &Path) -> anyhow::Result<Option<PathBuf>> {
     let dir = own_dir.join(unarr_core::backup::RESTORE_DIR);
     if !dir.is_dir() {
@@ -615,14 +616,25 @@ fn begin_restore(personality: Personality, own_dir: &Path) -> anyhow::Result<Opt
         if before_restore(&config).is_file() {
             std::fs::copy(before_restore(&config), &config)?;
         }
+    } else if !db.is_file() {
+        // Moved into place, then discarded: `abandon_restore` was cut short
+        // before its mark.
+        abandon_restore(personality, own_dir)?;
+        return Ok(None);
     }
 
     if original_db.is_file() && !own_db.is_file() {
         tracing::info!(from = %original_db.display(), "restoring a backup of the original application through the importer");
+        if kept.is_file() {
+            // Blank, for the importer to fill.
+            std::fs::File::create(&db).with_context(|| format!("creating {}", db.display()))?;
+            take_mode(&db, &kept);
+        }
         return Ok(Some(dir));
     }
     // Not there any more: moved into place before the interruption.
     if own_db.is_file() {
+        take_mode(&own_db, &kept);
         std::fs::rename(&own_db, &db).with_context(|| format!("moving {} into place", own_db.display()))?;
     }
     // Unarr's own settings file comes back with its database; an original
@@ -630,12 +642,22 @@ fn begin_restore(personality: Personality, own_dir: &Path) -> anyhow::Result<Opt
     let staged_config = dir.join("config.xml");
     if staged_config.is_file() && (!config.is_file() || own_dir.join(WRITTEN_BY_UNARR).is_file()) {
         std::fs::write(own_dir.join(WRITTEN_BY_UNARR), "")?;
+        // The copy brings its mode with it.
+        take_mode(&staged_config, &config);
         std::fs::copy(&staged_config, &config)?;
         sync(&config);
     }
-    finish_restore(own_dir)?;
-    tracing::info!(kept = %kept.display(), "restored the database from the staged backup");
-    Ok(None)
+    Ok(Some(dir))
+}
+
+/// Give a restored file the mode of the one it replaces, when there is one.
+fn take_mode(restored: &Path, replaced: &Path) {
+    let Ok(meta) = std::fs::metadata(replaced) else {
+        return;
+    };
+    if let Err(e) = std::fs::set_permissions(restored, meta.permissions()) {
+        tracing::warn!(error = %e, path = %restored.display(), "could not give the restored file the mode of the previous one");
+    }
 }
 
 /// Remove what an attempt of the restore wrote in the place of the files
@@ -686,8 +708,8 @@ fn set_restore_aside(dir: &Path) {
     }
 }
 
-/// Undo `begin_restore` after the importer failed: the previous database
-/// and `config.xml` come back.
+/// Undo `begin_restore` after the restored database failed to open: the
+/// previous database and `config.xml` come back.
 fn abandon_restore(personality: Personality, own_dir: &Path) -> anyhow::Result<()> {
     // All of the attempt goes before the first file comes back: from the
     // mark on, a file in place is one that was put back.
@@ -812,10 +834,12 @@ fn prepare_database(
                     );
                 }
                 Personality::Prowlarr => {
-                    let report = unarr_import::prowlarr::import(&source, db)?;
                     // A data directory imported in place holds the
                     // definitions the original fetched; a backup none.
+                    // Before the database: once that is imported, no later
+                    // start would copy those this one could not.
                     let definitions = unarr_import::prowlarr::copy_definitions(src, own_dir)?;
+                    let report = unarr_import::prowlarr::import(&source, db)?;
                     tracing::info!(
                         from = %src.display(),
                         migration = report.migration_version,
@@ -862,7 +886,11 @@ fn open_restoring(
     let Some(staged) = begin_restore(personality, own_dir)? else {
         return open_database(personality, own_dir, legacy);
     };
-    match open_database(personality, own_dir, Some(&staged)) {
+    // What there is to import: the backup, or the same as without a restore
+    // when the backup is Unarr's own.
+    let original = staged.join(personality.legacy_db_file()).is_file();
+    let source = if original { Some(staged.as_path()) } else { legacy };
+    match open_database(personality, own_dir, source) {
         Ok(opened) => {
             // On disk before the backup it came from goes.
             opened.0.call_blocking(|conn| {
@@ -870,7 +898,11 @@ fn open_restoring(
                     .map_err(Into::into)
             })?;
             finish_restore(own_dir)?;
-            tracing::info!("restored the original application's backup");
+            tracing::info!(
+                kept = %before_restore(&own_dir.join(personality.db_file())).display(),
+                "restored the {} from the staged backup",
+                if original { "original application's database" } else { "database" }
+            );
             Ok(opened)
         }
         Err(e) => {
@@ -1247,15 +1279,11 @@ async fn serve(
     let addr = listener.local_addr()?;
     tracing::info!(%addr, ?personality, "listening");
     // Each connection is a task of its own, and a request that panics is
-    // answered by the router. The accept loop holds none of Unarr's code
-    // and never ends (axum retries a failed accept itself), so it is not
-    // started again: should it ever panic, the log says so.
-    let app = unarr_api::router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
-    unarr_core::panics::spawn_logged("HTTP server", async move {
-        if let Err(e) = axum::serve(listener, app).await {
-            tracing::error!(error = %e, %addr, "The HTTP server stopped");
-        }
-    });
+    // answered by the router. The accept loop never ends (a failed accept is
+    // tried again), so it is not started again: should it ever panic, the
+    // log says so.
+    let app = unarr_api::router(state.clone());
+    unarr_core::panics::spawn_logged("HTTP server", unarr_api::server::serve(listener, app));
     state
         .start_runtime()
         .await
@@ -2174,6 +2202,98 @@ mod tests {
             kept.close();
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// A backup of Unarr's own that does not open here: the installation goes
+    /// on as it was, also when the first try to undo it was cut short.
+    #[test]
+    fn a_restored_database_that_does_not_open_gives_way_to_the_previous_one() {
+        let p = Personality::Sonarr;
+        let newer = |staged: &Path| {
+            let conn = rusqlite::Connection::open(staged.join(p.db_file())).unwrap();
+            conn.pragma_update(None, "user_version", 999).unwrap();
+            std::fs::write(
+                staged.join("config.xml"),
+                "<Config><ApiKey>other</ApiKey></Config>",
+            )
+            .unwrap();
+        };
+        for cut in [false, true] {
+            let (dir, own_dir, before) = killed_installation(&format!("newer-{cut}"), newer);
+            if cut {
+                assert!(begin_restore(p, &own_dir).unwrap().is_some());
+                discard_attempt(p, &own_dir).unwrap();
+            }
+            let (db, host) = open_restoring(p, &own_dir, None).unwrap();
+            assert_eq!(meta(&db, "test.state").as_deref(), Some("current"), "{cut}");
+            assert_eq!(host.api_key, before.api_key, "{cut}");
+            assert!(!own_dir.join(unarr_core::backup::RESTORE_DIR).exists(), "{cut}");
+            assert!(own_dir.join("restore.failed").is_dir(), "{cut}");
+            db.close();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// A restored file takes the mode of the one it replaces, whichever
+    /// application made the backup.
+    #[cfg(unix)]
+    #[test]
+    fn restored_files_keep_the_modes_of_the_previous_ones() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = Personality::Sonarr;
+        let own_backup = |staged: &Path| {
+            Db::open(&staged.join(p.db_file()), p).unwrap().close();
+            std::fs::write(
+                staged.join("config.xml"),
+                "<Config><ApiKey>other</ApiKey></Config>",
+            )
+            .unwrap();
+        };
+        for (name, backup) in [
+            ("own", &own_backup as &dyn Fn(&Path)),
+            ("original", &sonarr_backup),
+        ] {
+            let (dir, own_dir, _) = killed_installation(&format!("mode-{name}"), backup);
+            let files = [own_dir.join(p.db_file()), own_dir.join("config.xml")];
+            for file in &files {
+                std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            let (db, _) = open_restoring(p, &own_dir, None).unwrap();
+            assert_eq!(meta(&db, "test.state"), None, "{name}: restored");
+            for file in &files {
+                let mode = std::fs::metadata(file).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600, "{name}: {}", file.display());
+            }
+            db.close();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Custom definitions that could not be copied hold the import back:
+    /// the next start does both.
+    #[test]
+    fn an_import_waits_for_the_custom_definitions() {
+        let p = Personality::Prowlarr;
+        let dir = std::env::temp_dir().join(format!("unarr-definitions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (legacy, own_dir) = (dir.join("original"), dir.join("unarr"));
+        std::fs::create_dir_all(legacy.join("Definitions/Custom")).unwrap();
+        std::fs::create_dir_all(&own_dir).unwrap();
+        std::fs::write(legacy.join("Definitions/Custom/mine.yml"), "id: mine\n").unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/prowlarr");
+        for file in ["prowlarr.db", "config.xml"] {
+            std::fs::copy(fixture.join(file), legacy.join(file)).unwrap();
+        }
+        // A file where their folder goes.
+        std::fs::write(own_dir.join("Definitions"), "").unwrap();
+        assert!(open_database(p, &own_dir, Some(&legacy)).is_err());
+
+        std::fs::remove_file(own_dir.join("Definitions")).unwrap();
+        let (db, _) = open_database(p, &own_dir, Some(&legacy)).unwrap();
+        assert_eq!(meta(&db, "source.app").as_deref(), Some("Prowlarr"));
+        assert!(own_dir.join("Definitions/Custom/mine.yml").is_file());
+        db.close();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn seeded(db: &Db) -> unarr_core::defaults::SeededRows {

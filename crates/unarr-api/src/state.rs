@@ -698,10 +698,10 @@ impl AppState {
 
     /// The key session cookies are signed with: random, made on first use
     /// and kept in the database, so sessions outlive a restart and a change
-    /// of the API key, as the originals' do.
+    /// of the API key, as the originals' do. A backup does not hold it.
     pub fn session_secret(&self) -> &[u8] {
         self.0.session_secret.get_or_init(|| {
-            const KEY: &str = "session.secret";
+            const KEY: &str = unarr_core::store::config::SESSION_SECRET;
             let stored = self.db().call_blocking(|conn| {
                 if let Some(secret) = unarr_core::store::config::meta(conn, KEY)? {
                     return Ok(secret);

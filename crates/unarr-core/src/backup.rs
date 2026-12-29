@@ -181,7 +181,7 @@ pub async fn create(
     let db_file = ctx.personality.db_file();
 
     // A consistent copy of the live database, whatever is being written.
-    let temp = scratch_dir(&ctx.app_data)?;
+    let temp = scratch_dir(ctx)?;
     let snapshot = temp.join(db_file);
     let snapshot_arg = snapshot.to_string_lossy().into_owned();
     let vacuumed = db
@@ -194,7 +194,9 @@ pub async fn create(
     let config = ctx.app_data.join("config.xml");
     let written = vacuumed.and_then(|()| {
         let partial = folder.join(format!(".{name}.partial"));
-        write_zip(&partial, &snapshot, db_file, &config, &info)
+        forget_session_key(&snapshot)
+            .and_then(|()| create_file(ctx, &partial))
+            .and_then(|file| write_zip(file, &snapshot, db_file, &config, &info))
             .and_then(|()| Ok(std::fs::rename(&partial, &target)?))
             .inspect_err(|_| {
                 let _ = std::fs::remove_file(&partial);
@@ -222,19 +224,84 @@ pub async fn create(
     Ok(target)
 }
 
-fn scratch_dir(app_data: &Path) -> anyhow::Result<PathBuf> {
+/// Who may open what is made of the settings and the database (a backup, the
+/// files of a restore): whoever may read both. The mode of a folder; a file
+/// has no execute bit.
+#[cfg(unix)]
+fn shared_mode(ctx: &BackupContext) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    let mut mode = 0o777;
+    for source in ["config.xml", ctx.personality.db_file()] {
+        if let Ok(meta) = std::fs::metadata(ctx.app_data.join(source)) {
+            for (read, all) in [(0o040, 0o070), (0o004, 0o007)] {
+                if meta.permissions().mode() & read == 0 {
+                    mode &= !all;
+                }
+            }
+        }
+    }
+    mode
+}
+
+/// A new file for a copy of the settings or the database.
+pub fn create_file(ctx: &BackupContext, path: &Path) -> anyhow::Result<std::fs::File> {
+    // One left there would keep its mode.
+    let _ = std::fs::remove_file(path);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, shared_mode(ctx) & 0o666);
+    #[cfg(not(unix))]
+    let _ = ctx;
+    options
+        .open(path)
+        .with_context(|| format!("creating {}", path.display()))
+}
+
+/// The same for a folder; one already there is emptied.
+fn create_dir(ctx: &BackupContext, path: &Path) -> anyhow::Result<()> {
+    let _ = std::fs::remove_dir_all(path);
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, shared_mode(ctx));
+    #[cfg(not(unix))]
+    let _ = ctx;
+    builder
+        .create(path)
+        .with_context(|| format!("creating {}", path.display()))
+}
+
+/// Take the key of the session cookies out of a copy of the database: it
+/// stays with the installation, as the originals' does.
+fn forget_session_key(db: &Path) -> anyhow::Result<()> {
+    let conn = rusqlite::Connection::open(db)?;
+    // The bytes too, not the row alone.
+    conn.pragma_update(None, "secure_delete", "ON")?;
+    crate::store::config::delete_meta(&conn, crate::store::config::SESSION_SECRET)?;
+    conn.close().map_err(|(_, e)| e)?;
+    Ok(())
+}
+
+fn scratch_dir(ctx: &BackupContext) -> anyhow::Result<PathBuf> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = app_data.join(format!(".backup-tmp-{}-{n}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let dir = ctx
+        .app_data
+        .join(format!(".backup-tmp-{}-{n}", std::process::id()));
+    create_dir(ctx, &dir)?;
     Ok(dir)
 }
 
-fn write_zip(target: &Path, db: &Path, db_name: &str, config: &Path, info: &str) -> anyhow::Result<()> {
+fn write_zip(
+    target: std::fs::File,
+    db: &Path,
+    db_name: &str,
+    config: &Path,
+    info: &str,
+) -> anyhow::Result<()> {
     let options =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    let mut zip = zip::ZipWriter::new(std::fs::File::create(target)?);
+    let mut zip = zip::ZipWriter::new(target);
     if config.is_file() {
         zip.start_file("config.xml", options)?;
         std::io::copy(&mut std::fs::File::open(config)?, &mut zip)?;
@@ -275,14 +342,21 @@ pub fn stage_restore(ctx: &BackupContext, zip_path: &Path) -> anyhow::Result<Res
     };
 
     let staging = ctx.app_data.join(format!("{RESTORE_DIR}.partial"));
-    let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging)?;
+    create_dir(ctx, &staging)?;
     let staged = (|| {
-        extract(&mut archive, db_name, &staging.join(db_name))?;
+        extract(&mut archive, db_name, create_file(ctx, &staging.join(db_name))?)?;
         if archive.by_name("config.xml").is_ok() {
-            extract(&mut archive, "config.xml", &staging.join("config.xml"))?;
+            extract(
+                &mut archive,
+                "config.xml",
+                create_file(ctx, &staging.join("config.xml"))?,
+            )?;
         }
-        check_database(&staging.join(db_name), source)?;
+        check_database(ctx.personality, &staging.join(db_name), source)?;
+        if source == RestoreSource::Unarr {
+            // One made by an earlier version may hold it.
+            forget_session_key(&staging.join(db_name))?;
+        }
         let dir = ctx.app_data.join(RESTORE_DIR);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::rename(&staging, &dir)?;
@@ -297,18 +371,18 @@ pub fn stage_restore(ctx: &BackupContext, zip_path: &Path) -> anyhow::Result<Res
 fn extract<R: Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
     name: &str,
-    target: &Path,
+    mut out: std::fs::File,
 ) -> anyhow::Result<()> {
     let mut entry = archive.by_name(name)?;
-    let mut out = std::fs::File::create(target)?;
     std::io::copy(&mut entry, &mut out)?;
     out.sync_all()?;
     Ok(())
 }
 
 /// A file that is not the database it claims to be must not reach the next
-/// start, which would have nothing to open.
-fn check_database(path: &Path, source: RestoreSource) -> anyhow::Result<()> {
+/// start, which would have nothing to open; nor one of Unarr's own that a
+/// newer version made, which this one does not open.
+fn check_database(personality: Personality, path: &Path, source: RestoreSource) -> anyhow::Result<()> {
     let table = match source {
         RestoreSource::Unarr => "meta",
         RestoreSource::Original => "VersionInfo",
@@ -322,6 +396,15 @@ fn check_database(path: &Path, source: RestoreSource) -> anyhow::Result<()> {
         )
         .context("the database in the backup cannot be read")?;
     anyhow::ensure!(found == 1, "the database in the backup has no {table} table");
+    if source == RestoreSource::Unarr {
+        let made: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let known = crate::db::schema_version(personality);
+        anyhow::ensure!(
+            made <= known,
+            "the backup was made by a newer version of Unarr (database version {made}, this one knows {known}): \
+             update Unarr, then restore it"
+        );
+    }
     Ok(())
 }
 
@@ -454,6 +537,101 @@ mod tests {
         assert!(!scheduled.exists(), "past the retention");
         assert!(manual.exists(), "another type is left alone");
         assert_eq!(list(&ctx, &dir.join("Backups")).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The files of a zip, by name.
+    fn unzipped(path: &Path) -> std::collections::HashMap<String, Vec<u8>> {
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        (0..archive.len())
+            .map(|i| {
+                let mut entry = archive.by_index(i).unwrap();
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).unwrap();
+                (entry.name().unwrap().into_owned(), bytes)
+            })
+            .collect()
+    }
+
+    /// The key of the sessions stays with the installation: not in a new
+    /// backup, not taken from an older one that has it.
+    #[tokio::test]
+    async fn a_backup_leaves_the_session_key_out() {
+        use crate::store::config::{meta, set_meta, SESSION_SECRET};
+        let dir = temp("session-key");
+        let key = "5e55104e5e55104e5e55104e5e55104e";
+        let path = dir.join("unarr-sonarr.db");
+        let db = Db::open(&path, Personality::Sonarr).unwrap();
+        db.call_blocking(move |conn| set_meta(conn, SESSION_SECRET, key))
+            .unwrap();
+        let ctx = ctx(&dir);
+        let made = create(&db, &ctx, BackupType::Manual, Utc::now()).await.unwrap();
+        let copy = &unzipped(&made)["unarr-sonarr.db"];
+        assert!(!copy.windows(key.len()).any(|w| w == key.as_bytes()));
+        let kept = db.call_blocking(|conn| meta(conn, SESSION_SECRET)).unwrap();
+        assert_eq!(kept.as_deref(), Some(key), "the installation keeps its own");
+        db.close();
+
+        let older = dir.join("unarr_sonarr_backup_v0.5.3_2026.12.29_00.00.00.zip");
+        write_zip(
+            std::fs::File::create(&older).unwrap(),
+            &path,
+            "unarr-sonarr.db",
+            &dir.join("config.xml"),
+            "",
+        )
+        .unwrap();
+        assert!(stage_restore(&ctx, &older).is_ok());
+        let staged = rusqlite::Connection::open(dir.join(RESTORE_DIR).join("unarr-sonarr.db")).unwrap();
+        assert_eq!(meta(&staged, SESSION_SECRET).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_backup_of_a_newer_version_is_refused() {
+        let dir = temp("newer");
+        let ctx = ctx(&dir);
+        let known = crate::db::schema_version(ctx.personality);
+        for (version, accepted) in [(known, true), (known + 1, false)] {
+            let db = Db::open_in_memory().unwrap();
+            db.call_blocking(move |conn| Ok(conn.pragma_update(None, "user_version", version)?))
+                .unwrap();
+            let zip = create(&db, &ctx, BackupType::Manual, Utc::now()).await.unwrap();
+            let staged = stage_restore(&ctx, &zip);
+            assert_eq!(staged.is_ok(), accepted, "{version}: {staged:?}");
+            assert_eq!(dir.join(RESTORE_DIR).exists(), accepted, "{version}");
+            let _ = std::fs::remove_dir_all(dir.join(RESTORE_DIR));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Who may not read the settings or the database may not read a copy.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn copies_are_as_private_as_their_sources() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("modes");
+        let db = Db::open_in_memory().unwrap();
+        let ctx = ctx(&dir);
+        let config = dir.join("config.xml");
+        std::fs::write(&config, "<Config />").unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        for (source, hidden) in [(0o600, 0o077), (0o640, 0o007)] {
+            std::fs::set_permissions(&config, std::fs::Permissions::from_mode(source)).unwrap();
+            let zip = create(&db, &ctx, BackupType::Manual, Utc::now()).await.unwrap();
+            stage_restore(&ctx, &zip).unwrap();
+            let staged = dir.join(RESTORE_DIR);
+            let scratch = scratch_dir(&ctx).unwrap();
+            for path in [
+                &zip,
+                &staged,
+                &staged.join("config.xml"),
+                &staged.join("unarr-sonarr.db"),
+                &scratch,
+            ] {
+                assert_eq!(mode(path) & hidden, 0, "{source:o}: {}", path.display());
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

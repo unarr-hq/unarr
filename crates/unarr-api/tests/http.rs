@@ -2933,6 +2933,76 @@ async fn remember_me_is_read_as_each_original_reads_it() {
     }
 }
 
+/// A session lasts while its user has the password it was opened with: a
+/// save that leaves the password alone keeps it, a new password ends it.
+#[tokio::test]
+async fn a_new_password_ends_the_sessions() {
+    for personality in [
+        Personality::Sonarr,
+        Personality::Radarr,
+        Personality::Lidarr,
+        Personality::Prowlarr,
+    ] {
+        let (app, state) = app_and_state(personality, "", |host| {
+            host.authentication_method = unarr_core::config::AuthenticationMethod::Forms;
+            host.authentication_required = unarr_core::config::AuthenticationRequired::Enabled;
+        });
+        let cookie = session(&app).await;
+        let with_cookie = [("Cookie", cookie.as_str())];
+        let page = || ask(&app, "GET", "/", &with_cookie, "");
+        assert_eq!(page().await.0, StatusCode::OK, "{personality:?}");
+        let change = |edit: fn(&mut unarr_core::model::User)| {
+            state
+                .db()
+                .call_blocking(move |conn| {
+                    let mut user = unarr_core::store::providers::list_users(conn)?.remove(0);
+                    edit(&mut user);
+                    unarr_core::store::providers::update_user(conn, &user)
+                })
+                .unwrap()
+        };
+        change(|user| user.username = "renamed".into());
+        assert_eq!(page().await.0, StatusCode::OK, "{personality:?}");
+        // The same password again: a new salt, so a new hash.
+        change(|user| unarr_api::ui::set_hashed_password(user, "fixture").unwrap());
+        let (status, headers, _) = page().await;
+        assert_eq!(status, StatusCode::FOUND, "{personality:?}");
+        assert_eq!(header(&headers, "location"), Some("/login?returnUrl=%2F"));
+        change(|user| user.username = "unarr".into());
+        let cookie = session(&app).await;
+        let (status, _, _) = ask(&app, "GET", "/", &[("Cookie", &cookie)], "").await;
+        assert_eq!(status, StatusCode::OK, "{personality:?}");
+    }
+}
+
+/// An answer that renews the session forbids caching, as one that opens it.
+#[tokio::test]
+async fn an_answer_with_a_renewed_session_is_not_to_be_kept() {
+    let (app, state) = app_and_state(Personality::Sonarr, "", |host| {
+        host.authentication_method = unarr_core::config::AuthenticationMethod::Forms;
+        host.authentication_required = unarr_core::config::AuthenticationRequired::Enabled;
+    });
+    let start = state.now();
+    state.set_now(Some(start));
+    let cookie = session(&app).await;
+    let with_cookie = [("Cookie", cookie.as_str())];
+    let cover = || ask(&app, "GET", "/MediaCover/6/poster.jpg", &with_cookie, "");
+    let (status, headers, _) = cover().await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(header(&headers, "set-cookie"), None);
+    assert_eq!(
+        header(&headers, "cache-control"),
+        Some("max-age=31536000, public")
+    );
+
+    state.set_now(Some(start + chrono::Duration::days(4)));
+    let (status, headers, _) = cover().await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(header(&headers, "set-cookie").is_some());
+    let cache = header(&headers, "cache-control").unwrap();
+    assert!(cache.contains("no-cache") && !cache.contains("public"), "{cache}");
+}
+
 /// Radarr 7 no longer binds the `body` of a posted command (a resource
 /// read back and sent again carries one): the command is read from the
 /// request's raw body, its name first. Unarr reads it that way already.

@@ -31,7 +31,7 @@ async fn ui_client_handshake_and_version_message() {
     let app = unarr_api::router(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    tokio::spawn(unarr_api::server::serve(listener, app));
 
     // Without the token the hub is closed.
     let denied = tokio_tungstenite::connect_async(format!("ws://{addr}/signalr/messages")).await;
@@ -113,7 +113,7 @@ async fn negotiate_version_one_and_version_to_every_client() {
     let app = unarr_api::router(build_state());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    tokio::spawn(unarr_api::server::serve(listener, app));
 
     let negotiate = |query: &'static str| async move {
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();

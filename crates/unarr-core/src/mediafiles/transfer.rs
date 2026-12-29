@@ -640,12 +640,17 @@ pub fn set_permissions(config: &MediaManagementConfig, path: &Path) {
 
 #[cfg(unix)]
 fn chown_group(path: &Path, group: &str) -> io::Result<()> {
+    use crate::sync::Recover;
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     let gid: libc::gid_t = match group.parse::<u32>() {
         Ok(n) => n,
         Err(_) => {
             let c = CString::new(group).map_err(|_| io::Error::other("bad group name"))?;
+            // Every call answers in the same storage: one at a time, until
+            // the answer is read.
+            static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _one = ONE_AT_A_TIME.lock().recover();
             // SAFETY: getgrnam takes a NUL-terminated name and returns a
             // pointer to static storage or NULL.
             let gr = unsafe { libc::getgrnam(c.as_ptr()) };
