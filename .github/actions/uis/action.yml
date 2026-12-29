@@ -7,21 +7,21 @@ description: >-
 runs:
   using: composite
   steps:
-    - uses: actions/cache@v4
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: .cache/sonarr/*.tar.gz
         key: sonarr-release-${{ hashFiles('scripts/sonarr-fixture.sh', 'upstream/sonarr.pin') }}
-    - uses: actions/cache@v4
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: .cache/radarr/*.tar.gz
         key: radarr-release-${{ hashFiles('scripts/radarr-fixture.sh', 'upstream/radarr.pin') }}
-    - uses: actions/cache@v4
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: |
           .cache/prowlarr/*.tar.gz
           .cache/prowlarr/Indexers
         key: prowlarr-release-${{ hashFiles('scripts/prowlarr-fixture.sh', 'upstream/prowlarr.pin', 'upstream/prowlarr-definitions.pin') }}
-    - uses: actions/cache@v4
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: .cache/lidarr/*.tar.gz
         key: lidarr-release-${{ hashFiles('scripts/lidarr-fixture.sh', 'upstream/lidarr.pin') }}

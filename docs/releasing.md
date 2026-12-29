@@ -51,6 +51,10 @@ The workflow is `.github/workflows/ci.yml`, the same as for `main`:
 2. `image`: the image for linux/amd64 and linux/arm64, each built natively,
    and linux/arm/v7, cross-compiled on amd64 with zig (no runner runs
    32-bit ARM), with the OCI labels (source, licence, version, revision).
+   The web UIs are downloaded and checked against their pins, and the
+   layers' cache is in the registry (the tags `buildcache-amd64`,
+   `buildcache-arm64` and `buildcache-armv7`, not images to run): a tag on
+   a commit `main` has built finds its layers there.
 3. `manifest`: one multi-architecture image under the tags below. For a
    tag it waits for `deny`: a version's tags and `latest` are not
    published over an advisory, a build of `main` is.

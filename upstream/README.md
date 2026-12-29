@@ -300,7 +300,7 @@ too:
 |-----|-------------|--------------|
 | `plan-<app>` | `contents: read`, `pull-requests: read` | `make upstream-plan-<app>`: the triage (the release flags from the API with the job's token), then what to do (below); when it is a bump, `make bump-<app> STEPS=fetch TARGET=<target>` downloads and checks the tarball, without running it. Hands on the plan, the fetched work directory and the tree (`git archive`) |
 | `announce-<app>` | `issues: write` | a new major on the schedule: `make upstream-announce-<app>` opens the issue "<App> <version> is out" with the triage's counts, unless it is open |
-| `record` | none | `make bump-<app> STEPS=record`, through `scripts/run-unprivileged.sh` (below). No checkout (the tree comes from `plan-<app>`), no token, no secret, no cache. Hands on the work directory without the original |
+| `record` | none | `make bump-<app> STEPS=record`, through `scripts/run-unprivileged.sh` (below). No checkout (the tree comes from `plan-<app>`), no token, no secret, no cache. Hands on the plain files of the work directory (`scripts/copy-plain-files.sh`), without the original |
 | `test` | none | the tree of `plan-<app>` as a local commit, `make upstream-assemble-<app>`, the other personality's web UI and `make bump-<app> STEPS=apply` as the runner's user (nothing of the new tarball runs); then, through `scripts/run-unprivileged.sh`, `cargo fetch` as a user of its own with the network and `make bump-<app> STEPS=test` as that user without it: the contract tests run the ffprobe the new original ships. Hands on `tests.json` and the logs, untrusted |
 | `publish` | `contents: write`, `pull-requests: read` | `make upstream-assemble-<app>` (with the tests' results, checked), `make upstream-apply-<app>` (the extracted original removed at once: nothing of it runs here) and `make bump-<app> STEPS=summary`, then `make upstream-pr-<app>`: the commit `Pin <App> <target>`, the branch `<app>/upstream-<target>`, and, with `UPSTREAM_TOKEN`, the draft PR into the default branch with the short body of `PORTING.md` (section 1, point 4), the label of the jump (`patch`, `minor`, `major`, created when missing) and the bump's summary as its first comment. Hands on the work directory as the artifact `bump-<app>` |
 | `loop-<app>` | `contents: write`, `pull-requests: write`, `issues: write`, the most the called jobs may ask for | only when `publish` opened the PR (`opened`): `upstream-loop.yml` on it, with `ANTHROPIC_API_KEY` passed by name. A major gets here only from a start by hand (on the schedule it is announced), and that start is the one issue #9 asks for: the agent goes on by itself |
@@ -339,8 +339,7 @@ the tarball against `bump.json` before it starts, `apply` downloads it
 again and checks it. On a GitHub-hosted runner the job's user has sudo and the docker
 socket: what runs as that user is root, and can read from the runner's
 memory the token that saves caches and artifacts, which `permissions: {}`
-does not take away; a scheduled run writes the caches of the default
-branch, which `ci.yml` builds the published image from. So
+does not take away. So
 `sudo scripts/run-unprivileged.sh <user> <command>`, after every step
 that needs root, runs the recording and the tests as a user of its own (created when
 missing, refused when it is in `sudo`, `docker`, `adm` or another group
@@ -429,7 +428,7 @@ started on request from the Actions tab with the PR's number
 | Job | Permissions | What it does |
 |-----|-------------|--------------|
 | `plan` | `contents: read`, `pull-requests: read` | refuses a PR that is not a port's of this repository into `main`, and inputs out of shape (`make upstream-checks-plan`) |
-| `run` | none | the PR's head, `make ui`, `make build`; then, through `scripts/run-unprivileged.sh` (as `upstream.yml` runs its recording), as the user `unarr-checks`: `make upstream-checks-prepare` with the network (Recyclarr 8.8.1, SHA-256 checked; TRaSH-Guides at its commit; `main` and the tarball of its pin, checked by its fixture script: nothing of these runs here), then `make upstream-checks-run` with no network but the loopback: the checks in the order of section 10, the originals started with `SHELL_VIA_MOCK=1`, so that the mock answers for the Servarr services as it does when recording. No secret, no credential left in git, caches restored and never saved. Hands `upstream-checks-results-<pr>-<commit>` (recordings, reports, `report.json`; links and special files dropped) and the same name with `-logs` on as artifacts: one name per PR and commit, since a run of `upstream.yml` may run the checks of both personalities, and one of `upstream-loop.yml` the checks twice on one PR |
+| `run` | none | the PR's head; then, through `main`'s `scripts/run-unprivileged.sh` (as `upstream.yml` runs its recording), as the user `unarr-checks`: `make ui` and `make build` of the branch with the network, `make upstream-checks-prepare` with it too (Recyclarr 8.8.1, SHA-256 checked; TRaSH-Guides at its commit; `main` and the tarball of its pin, checked by its fixture script: nothing of these runs here), then `make upstream-checks-run` with no network but the loopback: the checks in the order of section 10, the originals started with `SHELL_VIA_MOCK=1`, so that the mock answers for the Servarr services as it does when recording. No secret, no credential left in git, caches restored and never saved. Hands `upstream-checks-results-<pr>-<commit>` (recordings, reports, `report.json`; plain files alone, `scripts/copy-plain-files.sh`) and the same name with `-logs` on as artifacts: one name per PR and commit, since a run of `upstream.yml` may run the checks of both personalities, and one of `upstream-loop.yml` the checks twice on one PR |
 | `apply` | `contents: write`, `pull-requests: write` | refuses unless `main` is protected from its token (`make upstream-main-protected`, below); `main`'s script reads the results as untrusted (`make upstream-checks-apply`): only the files it expects, at their paths, regular, of a sane size, JSON where JSON, every value it prints checked (`checked_file` of `pin-bump.py`); commits a recording whose test compares answers (one commit each) when it says something the committed one does not, and the comparison (one commit), on the commit the checks ran at; pushes without force; comments the report on the PR |
 
 Why a user of its own: on a hosted runner the runner's user has `sudo`
@@ -437,9 +436,9 @@ without a password and the docker socket, so it is root in all but name.
 From root, the runtime token the runner holds for caches and artifacts
 can be read from its process even in a job with no permission, and a cache
 entry written with it in `main`'s scope would reach CI, which restores
-Rust's cache and builds the published image from GitHub's cache. What
-counts is who can write a cache, not which step saves one; so the
-originals run as a user that is not root and cannot become it
+Rust's cache (the jobs that publish the image restore none). What
+counts is who can write a cache, not which step saves one; so the branch
+is built, and the originals run, as a user that is not root and cannot become it
 (`run-unprivileged.sh`: no `sudo`, `docker` or `adm` group,
 `no_new_privs`), and so cannot read another user's processes, the
 runner's among them; the runner's home is closed to it. Not verified on a
