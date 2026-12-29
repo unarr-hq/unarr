@@ -292,11 +292,6 @@ pub fn ensure_defaults_with(
     Ok(())
 }
 
-/// `HandleAsync(ConfigSavedEvent)`: the intervals that follow the settings.
-pub fn refresh_intervals(conn: &Connection) -> anyhow::Result<()> {
-    refresh_intervals_for(conn, crate::Personality::Sonarr)
-}
-
 /// [`refresh_intervals`] with the default tasks of one application.
 pub fn refresh_intervals_for(conn: &Connection, personality: crate::Personality) -> anyhow::Result<()> {
     let defaults = tasks_for(conn, personality, super::backlog::settings(personality))?;

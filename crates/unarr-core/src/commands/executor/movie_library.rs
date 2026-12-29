@@ -436,15 +436,6 @@ impl Runtime {
         self.collection_added(collection_id).await
     }
 
-    /// `CollectionDeletedEvent`.
-    pub fn collection_deleted(&self, collection_id: i64) {
-        self.emit(Event::CollectionChanged {
-            collection_id,
-            action: CollectionAction::Deleted,
-        });
-        self.check_health_later_with(CheckSet::Collections, None);
-    }
-
     /// `RefreshCollectionService.Execute`: the collections asked for, or
     /// every one (those due, all of them when the refresh is manual), each
     /// followed by the movies a monitored collection brings.

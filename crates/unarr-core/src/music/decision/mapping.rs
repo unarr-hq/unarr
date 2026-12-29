@@ -2,8 +2,6 @@
 //! and `AlbumService`'s exact and inexact lookups (a Levenshtein fuzz and
 //! a Bitap search), and the `AlbumYearMatcher`.
 
-use chrono::Datelike;
-
 use crate::music::decision::{LibraryAlbum, MusicLookup};
 use crate::music::parser::{
     clean_artist_name, remove_after_dash, remove_brackets_and_contents, ParsedAlbumInfo,
@@ -555,11 +553,6 @@ pub fn get_albums(
         .cloned()
         .into_iter()
         .collect())
-}
-
-/// The current year, for the parser's year checks.
-pub fn current_year() -> i64 {
-    i64::from(chrono::Utc::now().year())
 }
 
 #[cfg(test)]
