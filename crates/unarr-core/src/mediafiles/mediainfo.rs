@@ -151,16 +151,13 @@ pub fn set_ffprobe_path(path: Option<PathBuf>) {
 
 /// Whether ffprobe answers at all.
 pub fn ffprobe_available() -> bool {
-    Command::new(ffprobe_path())
-        .arg("-version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    ffprobe_version().is_some()
 }
 
 /// `ffprobe -version`'s first line, for the logs and the system page.
 pub fn ffprobe_version() -> Option<String> {
-    let out = Command::new(ffprobe_path()).arg("-version").output().ok()?;
+    let mut command = Command::new(ffprobe_path());
+    let out = output_until(command.arg("-version"), Instant::now() + PROBE_TIMEOUT).ok()?;
     if !out.status.success() {
         return None;
     }
@@ -170,12 +167,12 @@ pub fn ffprobe_version() -> Option<String> {
         .map(str::to_string)
 }
 
-/// How long Radarr's original (7.1 on) lets the calls of one file's probe
-/// take, all together; Sonarr's, at its pin, waits for ffprobe however
-/// long it takes.
-const RADARR_PROBE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// How long the calls of one file's probe may take, all together, as in
+/// Radarr's original (7.1 on). Sonarr's, at its pin, waits for ffprobe
+/// however long it takes.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-fn run_ffprobe(args: &[&str], file: &Path, deadline: Option<Instant>) -> anyhow::Result<Value> {
+fn run_ffprobe(args: &[&str], file: &Path, deadline: Instant) -> anyhow::Result<Value> {
     run_until(&ffprobe_path(), args, file, deadline)
 }
 
@@ -221,11 +218,8 @@ fn output_within(mut child: Child, name: &str, max: u64) -> anyhow::Result<Outpu
 pub(crate) fn probe_output(
     child: Child,
     name: &'static str,
-    deadline: Option<Instant>,
+    deadline: Instant,
 ) -> anyhow::Result<Option<Output>> {
-    let Some(deadline) = deadline else {
-        return output_within(child, name, MAX_PROBE_OUTPUT).map(Some);
-    };
     let pid = child.id();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -242,20 +236,25 @@ pub(crate) fn probe_output(
     }
 }
 
-/// `program` with `args` and `file`, its JSON output; stopped, and an
-/// error, when it is still running at `deadline`.
-fn run_until(program: &Path, args: &[&str], file: &Path, deadline: Option<Instant>) -> anyhow::Result<Value> {
-    let child = Command::new(program)
-        .args(args)
-        .arg(file)
+/// The output of ffprobe run as `command`; stopped, and an error, when it is
+/// still running at `deadline`.
+fn output_until(command: &mut Command, deadline: Instant) -> anyhow::Result<Output> {
+    let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| anyhow::anyhow!("unable to start ffprobe ({}): {e}", program.display()))?;
-    let Some(out) = probe_output(child, "ffprobe", deadline)? else {
-        anyhow::bail!("ffprobe timed out on {}", file.display());
-    };
+        .map_err(|e| {
+            let program = Path::new(command.get_program()).display();
+            anyhow::anyhow!("unable to start ffprobe ({program}): {e}")
+        })?;
+    probe_output(child, "ffprobe", deadline)?.ok_or_else(|| anyhow::anyhow!("ffprobe timed out"))
+}
+
+/// `program` with `args` and `file`, its JSON output, within `deadline`.
+fn run_until(program: &Path, args: &[&str], file: &Path, deadline: Instant) -> anyhow::Result<Value> {
+    let out = output_until(Command::new(program).args(args).arg(file), deadline)
+        .map_err(|e| anyhow::anyhow!("{e} on {}", file.display()))?;
     if !out.status.success() {
         anyhow::bail!(
             "ffprobe failed on {}: {}",
@@ -268,7 +267,7 @@ fn run_until(program: &Path, args: &[&str], file: &Path, deadline: Option<Instan
 
 /// `FFProbe.GetStreamJson`: FFMpegCore's arguments plus the originals' probe
 /// size.
-fn stream_json(file: &Path, extra: &[&str], deadline: Option<Instant>) -> anyhow::Result<Value> {
+fn stream_json(file: &Path, extra: &[&str], deadline: Instant) -> anyhow::Result<Value> {
     let mut args = vec![
         "-loglevel",
         "error",
@@ -283,7 +282,7 @@ fn stream_json(file: &Path, extra: &[&str], deadline: Option<Instant>) -> anyhow
 }
 
 /// `FFProbe.GetFrameJson` of the first frame of one video stream.
-fn frame_json(file: &Path, stream_index: i64, deadline: Option<Instant>) -> anyhow::Result<Value> {
+fn frame_json(file: &Path, stream_index: i64, deadline: Instant) -> anyhow::Result<Value> {
     let select = format!("v:{stream_index}");
     run_ffprobe(
         &[
@@ -309,15 +308,16 @@ fn frame_json(file: &Path, stream_index: i64, deadline: Option<Instant>) -> anyh
 fn pixel_format_bit_depth(name: &str) -> Option<i64> {
     static FORMATS: OnceLock<Vec<(String, i64)>> = OnceLock::new();
     let formats = FORMATS.get_or_init(|| {
-        let out = Command::new(ffprobe_path())
-            .args([
+        let out = output_until(
+            Command::new(ffprobe_path()).args([
                 "-loglevel",
                 "error",
                 "-print_format",
                 "json",
                 "-show_pixel_formats",
-            ])
-            .output();
+            ]),
+            Instant::now() + PROBE_TIMEOUT,
+        );
         let Ok(out) = out else {
             return Vec::new();
         };
@@ -354,7 +354,7 @@ fn pixel_format_bit_depth(name: &str) -> Option<i64> {
 /// without the encoder's SEI, and at 1 and 24 frames a second. One more
 /// short ffprobe run, for those two codecs only, and none when the tag
 /// already says so (the originals' build).
-fn encoder_tag(file: &Path, stream: &Value, video_position: i64) -> Option<&'static str> {
+fn encoder_tag(file: &Path, stream: &Value, video_position: i64, deadline: Instant) -> Option<&'static str> {
     let tag = stream.get("codec_tag_string").and_then(Value::as_str);
     let select = format!("v:{video_position}");
     let (wanted, signature, bytes): (&'static str, &[u8], Vec<u8>) = match str_of(stream, "codec_name")? {
@@ -363,9 +363,11 @@ fn encoder_tag(file: &Path, stream: &Value, video_position: i64) -> Option<&'sta
         // stream was analysed; a stream the analysis did not reach that far
         // has no pixel format either, and keeps its tag there too (a 1080p
         // clip at 1 frame a second, say).
-        "h264" if tag != Some("x264") && str_of(stream, "pix_fmt").is_some() => {
-            ("x264", b"x264 - core", first_packet_head(file, &select)?)
-        }
+        "h264" if tag != Some("x264") && str_of(stream, "pix_fmt").is_some() => (
+            "x264",
+            b"x264 - core",
+            first_packet_head(file, &select, deadline)?,
+        ),
         "hevc" if tag != Some("x265") => {
             let dump = run_ffprobe(
                 &[
@@ -381,7 +383,7 @@ fn encoder_tag(file: &Path, stream: &Value, video_position: i64) -> Option<&'sta
                     "stream=extradata",
                 ],
                 file,
-                None,
+                deadline,
             )
             .ok()?;
             let extradata = dump["streams"].get(0).and_then(|s| s["extradata"].as_str())?;
@@ -405,7 +407,7 @@ const FIRST_PACKET_HEAD: usize = 64 * 1024;
 /// data would dump the whole packet in hex. In MPEG-TS (and M2TS, with its
 /// four-byte prefix) the packet is spread over 188-byte transport packets,
 /// whose headers are taken out, so that the stream's bytes read on.
-fn first_packet_head(file: &Path, select: &str) -> Option<Vec<u8>> {
+fn first_packet_head(file: &Path, select: &str, deadline: Instant) -> Option<Vec<u8>> {
     use std::io::{Seek, SeekFrom};
     let lookup = [
         "-loglevel",
@@ -424,8 +426,8 @@ fn first_packet_head(file: &Path, select: &str) -> Option<Vec<u8>> {
     // a frame and costs as much as the probe itself on a 1080p file; an
     // ffprobe without the option is asked the long way.
     let quick: Vec<&str> = std::iter::once("-nofind_stream_info").chain(lookup).collect();
-    let found = run_ffprobe(&quick, file, None)
-        .or_else(|_| run_ffprobe(&lookup, file, None))
+    let found = run_ffprobe(&quick, file, deadline)
+        .or_else(|_| run_ffprobe(&lookup, file, deadline))
         .ok()?;
     let packet = found["packets"].get(0)?;
     let number = |v: &Value| v.as_u64().or_else(|| v.as_str()?.parse().ok());
@@ -665,7 +667,7 @@ fn probe_inner(file: &Path, personality: Personality) -> anyhow::Result<MediaInf
     if !file.is_file() {
         anyhow::bail!("media file does not exist: {}", file.display());
     }
-    let deadline = (personality == Personality::Radarr).then(|| Instant::now() + RADARR_PROBE_TIMEOUT);
+    let deadline = Instant::now() + PROBE_TIMEOUT;
     let mut analysis = stream_json(file, &["-probesize", "50000000"], deadline)?;
     let audio_layout_missing = |a: &Value| {
         a["streams"]
@@ -742,8 +744,9 @@ fn probe_inner(file: &Path, personality: Personality) -> anyhow::Result<MediaInf
     put("videoFormat", opt(video.and_then(|v| str_of(v, "codec_name"))));
     put(
         "videoCodecID",
-        opt(video
-            .and_then(|v| encoder_tag(file, v, video_position).or_else(|| str_of(v, "codec_tag_string")))),
+        opt(video.and_then(|v| {
+            encoder_tag(file, v, video_position, deadline).or_else(|| str_of(v, "codec_tag_string"))
+        })),
     );
     put("videoProfile", opt(video.and_then(|v| str_of(v, "profile"))));
     put("videoBitrate", json!(video.map(bit_rate).unwrap_or(0)));
@@ -1050,7 +1053,7 @@ mod tests {
             Path::new("sh"),
             &["-c", "exec sleep 30"],
             Path::new("movie.mkv"),
-            Some(Instant::now() + Duration::from_millis(200)),
+            Instant::now() + Duration::from_millis(200),
         )
         .unwrap_err();
         assert_eq!(e.to_string(), "ffprobe timed out on movie.mkv");
@@ -1059,7 +1062,7 @@ mod tests {
             Path::new("sh"),
             &["-c", "echo '{\"a\": 1}'"],
             Path::new("movie.mkv"),
-            Some(Instant::now() + Duration::from_secs(30)),
+            Instant::now() + Duration::from_secs(30),
         )
         .unwrap();
         assert_eq!(answered, json!({"a": 1}));
@@ -1067,17 +1070,16 @@ mod tests {
 
     #[test]
     fn a_probe_that_writes_without_end_is_stopped() {
-        let run = |script: &str, deadline| {
-            run_until(Path::new("sh"), &["-c", script], Path::new("movie.mkv"), deadline)
-        };
-        let soon = Some(Instant::now() + Duration::from_secs(60));
-        for deadline in [None, soon] {
-            let e = run("exec cat /dev/zero", deadline).unwrap_err();
-            assert_eq!(e.to_string(), "ffprobe answered more than 16777216 bytes");
-        }
+        let soon = Instant::now() + Duration::from_secs(60);
+        let run = |script: &str| run_until(Path::new("sh"), &["-c", script], Path::new("movie.mkv"), soon);
+        let e = run("exec cat /dev/zero").unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "ffprobe answered more than 16777216 bytes on movie.mkv"
+        );
         // Errors beyond what is kept do not stop it.
         let noisy = "head -c 300000 /dev/zero >&2; echo '{\"a\": 1}'";
-        assert_eq!(run(noisy, None).unwrap(), json!({"a": 1}));
+        assert_eq!(run(noisy).unwrap(), json!({"a": 1}));
     }
 
     #[test]

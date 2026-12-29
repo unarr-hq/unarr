@@ -289,23 +289,6 @@ impl<'a> Nzbget<'a> {
         Ok(())
     }
 
-    /// `RetryDownload`: back from history to the queue.
-    pub async fn retry_download(&self, id: &str) -> ClientResult<()> {
-        let history = self.history().await?;
-        match history
-            .iter()
-            .find(|h| drone_id(&h.parameters).as_deref() == Some(id))
-        {
-            Some(h) => {
-                if !self.edit_queue("HistoryRedownload", h.id).await? {
-                    tracing::warn!(title = %h.name, id = h.id, "failed to return item to queue from history");
-                }
-            }
-            None => tracing::warn!(id, "unable to return item to queue: unknown id"),
-        }
-        Ok(())
-    }
-
     // --- client
 
     pub async fn add_nzb(

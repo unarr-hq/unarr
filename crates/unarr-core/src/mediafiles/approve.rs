@@ -44,6 +44,7 @@ pub enum Failure {
     RootFolderMissing(String),
     DestinationExists(String),
     SameFile(String),
+    AlreadyInLibrary(String),
     RecycleBin,
     Other(String),
 }
@@ -55,6 +56,7 @@ impl Failure {
             Failure::RootFolderMissing(m)
             | Failure::Other(m)
             | Failure::DestinationExists(m)
+            | Failure::AlreadyInLibrary(m)
             | Failure::SameFile(m) => m.clone(),
             other => other.message().to_string(),
         }
@@ -67,6 +69,9 @@ impl Failure {
             Failure::RecycleBin => {
                 "Failed to import episode, unable to move existing file to the Recycle Bin."
             }
+            Failure::AlreadyInLibrary(_) => {
+                "Failed to import episode, the file to import is the one already in the library."
+            }
             Failure::Other(_) | Failure::SameFile(_) => "Failed to import episode",
         }
     }
@@ -77,6 +82,7 @@ impl From<TransferError> for Failure {
         match e {
             TransferError::DestinationExists(p) => Failure::DestinationExists(p),
             TransferError::SameFile(p) => Failure::SameFile(p),
+            TransferError::AlreadyInLibrary(p) => Failure::AlreadyInLibrary(p),
             TransferError::RootFolderMissing(m) => Failure::RootFolderMissing(m),
             TransferError::RecycleBin { .. } => Failure::RecycleBin,
             other => Failure::Other(other.to_string()),
@@ -456,6 +462,10 @@ fn upgrade(
             "Root folder '{root_folder}' was not found."
         )));
     }
+    for old in &existing {
+        let path = super::join(&series.path, &old.relative_path);
+        transfer::ensure_not_in_library([local.path.as_str()], [path.as_str()])?;
+    }
     let mut old_files = Vec::new();
     for old in existing {
         let path = super::join(&series.path, &old.relative_path);
@@ -576,6 +586,7 @@ fn import_one(
     local: &mut LocalEpisode,
     new_download: bool,
     item: Option<&DownloadClientItem>,
+    folder: Option<&str>,
     mode: ImportMode,
     now: DateTime<Utc>,
     events: &mut Events,
@@ -621,7 +632,7 @@ fn import_one(
         ImportMode::Auto => item.is_some_and(|i| !i.can_move_files),
         ImportMode::Move => false,
         ImportMode::Copy => true,
-    };
+    } || transfer::is_linked_from_outside(folder, &local.path);
     let mut old_files = Vec::new();
     if new_download {
         file.scene_name = local.scene_name.clone();
@@ -675,12 +686,16 @@ fn import_one(
 }
 
 /// `Import(decisions, newDownload, downloadClientItem, importMode)`.
+/// `folder` is the download's, when it is one: a file that a link in it leads
+/// to outside of it stays there, whatever the mode.
+#[allow(clippy::too_many_arguments)]
 pub fn import(
     db: &Db,
     env: &Environment,
     decisions: Vec<ImportDecision>,
     new_download: bool,
     item: Option<&DownloadClientItem>,
+    folder: Option<&str>,
     mode: ImportMode,
     now: DateTime<Utc>,
 ) -> Imported {
@@ -768,6 +783,7 @@ pub fn import(
             &mut local,
             new_download,
             item,
+            folder,
             mode,
             now,
             &mut imported.events,
@@ -814,7 +830,7 @@ pub fn import(
                                 .push(ImportEvent::RescanRequested { series_id: s.id });
                         }
                     }
-                    Failure::Other(_) | Failure::SameFile(_) => {}
+                    Failure::Other(_) | Failure::SameFile(_) | Failure::AlreadyInLibrary(_) => {}
                 }
                 imported.results.push(ImportResult::failed(
                     decision,
@@ -943,6 +959,7 @@ mod tests {
             vec![lesser, better],
             true,
             None,
+            None,
             ImportMode::Auto,
             Utc::now(),
         );
@@ -963,7 +980,16 @@ mod tests {
         let lib = library("clash");
         let import = |mode| {
             let decision = lib.decision("The.Show.S01E01.1080p.BluRay.x264-GRP", 7);
-            import(&lib.db, &lib.env, vec![decision], true, None, mode, Utc::now())
+            import(
+                &lib.db,
+                &lib.env,
+                vec![decision],
+                true,
+                None,
+                None,
+                mode,
+                Utc::now(),
+            )
         };
         let first = import(ImportMode::Copy);
         assert_eq!(first.results[0].errors, Vec::<String>::new());
@@ -995,6 +1021,7 @@ mod tests {
             &lib.env,
             vec![decision],
             true,
+            None,
             None,
             ImportMode::Move,
             Utc::now(),
@@ -1039,5 +1066,132 @@ mod tests {
         let formats: Vec<&str> = local.custom_formats.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(formats, ["Freeleech"]);
         assert_eq!(lib.files().len(), 1);
+    }
+
+    fn import_as(lib: &Library, decision: ImportDecision, folder: &str, mode: ImportMode) -> Imported {
+        import(
+            &lib.db,
+            &lib.env,
+            vec![decision],
+            true,
+            None,
+            Some(folder),
+            mode,
+            Utc::now(),
+        )
+    }
+
+    const NAME: &str = "The.Show.S01E01.1080p.BluRay.x264-GRP";
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_of_a_linked_folder_stays_there() {
+        let lib = library("linked");
+        let mut decision = lib.decision(NAME, 7);
+        let (job, elsewhere) = (lib.root.join("job"), lib.root.join("downloads"));
+        std::fs::create_dir(&job).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, job.join("more")).unwrap();
+        let file = format!("{NAME}.flv");
+        decision.local_episode.as_mut().unwrap().path =
+            job.join("more").join(&file).to_string_lossy().into_owned();
+        let imported = import_as(&lib, decision, &job.to_string_lossy(), ImportMode::Move);
+        assert_eq!(imported.results[0].errors, Vec::<String>::new());
+        assert_eq!(lib.files().len(), 1);
+        assert!(elsewhere.join(&file).is_file());
+        // The download's own folder may be a link: its files move.
+        let lib = library("linked-job");
+        let mut decision = lib.decision(NAME, 7);
+        let job = lib.root.join("job");
+        std::os::unix::fs::symlink(lib.root.join("downloads"), &job).unwrap();
+        decision.local_episode.as_mut().unwrap().path = job.join(&file).to_string_lossy().into_owned();
+        import_as(&lib, decision, &job.to_string_lossy(), ImportMode::Move);
+        assert_eq!(lib.files().len(), 1);
+        assert!(!lib.root.join("downloads").join(&file).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_library_file_is_not_imported_over_itself() {
+        let lib = library("itself");
+        let folder = lib.root.join("downloads").to_string_lossy().into_owned();
+        import_as(&lib, lib.decision(NAME, 7), &folder, ImportMode::Move);
+        let file = lib.files().remove(0);
+        std::os::unix::fs::symlink(&lib.series.path, lib.root.join("downloads/link")).unwrap();
+        let mut decision = lib.decision(NAME, 7);
+        let local = decision.local_episode.as_mut().unwrap();
+        local.path = format!("{folder}/link/{}", file.relative_path);
+        local.episodes[0].episode_file_id = file.id;
+        let imported = import_as(&lib, decision, &folder, ImportMode::Move);
+        assert_eq!(
+            imported.results[0].errors,
+            ["Failed to import episode, the file to import is the one already in the library."]
+        );
+        assert_eq!(lib.files(), std::slice::from_ref(&file));
+        assert!(Path::new(&lib.series.path).join(&file.relative_path).is_file());
+    }
+
+    #[test]
+    fn a_rename_the_database_refuses_is_undone() {
+        let mut lib = library("rename");
+        let folder = lib.root.join("downloads").to_string_lossy().into_owned();
+        import_as(&lib, lib.decision(NAME, 7), &folder, ImportMode::Move);
+        let file = lib.files().remove(0);
+        lib.env.naming.rename_episodes = true;
+        lib.env.naming.standard_episode_format = "Renamed {season:00}x{episode:00}".into();
+        lib.db
+            .call_blocking(|conn| {
+                conn.execute_batch(
+                    "CREATE TRIGGER full BEFORE INSERT ON history BEGIN SELECT RAISE(ABORT, 'full'); END;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let rename = |lib: &Library| {
+            let files = vec![file.clone()];
+            crate::mediafiles::rename::rename_files(&lib.db, &lib.env, &lib.series, files, Utc::now())
+                .unwrap()
+                .0
+        };
+        assert!(rename(&lib).is_empty());
+        assert_eq!(lib.files(), std::slice::from_ref(&file));
+        assert!(Path::new(&lib.series.path).join(&file.relative_path).is_file());
+        lib.db
+            .call_blocking(|conn| Ok(conn.execute_batch("DROP TRIGGER full")?))
+            .unwrap();
+        assert_eq!(rename(&lib).len(), 1);
+        assert_ne!(lib.files()[0].relative_path, file.relative_path);
+    }
+
+    #[tokio::test]
+    async fn only_a_folder_outside_the_library_goes_after_the_import() {
+        let lib = library("folder-goes");
+        for (folder, goes) in [("downloads/job", true), ("tv/job", false), ("tv", false)] {
+            let path = lib.root.join(folder);
+            std::fs::create_dir_all(&path).unwrap();
+            let name = path.to_string_lossy().into_owned();
+            downloaded::delete_imported_folder(lib.db.clone(), name, Box::new(lib.series.clone())).await;
+            assert_eq!(!path.exists(), goes, "{folder}");
+        }
+        let climbs = lib.root.join("downloads/x/../job");
+        std::fs::create_dir_all(lib.root.join("downloads/x")).unwrap();
+        std::fs::create_dir_all(lib.root.join("downloads/job")).unwrap();
+        let name = climbs.to_string_lossy().into_owned();
+        downloaded::delete_imported_folder(lib.db.clone(), name, Box::new(lib.series.clone())).await;
+        assert!(lib.root.join("downloads/job").exists());
+    }
+
+    #[test]
+    fn a_series_folder_is_known_by_a_path_with_a_step_up() {
+        let lib = library("known-folder");
+        std::fs::create_dir_all(&lib.series.path).unwrap();
+        std::fs::create_dir_all(lib.root.join("tv/x")).unwrap();
+        let path = lib.root.join("tv/x/../The Show").to_string_lossy().into_owned();
+        let (db, env, series) = (&lib.db, &lib.env, Some(&lib.series));
+        let imported =
+            downloaded::process_path(db, env, &path, ImportMode::Move, series, None, None, Utc::now());
+        assert_eq!(
+            imported.results[0].errors,
+            ["Import path is mapped to a series folder"]
+        );
     }
 }

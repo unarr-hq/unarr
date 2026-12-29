@@ -287,6 +287,10 @@ fn import_file(
         tracing::debug!("Extra file {source} not imported, due to naming interference with episode file");
         return Ok(None);
     }
+    // It is there already, through a link in the download.
+    if Path::new(&target) != Path::new(source) && transfer::same_file(Path::new(source), Path::new(&target)) {
+        return Ok(Some(super::relative_path(&series.path, &target).to_string()));
+    }
     let mode = match (read_only, config.copy_using_hardlinks) {
         (false, _) => TransferMode::Move,
         (true, true) => TransferMode::HardLinkOrCopy,
@@ -416,7 +420,7 @@ pub fn import_episode(
                 series,
                 episode_file,
                 path,
-                read_only,
+                read_only || transfer::is_linked_from_outside(Some(&source_folder), path),
                 &suffix,
                 &extra.extension,
             ) {
@@ -455,6 +459,7 @@ pub fn import_episode(
             continue;
         }
         let extension = super::extension(&path).to_string();
+        let read_only = read_only || transfer::is_linked_from_outside(Some(&source_folder), &path);
         match import_file(config, series, episode_file, &path, read_only, "", &extension) {
             Ok(None) => {}
             Ok(Some(relative)) => {

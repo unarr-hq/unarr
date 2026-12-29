@@ -88,14 +88,6 @@ impl SearchService {
         }
     }
 
-    pub fn with_indexers(db: Db, indexers: IndexerService) -> SearchService {
-        SearchService {
-            db,
-            indexers,
-            queue: None,
-        }
-    }
-
     /// Decide against the queue the source reports.
     pub fn with_queue(mut self, queue: decision::QueueSource) -> SearchService {
         self.queue = Some(queue);

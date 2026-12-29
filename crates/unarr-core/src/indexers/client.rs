@@ -48,12 +48,14 @@ pub struct LastRssRelease {
     pub download_url: Option<String>,
 }
 
-/// An RSS fetch: the releases and whether the pages reached what the last
-/// sync had seen.
-#[derive(Debug, Clone)]
-pub struct RecentFetch {
+/// A fetch: the releases, whether an RSS sync's pages reached what the last
+/// one had seen, and the request that failed, which ended it: the releases
+/// are those that came before.
+#[derive(Debug, Clone, Default)]
+pub struct Fetch {
     pub releases: Vec<ReleaseInfo>,
     pub fully_updated: bool,
+    pub failure: Option<IndexerError>,
 }
 
 impl IndexerClient {
@@ -366,7 +368,9 @@ impl IndexerClient {
     /// Fetch the pages of a request chain as `HttpIndexerBase.FetchReleases`
     /// does: tier by tier until one yields releases, stopping a query on a
     /// short page or at the result cap; for RSS, stopping once the pages
-    /// reach the last release seen.
+    /// reach the last release seen. A failed request ends it, and what came
+    /// before is kept; not in the originals, the earlier pages of the same
+    /// query too.
     async fn fetch_chain(
         &self,
         definition: &IndexerDefinition,
@@ -375,18 +379,25 @@ impl IndexerClient {
         last_rss: Option<&LastRssRelease>,
         is_recent: bool,
         interactive: bool,
-    ) -> Result<RecentFetch, IndexerError> {
+    ) -> Fetch {
         // Only Unarr's own Prowlarr is told (`INTERACTIVE_HEADER`).
         let interactive = interactive && super::is_own_prowlarr(&definition.settings.api_key);
         let mut releases: Vec<ReleaseInfo> = Vec::new();
         let mut fully_updated = false;
+        let mut failure = None;
         let now = Utc::now();
         for tier in chain {
             for pageable in tier {
                 let mut paged: Vec<ReleaseInfo> = Vec::new();
                 for url in pageable {
                     self.wait_turn(definition).await;
-                    let page = self.fetch_page_for(url, definition.kind, interactive).await?;
+                    let page = match self.fetch_page_for(url, definition.kind, interactive).await {
+                        Ok(page) => page,
+                        Err(e) => {
+                            failure = Some(e);
+                            break;
+                        }
+                    };
                     let page_len = page.len();
                     paged.extend(page.iter().cloned());
                     if is_recent && !page.is_empty() {
@@ -424,15 +435,19 @@ impl IndexerClient {
                     !r.title.trim().is_empty()
                         && r.download_url.as_deref().is_some_and(|u| !u.trim().is_empty())
                 }));
+                if failure.is_some() {
+                    break;
+                }
             }
-            if !releases.is_empty() {
+            if !releases.is_empty() || failure.is_some() {
                 break;
             }
         }
-        Ok(RecentFetch {
+        Fetch {
             releases: cleanup(self.personality, definition, releases),
             fully_updated,
-        })
+            failure,
+        }
     }
 
     /// `FetchRecent`: the RSS feed.
@@ -440,19 +455,20 @@ impl IndexerClient {
         &self,
         definition: &IndexerDefinition,
         last_rss: Option<&LastRssRelease>,
-    ) -> Result<RecentFetch, IndexerError> {
+    ) -> Result<Fetch, IndexerError> {
         let caps = self.capabilities(&definition.settings).await?;
         let generator = self.generator(&definition.settings, &caps);
         let chain = self.recent_requests(&generator);
-        self.fetch_chain(
-            definition,
-            &chain,
-            caps.page_size_for(self.personality),
-            last_rss,
-            true,
-            false,
-        )
-        .await
+        Ok(self
+            .fetch_chain(
+                definition,
+                &chain,
+                caps.page_size_for(self.personality),
+                last_rss,
+                true,
+                false,
+            )
+            .await)
     }
 
     /// `Fetch(MovieSearchCriteria)`: Radarr's search.
@@ -461,7 +477,7 @@ impl IndexerClient {
         definition: &IndexerDefinition,
         criteria: &crate::movies::request::MovieSearchCriteria,
         interactive: bool,
-    ) -> Result<Vec<ReleaseInfo>, IndexerError> {
+    ) -> Result<Fetch, IndexerError> {
         let caps = self.capabilities(&definition.settings).await?;
         let generator = self.generator(&definition.settings, &caps);
         let chain = crate::movies::request::search_requests(&generator, criteria);
@@ -474,8 +490,7 @@ impl IndexerClient {
                 false,
                 interactive,
             )
-            .await?
-            .releases)
+            .await)
     }
 
     /// `Fetch(AlbumSearchCriteria)` and `Fetch(ArtistSearchCriteria)`:
@@ -485,7 +500,7 @@ impl IndexerClient {
         definition: &IndexerDefinition,
         criteria: &crate::music::request::MusicSearchCriteria,
         interactive: bool,
-    ) -> Result<Vec<ReleaseInfo>, IndexerError> {
+    ) -> Result<Fetch, IndexerError> {
         let caps = self.capabilities(&definition.settings).await?;
         let generator = self.generator(&definition.settings, &caps);
         let chain = crate::music::request::search_requests(&generator, criteria);
@@ -498,8 +513,7 @@ impl IndexerClient {
                 false,
                 interactive,
             )
-            .await?
-            .releases)
+            .await)
     }
 
     /// `Fetch(criteria)`: a search; an interactive one says so to Unarr's
@@ -509,7 +523,7 @@ impl IndexerClient {
         definition: &IndexerDefinition,
         criteria: &SearchCriteria,
         interactive: bool,
-    ) -> Result<Vec<ReleaseInfo>, IndexerError> {
+    ) -> Result<Fetch, IndexerError> {
         let caps = self.capabilities(&definition.settings).await?;
         let generator = self.generator(&definition.settings, &caps);
         let chain = generator.search_requests(criteria);
@@ -522,8 +536,7 @@ impl IndexerClient {
                 false,
                 interactive,
             )
-            .await?
-            .releases)
+            .await)
     }
 }
 

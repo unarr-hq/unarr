@@ -385,6 +385,22 @@ pub fn delete_item_data(item: &DownloadClientItem, root_folders: &[String]) {
     }
 }
 
+/// Whether the folder of an import that is done may be deleted, by the rules
+/// of [`delete_item_data`] and the root folders as they are now; not when
+/// they cannot be read. A refusal is logged.
+pub fn may_delete_imported_folder(db: &crate::db::Db, folder: &str) -> bool {
+    let checked = db
+        .call_blocking(|conn| crate::store::catalog::list_root_folders(conn))
+        .and_then(|roots| {
+            let roots: Vec<String> = roots.into_iter().map(|r| r.path).collect();
+            deletable(std::path::Path::new(folder), &roots).map_err(anyhow::Error::msg)
+        });
+    if let Err(why) = &checked {
+        tracing::warn!(folder, %why, "not deleting the folder after the import");
+    }
+    checked.is_ok()
+}
+
 /// Whether a path is one a download's files can be in: not the root of a
 /// drive or a top-level folder, not escaping with `..`, and not a library
 /// root folder, inside one, or above one.
@@ -402,6 +418,7 @@ fn deletable(path: &std::path::Path, root_folders: &[String]) -> Result<(), &'st
         return Err("the path is too close to the root of the filesystem");
     }
     for root in root_folders {
+        let root = crate::mediafiles::resolve_dots(root);
         let root = std::path::Path::new(root.trim_end_matches(['/', '\\']));
         if root.as_os_str().is_empty() {
             continue;
@@ -434,6 +451,8 @@ mod tests {
         assert!(!ok("/mnt/media"));
         assert!(!ok("/mnt/media/anime/Show"));
         assert!(ok("/mnt/media/downloads/Show"));
+        let roots = vec!["/mnt/x/../tv".to_string()];
+        assert!(deletable(std::path::Path::new("/mnt/tv/Show"), &roots).is_err());
     }
 
     #[test]

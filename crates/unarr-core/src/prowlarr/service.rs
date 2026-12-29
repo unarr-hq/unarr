@@ -650,7 +650,7 @@ impl Service {
                 .map(str::to_string)
         };
         let content_type = header(reqwest::header::CONTENT_TYPE);
-        let retry_after = header(reqwest::header::RETRY_AFTER).and_then(|v| retry_after_seconds(&v));
+        let retry_after = crate::http::retry_after(response.headers(), Utc::now());
         let body = crate::http::read_text(response, crate::http::MAX_RESPONSE_BYTES)
             .await
             .map_err(|e| match e {
@@ -886,31 +886,9 @@ impl Service {
             .unwrap_or_default()
     }
 
-    /// The indexer's status read, changed and written back in one call to
-    /// the database, so two failures at once both count.
-    async fn update_status(
-        &self,
-        id: i64,
-        change: impl FnOnce(&mut store::provider_status::ProviderStatus) -> bool + Send + 'static,
-    ) {
-        let saved = self
-            .db
-            .call(move |c| {
-                let mut status = store::provider_status::provider_status(c, ProviderKind::Indexer, id)?;
-                if change(&mut status) {
-                    store::provider_status::upsert_provider_status(c, ProviderKind::Indexer, id, &status)?;
-                }
-                Ok(())
-            })
-            .await;
-        if let Err(e) = saved {
-            tracing::warn!("indexer {id}: status not saved: {e:#}");
-        }
-    }
-
     /// `RecordSuccess`.
     pub async fn record_success(&self, id: i64) {
-        self.update_status(id, status_rules::record_success).await;
+        status_rules::update(&self.db, ProviderKind::Indexer, id, status_rules::record_success).await;
     }
 
     /// `RecordFailure`, escalating; `minimum` is the back-off a limit asks.
@@ -941,7 +919,7 @@ impl Service {
         now: DateTime<Utc>,
     ) {
         let policy = Policy::indexer(Some(crate::time::process_start()));
-        self.update_status(id, move |status| {
+        status_rules::update(&self.db, ProviderKind::Indexer, id, move |status| {
             status_rules::record_failure_with(status, now, minimum, escalate, &policy);
             true
         })
@@ -1557,11 +1535,7 @@ impl Service {
                 .get(reqwest::header::CONTENT_TYPE)
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|c| c.to_ascii_lowercase().contains("text/html"));
-            let retry_after = response
-                .headers()
-                .get(reqwest::header::RETRY_AFTER)
-                .and_then(|v| v.to_str().ok())
-                .and_then(retry_after_seconds);
+            let retry_after = crate::http::retry_after(response.headers(), Utc::now());
             let data = crate::http::read_body(response, MAX_DOWNLOAD_BYTES)
                 .await
                 .map_err(|e| match e {
@@ -1815,20 +1789,10 @@ fn escalates(indexer: &NabIndexer, criteria: &Criteria, e: &FetchError) -> bool 
 
 pub(crate) fn back_off(e: &FetchError) -> Duration {
     match e {
-        FetchError::Answered(a, AnswerError::TooManyRequests) => a
-            .retry_after
-            .filter(|r| *r > Duration::zero())
-            .unwrap_or(Duration::hours(1)),
+        FetchError::Answered(a, AnswerError::TooManyRequests) => a.retry_after.unwrap_or(Duration::hours(1)),
         FetchError::Answered(_, AnswerError::Feed(FeedError::RequestLimit)) => Duration::hours(1),
         _ => Duration::zero(),
     }
-}
-
-/// A `Retry-After` in seconds, at most a year: a larger number is the
-/// indexer's mistake, not a wait.
-fn retry_after_seconds(value: &str) -> Option<Duration> {
-    let seconds = value.trim().parse::<i64>().ok()?;
-    Duration::try_seconds(seconds.clamp(0, 366 * 24 * 3600))
 }
 
 fn transport_error(e: &reqwest::Error, url: &str) -> FetchError {

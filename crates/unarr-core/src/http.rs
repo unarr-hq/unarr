@@ -311,7 +311,12 @@ pub fn retry_after(
     headers: &reqwest::header::HeaderMap,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<chrono::Duration> {
-    let value = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim();
+    retry_after_value(headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?, now)
+}
+
+/// [`retry_after`] of the header's own text.
+pub fn retry_after_value(value: &str, now: chrono::DateTime<chrono::Utc>) -> Option<chrono::Duration> {
+    let value = value.trim();
     let wait = match value.parse::<i32>() {
         Ok(seconds) => chrono::Duration::seconds(seconds.into()),
         Err(_) => chrono::DateTime::parse_from_rfc2822(value).ok()?.to_utc() - now,

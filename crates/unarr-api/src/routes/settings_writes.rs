@@ -214,7 +214,7 @@ pub(crate) fn recycle_bin_failures(
     own_id: i64,
     startup_folder: &str,
 ) -> Vec<ValidationFailure> {
-    use unarr_core::mediafiles::{is_parent_path, path_equals};
+    use unarr_core::mediafiles::{is_parent_path, same_path};
     let failure = |code: &str, message: String, extra: Vec<(&str, Value)>| {
         let mut f = rule("RecycleBin", code, &message, json!(bin));
         f.placeholders = vec![("path".to_string(), json!(bin))];
@@ -232,7 +232,7 @@ pub(crate) fn recycle_bin_failures(
             vec![("user", json!(user))],
         ));
     }
-    if root_folders.iter().any(|r| path_equals(r, bin)) {
+    if root_folders.iter().any(|r| same_path(r, bin)) {
         failures.push(failure(
             "RootFolderValidator",
             format!("Path '{bin}' is already configured as a root folder"),
@@ -273,7 +273,7 @@ pub(crate) fn recycle_bin_failures(
     // The originals leave out the series whose id is the resource's own.
     if series
         .iter()
-        .any(|(id, path)| *id != own_id && path.starts_with('/') && path_equals(path, bin))
+        .any(|(id, path)| *id != own_id && path.starts_with('/') && same_path(path, bin))
     {
         failures.push(failure(
             "SeriesPathValidator",
@@ -3438,6 +3438,7 @@ mod tests {
         assert!(codes(&at("bin")).is_empty());
         // The root folder itself, and what holds it.
         assert_eq!(codes(&at("tv")), ["RootFolderValidator"]);
+        assert_eq!(codes(&at("bin/../tv")), ["RootFolderValidator"]);
         let above = recycle_bin_failures(
             unarr_core::Personality::Sonarr,
             &base.to_string_lossy(),
@@ -3481,6 +3482,7 @@ mod tests {
         // A series' folder; the series whose id is the resource's own is
         // left out, as the originals leave it out.
         assert_eq!(codes(&at("tv/Show")), ["SeriesPathValidator"]);
+        assert_eq!(codes(&at("bin/../tv/Show")), ["SeriesPathValidator"]);
         assert!(!codes(&at("tv/First")).contains(&"SeriesPathValidator".to_string()));
         // The program's folder and the system's.
         let own = recycle_bin_failures(

@@ -87,10 +87,15 @@ download() {
         tar -xzf "$tarball" -C "$CACHE" Lidarr/UI
         return
     fi
-    if [ ! -x "$CACHE/Lidarr/Lidarr" ]; then
+    # The stamp says which version was extracted: after a new pin the binary
+    # in the cache is another one's.
+    local stamp="$CACHE/Lidarr/.unarr-version"
+    if [ ! -x "$CACHE/Lidarr/Lidarr" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$LIDARR_VERSION" ]; then
         fetch_tarball "$tarball"
         log "extracting"
+        rm -rf "$CACHE/Lidarr"
         tar -xzf "$tarball" -C "$CACHE"
+        echo "$LIDARR_VERSION" >"$stamp"
     fi
 }
 

@@ -365,8 +365,8 @@ impl Service {
         };
         if let Some(cookies) = cookies {
             request.set_cookies(&cookies);
-            request.cookie_scope = Some(site_host(engine));
         }
+        request.site = site_hosts(engine, Some(&request.url));
         request.suppress_http_error = true;
         if let Some(t) = indexer.query_timeout.filter(|t| *t > 0) {
             request.timeout = Some(StdDuration::from_secs(t.clamp(2, 600) as u64));
@@ -475,6 +475,7 @@ impl Service {
         let new_request = |method: Method, url: String| {
             let mut r = Request::new(method, url);
             r.encoding = engine.encoding;
+            r.site = site_hosts(engine, Some(&r.url));
             for (k, v) in &headers {
                 r.set_header(k, Some(v));
             }
@@ -626,8 +627,10 @@ impl Service {
             .apply(login.path.as_deref().unwrap_or(""), Some(&vars), None)
             .map_err(engine_error)?;
         let url = engine.resolve(&path, None).map_err(engine_error)?;
+        let hosts = site_hosts(engine, Some(&url));
         let mut r = Request::new(Method::Get, url.clone());
         r.encoding = engine.encoding;
+        r.site = hosts.clone();
         r.allow_auto_redirect = engine.def.followredirect;
         if let Some(c) = &login.cookies {
             let joined: Vec<String> = c.iter().map(|c| c.clone().unwrap_or_default()).collect();
@@ -660,11 +663,13 @@ impl Service {
                     let image_url = engine.resolve(&src, Some(&url)).map_err(engine_error)?;
                     let mut r = Request::new(Method::Get, image_url);
                     r.encoding = engine.encoding;
+                    r.site = hosts;
                     r.set_cookies(&cookies);
                     for (k, v) in &headers {
                         r.set_header(k, Some(v));
                     }
                     r.set_header("Referer", Some(&url));
+                    r.keep_to_site();
                     let image = self.execute_proxied(r, &ctx).await?;
                     if !image.cookies.is_empty() {
                         cookies = image.cookies.clone();
@@ -696,6 +701,7 @@ impl Service {
     ) -> Result<Vec<(String, String)>, FetchError> {
         let ctx = Self::context(indexer, Self::rate_of(engine));
         let login_url = engine.resolve(path, None).map_err(engine_error)?;
+        let hosts = site_hosts(engine, Some(&login_url));
         let (landing, mut cookies, _) = self.landing(engine, indexer, true).await?;
         // The landing page's form, read under the request's timeout.
         let plan = {
@@ -721,6 +727,7 @@ impl Service {
                 .map_err(engine_error)?;
             let mut r = Request::new(Method::Get, url);
             r.encoding = engine.encoding;
+            r.site = hosts.clone();
             r.set_cookies(&cookies);
             for (k, v) in headers {
                 r.set_header(k, Some(v));
@@ -743,6 +750,7 @@ impl Service {
         let mut r = Request::new(Method::Post, submit_url);
         r.encoding = engine.encoding;
         r.allow_auto_redirect = true;
+        r.site = hosts;
         r.set_cookies(&cookies);
         for (k, v) in headers {
             r.set_header(k, Some(v));
@@ -813,7 +821,7 @@ impl Service {
             let mut r = Request::new(method, url);
             r.encoding = engine.encoding;
             r.set_cookies(&cookies);
-            r.cookie_scope = Some(site_host(engine));
+            r.site = site_hosts(engine, None);
             for (k, v) in &headers {
                 r.set_header(k, Some(v));
             }
@@ -967,7 +975,7 @@ impl Service {
             r.set_form(&pairs);
         }
         r.set_cookies(cookies);
-        r.cookie_scope = Some(site_host(engine));
+        r.site = site_hosts(engine, None);
         let headers = engine
             .custom_headers(
                 engine
@@ -1045,7 +1053,7 @@ impl Service {
             if next.starts_with("magnet:") {
                 return Ok((next.into_bytes(), 0));
             }
-            request.url = next.clone();
+            request.redirect_to(next.clone());
             chain.push(next);
             if chain.len() > 5 {
                 return Err((DownloadError::Failed("Download failed".into()), None));
@@ -1280,12 +1288,13 @@ impl Service {
     }
 }
 
-/// The host of the definition's site, the scope of the cookies it keeps.
-fn site_host(engine: &Engine) -> String {
-    reqwest::Url::parse(&engine.site_link())
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_string))
-        .unwrap_or_default()
+/// The hosts of the definition's site, where its cookies and credentials
+/// stay: the link set, the definition's others, and that of `own`, an
+/// address the definition itself names (an API's, a forum's login).
+fn site_hosts(engine: &Engine, own: Option<&str>) -> Vec<String> {
+    let link = engine.site_link();
+    let links = engine.def.links.iter().flatten().map(String::as_str);
+    http::hosts_of(std::iter::once(link.as_str()).chain(links).chain(own))
 }
 
 #[cfg(test)]
@@ -1425,6 +1434,85 @@ mod tests {
             None,
             "the cookies are forgotten"
         );
+    }
+
+    /// A login answered with a redirect that asks for the form again (307)
+    /// sends it to the definition's own hosts only.
+    #[tokio::test]
+    async fn a_login_form_is_sent_to_the_definitions_hosts_only() {
+        use axum::http::{header, HeaderMap, StatusCode};
+        use axum::response::IntoResponse;
+        for (method, mirror, sent) in [
+            ("post", false, false),
+            ("form", false, false),
+            ("post", true, true),
+            ("form", true, true),
+        ] {
+            let away: Arc<std::sync::Mutex<Vec<(String, bool)>>> = Arc::default();
+            let seen = away.clone();
+            let app = axum::Router::new().fallback(
+                move |m: axum::http::Method, headers: HeaderMap, body: String| async move {
+                    let host = headers[header::HOST].to_str().unwrap().to_string();
+                    if let Some(port) = host.strip_prefix("127.0.0.1:") {
+                        if m == axum::http::Method::GET {
+                            return (
+                                [
+                                    (header::CONTENT_TYPE, "text/html"),
+                                    (header::SET_COOKIE, "session=s; path=/"),
+                                ],
+                                "<form action=\"/login\"><input name=\"token\" value=\"t\"></form>",
+                            )
+                                .into_response();
+                        }
+                        let to = format!("http://localhost:{port}/login");
+                        return (StatusCode::TEMPORARY_REDIRECT, [(header::LOCATION, to)]).into_response();
+                    }
+                    seen.lock()
+                        .unwrap()
+                        .push((body, headers.contains_key(header::AUTHORIZATION)));
+                    "welcome".into_response()
+                },
+            );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let other = if mirror { "localhost" } else { "other.example" };
+            let yml = format!(
+                "id: gated\nname: Gated\nlinks: [\"http://127.0.0.1:{port}/\", \"http://{other}:{port}/\"]\n\
+                 caps:\n  categories:\n    1: Movies\n  modes:\n    search: [q]\n\
+                 login:\n  path: login\n  method: {method}\n  inputs:\n    password: s3cr3t\n\
+                 search:\n  headers:\n    Authorization: [Bearer k]\n  paths:\n    - path: browse\n  \
+                 rows:\n    selector: tr\n  fields:\n    title:\n      selector: a\n"
+            );
+            let engine = Engine::new(
+                Arc::new(Definition::parse("gated", &yml).unwrap()),
+                Default::default(),
+                crate::prowlarr::cardigann::dates_now(),
+            );
+            let provider = crate::model::Provider {
+                kind: crate::model::ProviderKind::Indexer,
+                id: 9,
+                name: "Gated".into(),
+                implementation: "Cardigann".into(),
+                config_contract: "CardigannSettings".into(),
+                settings: serde_json::json!({"definitionFile": "gated", "extraFieldData": {}}),
+                tags: Vec::new(),
+                attributes: serde_json::json!({"enable": true}),
+            };
+            let indexer = NabIndexer::from_provider(&provider).unwrap();
+            let db = crate::Db::open_in_memory_for(crate::Personality::Prowlarr).unwrap();
+            let http = crate::http::Clients::new(crate::Personality::Prowlarr);
+            let service = Service::new(db, http.client, http.no_redirect);
+            service.set_rate_limit(StdDuration::ZERO);
+            service
+                .cardigann_login(&engine, &indexer, Utc::now())
+                .await
+                .unwrap();
+            let away = away.lock().unwrap().clone();
+            assert_eq!(away.len(), 1, "{method} {mirror}");
+            assert_eq!(away[0].0.contains("password=s3cr3t"), sent, "{method} {mirror}");
+            assert_eq!(away[0].1, sent, "{method} {mirror}");
+        }
     }
 
     /// A download's page is read in a bounded step: past the limits it

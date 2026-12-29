@@ -84,10 +84,15 @@ download() {
         tar -xzf "$tarball" -C "$CACHE" Radarr/UI
         return
     fi
-    if [ ! -x "$CACHE/Radarr/Radarr" ]; then
+    # The stamp says which version was extracted: after a new pin the binary
+    # in the cache is another one's.
+    local stamp="$CACHE/Radarr/.unarr-version"
+    if [ ! -x "$CACHE/Radarr/Radarr" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$RADARR_VERSION" ]; then
         fetch_tarball "$tarball"
         log "extracting"
+        rm -rf "$CACHE/Radarr"
         tar -xzf "$tarball" -C "$CACHE"
+        echo "$RADARR_VERSION" >"$stamp"
     fi
 }
 

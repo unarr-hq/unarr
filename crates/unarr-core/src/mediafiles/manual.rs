@@ -5,7 +5,6 @@
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 
 use super::aggregate;
 use super::approve;
@@ -757,12 +756,13 @@ pub fn execute(
         let decision = ImportDecision::new(local, Vec::new());
         match tracked {
             None => {
-                let result = approve::import(db, env, vec![decision], !existing_file, None, mode, now);
+                let result = approve::import(db, env, vec![decision], !existing_file, None, None, mode, now);
                 outcome.events.extend(result.events);
                 imported.extend(result.results);
             }
             Some(t) => {
-                let result = approve::import(db, env, vec![decision], true, Some(&t.item), mode, now);
+                let folder = t.item.output_path.as_deref();
+                let result = approve::import(db, env, vec![decision], true, Some(&t.item), folder, mode, now);
                 outcome.events.extend(result.events);
                 if let Some(r) = result.results.into_iter().next() {
                     tracked_at.push(imported.len());
@@ -906,11 +906,6 @@ fn untracked_downloads_completed(
             )))
         })
         .collect()
-}
-
-/// A connection-level helper for the API: the series a manual import names.
-pub fn series_exists(conn: &Connection, id: i64) -> anyhow::Result<bool> {
-    Ok(store::series::get(conn, id)?.is_some())
 }
 
 #[cfg(test)]

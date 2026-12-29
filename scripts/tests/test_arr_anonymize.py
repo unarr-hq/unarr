@@ -1,17 +1,21 @@
-"""Tests of scripts/arr-anonymize.py on Prowlarr's tables: the allowlist of
-decision 3 (docs/phase-5-prowlarr.md) keeps what is known to be harmless,
-replaces every other string, and the final scan finds what it missed. An
-in-memory database with made-up values; no network, no definitions folder.
+"""Tests of scripts/arr-anonymize.py: the allowlists of each application and
+of config.xml keep what is known to be harmless, replace every other string,
+and the final scan finds what they missed. In-memory databases with made-up
+values; no network, no definitions folder.
 Run with `make test-scripts` (part of `make check`)."""
 
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import sqlite3
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 
@@ -384,6 +388,130 @@ class LidarrAllowlist(unittest.TestCase):
                 anonymize.LidarrAnonymizer(con).run()
             self.assertIn(refused, str(refusal.exception))
             con.close()
+
+
+
+class ArrAllowlist(unittest.TestCase):
+    """Sonarr's and Radarr's providers and settings, by the same rule."""
+
+    MADE_UP = ["proxy.home.example", "proxy-user-made-up", "proxy-pass-made-up", "*.home.example",
+               "uid=1234; pass=made-up-cookie", "&passkey=made-up-passkey", "X-Made-Up-Header", "made-up-header-value",
+               "made-up-new-setting", "seedbox.home.example", "My own indexer"]
+
+    def scrubbed(self, app: str):
+        con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
+        con.executescript(SCHEMA)
+        con.executemany("INSERT INTO Config (Key, Value) VALUES (?, ?)", [
+            ("proxyhostname", "proxy.home.example"), ("proxyusername", "proxy-user-made-up"),
+            ("proxypassword", "proxy-pass-made-up"), ("proxybypassfilter", "*.home.example"),
+            ("proxytype", "http"), ("proxyport", "8080"), ("enablecompleteddownloadhandling", "True"),
+            ("shortdateformat", "MMM D YYYY"), ("anewstring", "made-up-new-setting"),
+        ])
+        for table, name, impl, settings in (
+            ("Indexers", "My own indexer", "TorrentRssIndexer",
+             {"baseUrl": "https://seedbox.home.example/rss", "cookie": "uid=1234; pass=made-up-cookie", "minimumSeeders": 1}),
+            ("Indexers", "Newznab", "Newznab",
+             {"baseUrl": "https://seedbox.home.example", "apiPath": "/api", "categories": [5030, 5040],
+              "additionalParameters": "&passkey=made-up-passkey"}),
+            ("DownloadClients", "qBittorrent", "QBittorrent",
+             {"host": "seedbox.home.example", "port": 8080, "tvCategory": "tv-sonarr", "movieCategory": "radarr"}),
+            ("Notifications", "Webhook", "Webhook",
+             {"url": "https://seedbox.home.example/hook", "method": 1,
+              "headers": [{"key": "X-Made-Up-Header", "value": "made-up-header-value"}]}),
+        ):
+            con.execute(f"INSERT INTO {table} (Name, Implementation, Settings, ConfigContract) VALUES (?, ?, ?, ?)",
+                        (name, impl, json.dumps(settings), impl + "Settings"))
+        anon = anonymize.Anonymizer(con, False, anonymize.APPS[app])
+        anon.run()
+        return con, anon
+
+    def test_only_reviewed_strings_are_kept(self):
+        for app in ("sonarr", "radarr"):
+            with self.subTest(app=app):
+                con, anon = self.scrubbed(app)
+                dump = "\n".join(con.iterdump())
+                for value in self.MADE_UP:
+                    self.assertNotIn(value, dump)
+                self.assertEqual(anon.verify({}), [])
+                config = dict(con.execute("SELECT Key, Value FROM Config"))
+                self.assertEqual((config["proxytype"], config["proxyport"], config["shortdateformat"],
+                                  config["enablecompleteddownloadhandling"]), ("http", "8080", "MMM D YYYY", "True"))
+                self.assertEqual((config["proxypassword"], config["anewstring"]), ("redacted", "redacted"))
+                newznab, client = (json.loads(con.execute(
+                    f"SELECT Settings FROM {table} WHERE Implementation = ?", (impl,)).fetchone()[0])
+                    for table, impl in (("Indexers", "Newznab"), ("DownloadClients", "QBittorrent")))
+                self.assertEqual((newznab["apiPath"], newznab["categories"]), ("/api", [5030, 5040]))
+                self.assertEqual((client["host"], client["port"], client["tvCategory"], client["movieCategory"]),
+                                 ("qbittorrent.invalid", 8080, "tv-sonarr", "radarr"))
+
+    def test_what_was_replaced_is_looked_for(self):
+        con, anon = self.scrubbed("sonarr")
+        for value in ("uid=1234; pass=made-up-cookie", "&passkey=made-up-passkey", "made-up-header-value", "proxy-pass-made-up"):
+            con.execute("UPDATE Commands SET Name = NULL")
+            con.execute("INSERT INTO Commands (Name) VALUES (?)", (value,))
+            self.assertIn(value, [leak[0] for leak in anon.verify({})])
+
+    def test_settings_that_are_not_json_are_refused(self):
+        con, _ = self.scrubbed("sonarr")
+        con.execute("UPDATE Indexers SET Settings = 'not json' WHERE Id = 1")
+        with self.assertRaises(SystemExit) as refusal:
+            anonymize.Anonymizer(con, False).run()
+        self.assertIn("Indexers 1", str(refusal.exception))
+
+
+class ConfigXml(unittest.TestCase):
+    KEY = "0123456789abcdef0123456789abcdef"
+
+    def test_the_committed_files_do_not_change(self):
+        files = sorted((SCRIPTS.parent / "tests/fixtures").glob("*/config.xml"))
+        self.assertEqual(len(files), 4)
+        for file in files:
+            text = file.read_text(encoding="utf-8")
+            self.assertEqual(anonymize.anonymize_config_xml(text, self.KEY, None)[0], text, file)
+
+    def test_what_is_the_users_goes(self):
+        gone = {"ApiKey": "f" * 32, "SslCertPath": "/config/my.pfx", "SslCertPassword": "made&amp;up", "BindAddress": "192.0.2.7",
+                "AllowedHosts": "nas.home.example", "PostgresPassword": "made-up", "OidcClientSecret": "made-up-secret",
+                "SyslogServer": "log.home.example"}
+        text = "<Config><Port>8989</Port>" + "".join(f"<{t}>{v}</{t}>" for t, v in gone.items()) + "</Config>"
+        xml, found = anonymize.anonymize_config_xml(text, self.KEY, "Mine & yours")
+        self.assertEqual(set(found), set(gone))
+        self.assertEqual(found["SslCertPassword"], "made&up")
+        for value in gone.values():
+            self.assertNotIn(value, xml)
+        self.assertNotIn("Postgres", xml)
+        self.assertIn("<Port>8989</Port>", xml)
+
+    def test_an_unknown_element_is_refused_without_its_value(self):
+        with self.assertRaises(SystemExit) as refusal:
+            anonymize.anonymize_config_xml("<Config><NewThing>made-up-secret</NewThing></Config>", self.KEY, None)
+        self.assertIn("NewThing", str(refusal.exception))
+        self.assertNotIn("made-up-secret", str(refusal.exception))
+        xml, _ = anonymize.anonymize_config_xml("<Config><NewThing></NewThing></Config>", self.KEY, None)
+        self.assertIn("<NewThing></NewThing>", xml)
+
+    def test_the_written_file_is_scanned_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, out = Path(tmp, "in"), Path(tmp, "out")
+            source.mkdir()
+            con = sqlite3.connect(source / "sonarr.db")
+            con.executescript(SCHEMA)
+            con.execute("INSERT INTO Config (Key, Value) VALUES ('proxypassword', 'proxy-pass-made-up')")
+            con.commit()
+            con.close()
+            for instance, refused in (("proxy-pass-made-up", True), ("Sonarr", False)):
+                (source / "config.xml").write_text(f"<Config><InstanceName>{instance}</InstanceName></Config>")
+                stderr = io.StringIO()
+                argv = ["arr-anonymize.py", "--from", str(source), "--out", str(out)]
+                with mock.patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()), redirect_stderr(stderr):
+                    if refused:
+                        with self.assertRaises(SystemExit):
+                            anonymize.main()
+                        self.assertIn("at config.xml", stderr.getvalue())
+                    else:
+                        anonymize.main()
+                self.assertEqual((out / "config.xml").exists(), not refused)
 
 
 if __name__ == "__main__":

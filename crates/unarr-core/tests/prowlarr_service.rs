@@ -54,7 +54,8 @@ const FEED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 struct Site {
     caps_fail: AtomicBool,
     feed_fail: AtomicBool,
-    feed_limited: AtomicBool,
+    /// The `Retry-After` of a 429, the feed's answer when set.
+    feed_limited: std::sync::Mutex<Option<String>>,
     feeds: AtomicUsize,
 }
 
@@ -70,9 +71,9 @@ async fn api(
         return xml(CAPS);
     }
     site.feeds.fetch_add(1, Ordering::SeqCst);
-    if site.feed_limited.load(Ordering::SeqCst) {
+    if let Some(wait) = site.feed_limited.lock().unwrap().as_ref() {
         let mut headers = HeaderMap::new();
-        headers.insert(header::RETRY_AFTER, "999999999999999".parse().unwrap());
+        headers.insert(header::RETRY_AFTER, wait.parse().unwrap());
         return (StatusCode::TOO_MANY_REQUESTS, headers).into_response();
     }
     if site.feed_fail.load(Ordering::SeqCst) {
@@ -266,15 +267,28 @@ async fn ages_past_what_a_date_holds_do_not_panic() {
 }
 
 #[tokio::test]
-async fn a_retry_after_past_any_date_is_a_long_back_off_not_a_panic() {
+async fn a_retry_after_is_seconds_or_a_date_and_past_any_date_an_hour() {
     let (service, db, site, base) = setup().await;
     let indexer = NabIndexer::from_provider(&provider(1, "Newznab", &base, json!({}))).unwrap();
-    site.feed_limited.store(true, Ordering::SeqCst);
-    let now = Utc::now();
-    let fetched = service.fetch(&indexer, &criteria(), now).await.unwrap();
-    assert!(fetched.releases.is_empty());
-    let s = status(&db, 1).await;
-    assert!(s.disabled_till.is_some_and(|t| t > now + Duration::hours(1)));
+    // The database keeps no more than this compares.
+    let now = chrono::SubsecRound::trunc_subsecs(Utc::now(), 0);
+    let in_two_hours = (now + Duration::hours(2))
+        .format("%a, %d %b %Y %H:%M:%S GMT")
+        .to_string();
+    // The first step that covers the wait: an hour, then three.
+    for (wait, hours) in [("999999999999999", 1), ("7200", 3), (in_two_hours.as_str(), 3)] {
+        db.call(|c| store::provider_status::delete_provider_status(c, ProviderKind::Indexer, 1))
+            .await
+            .unwrap();
+        *site.feed_limited.lock().unwrap() = Some(wait.to_string());
+        let fetched = service.fetch(&indexer, &criteria(), now).await.unwrap();
+        assert!(fetched.releases.is_empty());
+        assert_eq!(
+            status(&db, 1).await.disabled_till,
+            Some(now + Duration::hours(hours)),
+            "{wait}"
+        );
+    }
 }
 
 #[tokio::test]

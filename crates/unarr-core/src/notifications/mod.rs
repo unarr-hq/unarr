@@ -42,7 +42,6 @@ use crate::mediafiles::local::{DeleteReason, DeletedEpisodeFile, GrabbedRelease}
 use crate::mediafiles::ImportEvent;
 use crate::model::{Episode, EpisodeFile, Provider, ProviderKind, QualityModel, Series, SeriesType, Tag};
 use crate::store;
-use crate::store::provider_status::ProviderStatus;
 use crate::validation::ValidationFailure;
 use media_browser::UpdateType;
 
@@ -432,44 +431,21 @@ pub(crate) struct Statuses {
 }
 
 impl Statuses {
-    async fn status(&self, id: i64) -> Option<ProviderStatus> {
-        self.db
-            .call(move |conn| store::provider_status::provider_status(conn, KIND, id))
-            .await
-            .ok()
-    }
-
-    async fn store_status(&self, id: i64, status: ProviderStatus) {
-        if let Err(e) = self
-            .db
-            .call(move |conn| store::provider_status::upsert_provider_status(conn, KIND, id, &status))
-            .await
-        {
-            tracing::error!(notification = id, error = %e, "failed to store the notification status");
-        }
-    }
-
     async fn record_success(&self, id: i64) {
-        if id <= 0 {
-            return;
-        }
-        let Some(mut s) = self.status(id).await else {
-            return;
-        };
-        if status::record_success(&mut s) {
-            self.store_status(id, s).await;
+        if id > 0 {
+            status::update(&self.db, KIND, id, status::record_success).await;
         }
     }
 
     async fn record_failure(&self, id: i64, now: DateTime<Utc>) {
-        if id <= 0 {
-            return;
+        if id > 0 {
+            let policy = policy(self.started_at);
+            status::update(&self.db, KIND, id, move |s| {
+                status::record_failure_with(s, now, Duration::zero(), true, &policy);
+                true
+            })
+            .await;
         }
-        let Some(mut s) = self.status(id).await else {
-            return;
-        };
-        status::record_failure_with(&mut s, now, Duration::zero(), true, &policy(self.started_at));
-        self.store_status(id, s).await;
     }
 
     async fn deliver_to(

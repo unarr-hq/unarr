@@ -271,6 +271,7 @@ pub fn scan(env: &DecisionEnv, options: &ScanOptions) -> anyhow::Result<(Vec<Mus
         decisions.clone(),
         false,
         None,
+        None,
         crate::mediafiles::local::ImportMode::Auto,
     );
     events.extend(ev);

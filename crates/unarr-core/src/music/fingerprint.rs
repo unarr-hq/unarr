@@ -136,7 +136,7 @@ impl Fpcalc {
             .stderr(Stdio::piped())
             .spawn()
             .ok()?;
-        let version = match probe_output(child, "fpcalc", None) {
+        let version = match probe_output(child, "fpcalc", Instant::now() + FPCALC_TIMEOUT) {
             Ok(Some(output)) if output.status.success() => {
                 parse_version(&String::from_utf8_lossy(&output.stdout))
             }
@@ -189,7 +189,7 @@ impl Fpcalc {
             .stderr(Stdio::piped())
             .spawn()
             .ok()?;
-        let output = match probe_output(child, "fpcalc", Some(Instant::now() + FPCALC_TIMEOUT)) {
+        let output = match probe_output(child, "fpcalc", Instant::now() + FPCALC_TIMEOUT) {
             Ok(Some(output)) => output,
             Ok(None) => {
                 tracing::warn!("fpcalc timed out.");
