@@ -18,14 +18,14 @@ pub struct Munkres {
 
 impl Munkres {
     /// `new Munkres(costMatrix)`: the matrix padded square with zeros.
-    pub fn new(costs: &[Vec<f64>]) -> Munkres {
-        let nrow = costs.len();
-        let ncol = costs.first().map_or(0, Vec::len);
+    pub fn new(mut c: Vec<Vec<f64>>) -> Munkres {
+        let nrow = c.len();
+        let ncol = c.first().map_or(0, Vec::len);
         let n = nrow.max(ncol);
-        let mut c = vec![vec![0.0; n]; n];
-        for (r, row) in costs.iter().enumerate() {
-            c[r][..row.len()].copy_from_slice(row);
+        for row in &mut c {
+            row.resize(n, 0.0);
         }
+        c.resize_with(n, || vec![0.0; n]);
         Munkres {
             c,
             m: vec![vec![0; n]; n],
@@ -120,14 +120,11 @@ impl Munkres {
 
     /// The first uncovered zero, row by row.
     fn find_a_zero(&self) -> Option<(usize, usize)> {
-        for r in 0..self.n {
-            for c in 0..self.n {
-                if self.c[r][c] == 0.0 && !self.row_cover[r] && !self.col_cover[c] {
-                    return Some((r, c));
-                }
-            }
-        }
-        None
+        (0..self.n).filter(|r| !self.row_cover[*r]).find_map(|r| {
+            (0..self.n)
+                .find(|c| self.c[r][*c] == 0.0 && !self.col_cover[*c])
+                .map(|c| (r, c))
+        })
     }
 
     /// The last star of the row, as the original's loop leaves it.

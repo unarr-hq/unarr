@@ -10,12 +10,14 @@
 //! takes the slot freed last, which is what orders the fields the original
 //! writes ([`Fields`]).
 
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::Path;
 
 use chrono::{Datelike, NaiveDate};
 
-use super::{corrupt, AudioTag, TagError, TagResult};
+use super::{corrupt, AudioTag, Room, TagError, TagResult};
 
 /// Whether Unarr writes the tags of a file of this name.
 pub fn supports(path: &Path) -> bool {
@@ -61,23 +63,25 @@ fn invariant_upper(s: &str) -> String {
 #[derive(Debug, Clone, Default)]
 struct Fields {
     entries: Vec<Option<(String, Vec<String>)>>,
+    /// The slot of each key.
+    index: HashMap<String, usize>,
     /// The slots freed, the last freed on top.
     free: Vec<usize>,
 }
 
 impl Fields {
     fn find(&self, key: &str) -> Option<usize> {
-        self.entries
-            .iter()
-            .position(|e| e.as_ref().is_some_and(|(k, _)| k == key))
+        self.index.get(key).copied()
     }
 
     fn put(&mut self, key: String, values: Vec<String>) {
         if let Some(i) = self.find(&key) {
             self.entries[i] = Some((key, values));
         } else if let Some(i) = self.free.pop() {
+            self.index.insert(key.clone(), i);
             self.entries[i] = Some((key, values));
         } else {
+            self.index.insert(key.clone(), self.entries.len());
             self.entries.push(Some((key, values)));
         }
     }
@@ -91,7 +95,7 @@ impl Fields {
     /// `RemoveField`.
     fn remove(&mut self, key: &str) {
         let key = invariant_upper(key);
-        if let Some(i) = self.find(&key) {
+        if let Some(i) = self.index.remove(&key) {
             self.entries[i] = None;
             self.free.push(i);
         }
@@ -133,14 +137,7 @@ impl Fields {
             return n;
         }
         self.first(fallback)
-            .and_then(|t| {
-                let parts: Vec<&str> = t.split('/').collect();
-                if parts.len() > 1 {
-                    parts[1].parse::<u32>().ok()
-                } else {
-                    None
-                }
-            })
+            .and_then(|t| t.split('/').nth(1)?.parse::<u32>().ok())
             .unwrap_or(0)
     }
 }
@@ -155,29 +152,32 @@ struct XiphComment {
 impl XiphComment {
     /// `XiphComment.Parse`: a key seen again gets the value appended,
     /// blank or not; a new key goes through `SetField`.
-    fn parse(data: &[u8]) -> XiphComment {
+    fn parse(data: &[u8], room: &mut Room) -> TagResult<XiphComment> {
         let mut c = XiphComment::default();
         let le = |i: usize| -> Option<usize> {
-            data.get(i..i + 4)
+            data.get(i..)?
+                .get(..4)
                 .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
         };
-        let Some(vendor_len) = le(0) else { return c };
+        let Some(vendor_len) = le(0) else { return Ok(c) };
         c.vendor = data
-            .get(4..4 + vendor_len)
+            .get(4..)
+            .and_then(|d| d.get(..vendor_len))
             .map(|v| String::from_utf8_lossy(v).into_owned())
             .unwrap_or_default();
-        let mut pos = 4 + vendor_len;
-        let Some(count) = le(pos) else { return c };
+        let mut pos = vendor_len.saturating_add(4);
+        let Some(count) = le(pos) else { return Ok(c) };
         pos += 4;
         for _ in 0..count {
             let Some(len) = le(pos) else { break };
             pos += 4;
-            let Some(entry) = data.get(pos..pos + len) else {
+            let Some(entry) = data.get(pos..).and_then(|d| d.get(..len)) else {
                 break;
             };
             pos += len;
             let entry = String::from_utf8_lossy(entry);
             let Some(eq) = entry.find('=') else { continue };
+            room.values(1)?;
             let key = invariant_upper(&entry[..eq]);
             let value = &entry[eq + 1..];
             match c.fields.find(&key) {
@@ -189,12 +189,11 @@ impl XiphComment {
                 None => c.fields.set(&key, &[value]),
             }
         }
-        c
+        Ok(c)
     }
 
-    /// `XiphComment.Render(false)`.
-    fn render(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+    /// `XiphComment.Render(false)`, at the end of `out`.
+    fn render(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&(self.vendor.len() as u32).to_le_bytes());
         out.extend_from_slice(self.vendor.as_bytes());
         let entries: Vec<(&String, &String)> = self
@@ -212,7 +211,6 @@ impl XiphComment {
             out.push(b'=');
             out.extend_from_slice(v.as_bytes());
         }
-        out
     }
 
     /// The generic `Tag` setters `AudioTag.Write` calls, as `XiphComment`
@@ -283,7 +281,7 @@ fn day(d: Option<NaiveDate>) -> Option<String> {
 /// `TagLib.Picture` as `new Picture(path)` makes it, or as a FLAC
 /// `PICTURE` block holds it.
 #[derive(Debug, Clone)]
-pub(super) struct Picture {
+pub(super) struct Picture<'a> {
     pub(super) kind: u32,
     pub(super) mime: String,
     pub(super) description: String,
@@ -291,13 +289,14 @@ pub(super) struct Picture {
     height: u32,
     depth: u32,
     colors: u32,
-    pub(super) data: Vec<u8>,
+    pub(super) data: Cow<'a, [u8]>,
 }
 
-impl Picture {
+impl<'a> Picture<'a> {
     /// `new Picture(path)`: the front cover, named by the file, its type
     /// by its extension.
-    fn from_file(path: &Path) -> TagResult<Picture> {
+    fn from_file(path: &Path) -> TagResult<Picture<'static>> {
+        Room::default().bytes(std::fs::metadata(path)?.len())?;
         let data = std::fs::read(path)?;
         let name = path
             .file_name()
@@ -313,44 +312,32 @@ impl Picture {
             height: 0,
             depth: 0,
             colors: 0,
-            data,
+            data: data.into(),
         })
     }
 
     /// `Flac.Picture(ByteVector)`.
-    fn parse_flac(b: &[u8]) -> TagResult<Picture> {
-        let mut pos = 0usize;
-        let u32_at = |pos: &mut usize| -> TagResult<u32> {
-            let v = b
-                .get(*pos..*pos + 4)
-                .map(|x| u32::from_be_bytes([x[0], x[1], x[2], x[3]]));
-            *pos += 4;
-            v.ok_or_else(|| TagError::Corrupt("Invalid picture block".into()))
+    fn parse_flac(b: &'a [u8]) -> TagResult<Picture<'a>> {
+        let mut rest = b;
+        let mut take = |n: usize| -> TagResult<&'a [u8]> {
+            let (taken, left) = rest
+                .split_at_checked(n)
+                .ok_or_else(|| TagError::Corrupt("Invalid picture block".into()))?;
+            rest = left;
+            Ok(taken)
         };
-        let kind = u32_at(&mut pos)?;
-        let mime_len = u32_at(&mut pos)? as usize;
-        let mime: String = b
-            .get(pos..pos + mime_len)
-            .ok_or_else(|| TagError::Corrupt("Invalid picture block".into()))?
-            .iter()
-            .map(|&c| c as char)
-            .collect();
-        pos += mime_len;
-        let desc_len = u32_at(&mut pos)? as usize;
-        let description = b
-            .get(pos..pos + desc_len)
-            .map(|d| String::from_utf8_lossy(d).into_owned())
-            .ok_or_else(|| TagError::Corrupt("Invalid picture block".into()))?;
-        pos += desc_len;
-        let width = u32_at(&mut pos)?;
-        let height = u32_at(&mut pos)?;
-        let depth = u32_at(&mut pos)?;
-        let colors = u32_at(&mut pos)?;
-        let len = u32_at(&mut pos)? as usize;
-        let data = b
-            .get(pos..pos + len)
-            .ok_or_else(|| TagError::Corrupt("Invalid picture block".into()))?
-            .to_vec();
+        let number = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+        let kind = number(take(4)?);
+        let mime_len = number(take(4)?) as usize;
+        let mime: String = take(mime_len)?.iter().map(|&c| c as char).collect();
+        let desc_len = number(take(4)?) as usize;
+        let description = String::from_utf8_lossy(take(desc_len)?).into_owned();
+        let width = number(take(4)?);
+        let height = number(take(4)?);
+        let depth = number(take(4)?);
+        let colors = number(take(4)?);
+        let len = number(take(4)?) as usize;
+        let data = take(len)?.into();
         Ok(Picture {
             kind,
             mime,
@@ -363,9 +350,8 @@ impl Picture {
         })
     }
 
-    /// `Flac.Picture.Render`.
-    fn render_flac(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(32 + self.data.len());
+    /// `Flac.Picture.Render`, at the end of `out`.
+    fn render_flac(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.kind.to_be_bytes());
         let mime: Vec<u8> = self
             .mime
@@ -381,7 +367,6 @@ impl Picture {
         }
         out.extend_from_slice(&(self.data.len() as u32).to_be_bytes());
         out.extend_from_slice(&self.data);
-        out
     }
 }
 
@@ -412,10 +397,38 @@ const PADDING: u8 = 1;
 const VORBIS_COMMENT: u8 = 4;
 const PICTURE: u8 = 6;
 
+/// The metadata of a FLAC file as it is written, one block after the other.
+struct Metadata {
+    out: Vec<u8>,
+    /// Where the last block begins.
+    last: usize,
+}
+
+impl Metadata {
+    /// A block whose data `render` appends.
+    fn push(&mut self, kind: u8, render: impl FnOnce(&mut Vec<u8>)) -> TagResult<()> {
+        self.last = self.out.len();
+        self.out.extend_from_slice(&[kind, 0, 0, 0]);
+        let start = self.out.len();
+        render(&mut self.out);
+        let len = check_block(self.out.len() - start)?.to_be_bytes();
+        self.out[start - 3..start].copy_from_slice(&len[1..]);
+        Ok(())
+    }
+}
+
+/// The length of a FLAC block, which has 24 bits.
+fn check_block(len: usize) -> TagResult<u32> {
+    if len > 0xff_ffff {
+        return Err(TagError::Unsupported("a FLAC block over 16 MiB".into()));
+    }
+    Ok(len as u32)
+}
+
 /// `Flac.File.Save` after the setters: the stream header and the blocks
 /// TagLib does not handle kept, then the comment, the pictures and the
 /// padding left, or 4 KiB of it when the blocks outgrow their room.
-fn write_flac(path: &Path, tag: &AudioTag, picture: Option<Picture>, scrub: bool) -> TagResult<()> {
+fn write_flac(path: &Path, tag: &AudioTag, picture: Option<Picture<'_>>, scrub: bool) -> TagResult<()> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path)?;
     let file_len = file.metadata()?.len();
@@ -438,7 +451,9 @@ fn write_flac(path: &Path, tag: &AudioTag, picture: Option<Picture>, scrub: bool
     let start = 4u64;
     let mut pos = start;
     let mut blocks = Vec::new();
+    let mut room = Room::default();
     loop {
+        room.values(1)?;
         let mut h = [0u8; BLOCK_HEADER];
         file.seek(SeekFrom::Start(pos))?;
         if file.read_exact(&mut h).is_err() {
@@ -453,7 +468,7 @@ fn write_flac(path: &Path, tag: &AudioTag, picture: Option<Picture>, scrub: bool
         let data = if kind == PADDING {
             Vec::new()
         } else {
-            let mut data = vec![0u8; len as usize];
+            let mut data = vec![0u8; room.bytes(len)?];
             file.read_exact(&mut data)?;
             data
         };
@@ -487,7 +502,9 @@ fn write_flac(path: &Path, tag: &AudioTag, picture: Option<Picture>, scrub: bool
                 continue;
             }
             match b.kind {
-                VORBIS_COMMENT if comment.is_none() => comment = Some(XiphComment::parse(&b.data)),
+                VORBIS_COMMENT if comment.is_none() => {
+                    comment = Some(XiphComment::parse(&b.data, &mut room)?)
+                }
                 PICTURE => pictures.push(Picture::parse_flac(&b.data)?),
                 _ => {}
             }
@@ -499,50 +516,34 @@ fn write_flac(path: &Path, tag: &AudioTag, picture: Option<Picture>, scrub: bool
         pictures = vec![p];
     }
 
-    let mut new_blocks = vec![Block {
-        kind: STREAM_INFO,
-        data: blocks[0].data.clone(),
-    }];
-    for b in &blocks {
-        if !matches!(b.kind, STREAM_INFO | VORBIS_COMMENT | PICTURE | PADDING) {
-            new_blocks.push(Block {
-                kind: b.kind,
-                data: b.data.clone(),
-            });
-        }
+    let mut metadata = Metadata {
+        out: Vec::with_capacity(blocks.iter().map(|b| BLOCK_HEADER + b.data.len()).sum::<usize>() + 8192),
+        last: 0,
+    };
+    metadata.out.extend_from_slice(b"fLaC");
+    let kept = blocks[1..]
+        .iter()
+        .filter(|b| !matches!(b.kind, STREAM_INFO | VORBIS_COMMENT | PICTURE | PADDING));
+    for b in std::iter::once(&blocks[0]).chain(kept) {
+        metadata.push(b.kind, |out| out.extend_from_slice(&b.data))?;
     }
-    new_blocks.push(Block {
-        kind: VORBIS_COMMENT,
-        data: comment.render(),
-    });
+    metadata.push(VORBIS_COMMENT, |out| comment.render(out))?;
     for p in &pictures {
-        new_blocks.push(Block {
-            kind: PICTURE,
-            data: p.render_flac(),
-        });
+        metadata.push(PICTURE, |out| p.render_flac(out))?;
     }
-    let length: usize = new_blocks.iter().map(|b| BLOCK_HEADER + b.data.len()).sum();
-    let room = (end - start) as i64 - BLOCK_HEADER as i64 - length as i64;
-    let padding = if room < 0 { 4096 } else { room as usize };
+    // From the first block to the end of a padding of no size.
+    let length = metadata.out.len() as u64;
+    let padding = match end.checked_sub(length + BLOCK_HEADER as u64) {
+        Some(room) => usize::try_from(room).unwrap_or(usize::MAX),
+        None => 4096,
+    };
     if padding != 0 {
-        new_blocks.push(Block {
-            kind: PADDING,
-            data: vec![0; padding],
-        });
+        check_block(padding)?;
+        metadata.push(PADDING, |out| out.resize(out.len() + padding, 0))?;
     }
-    let mut metadata = b"fLaC".to_vec();
-    let count = new_blocks.len();
-    for (i, b) in new_blocks.iter().enumerate() {
-        let len = b.data.len() as u32;
-        if len > 0xff_ffff {
-            return Err(TagError::Unsupported("a FLAC block over 16 MiB".into()));
-        }
-        let flag = if i == count - 1 { 0x80 } else { 0 };
-        metadata.push(b.kind | flag);
-        metadata.extend_from_slice(&len.to_be_bytes()[1..]);
-        metadata.extend_from_slice(&b.data);
-    }
-    rewrite(path, &metadata, end, &[], 0)
+    let Metadata { mut out, last } = metadata;
+    out[last] |= 0x80;
+    rewrite(path, &out, end, &[], 0)
 }
 
 /// Whether the bytes after the stream end with an ID3v1 or APE tag.
@@ -688,5 +689,54 @@ mod tests {
             assert_eq!(std::fs::read(&path).unwrap(), bytes, "{why}: the file changed");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tags_over_the_limits_are_not_written() {
+        let dir = std::env::temp_dir().join(format!("unarr-write-limits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // An ID3v2 tag of 100 MiB, the file sparse.
+        let mp3 = dir.join("large.mp3");
+        std::fs::write(&mp3, [b'I', b'D', b'3', 4, 0, 0, 0x32, 0, 0, 0]).unwrap();
+        let len = 101 << 20;
+        std::fs::File::options()
+            .write(true)
+            .open(&mp3)
+            .unwrap()
+            .set_len(len)
+            .unwrap();
+        // 70,000 blocks of no size.
+        let flac = dir.join("blocks.flac");
+        let mut bytes = b"fLaC".to_vec();
+        bytes.extend([1, 0, 0, 0].repeat(70_000));
+        std::fs::write(&flac, &bytes).unwrap();
+        for path in [&mp3, &flac] {
+            let refused = write(path, &AudioTag::default(), None, false);
+            assert!(matches!(refused, Err(TagError::TooLarge(_))), "{refused:?}");
+        }
+        assert_eq!(std::fs::metadata(&mp3).unwrap().len(), len);
+        assert_eq!(std::fs::read(&flac).unwrap(), bytes);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A comment of many keys is read, set and written in their order.
+    #[test]
+    fn a_comment_of_many_keys_keeps_their_order() {
+        let mut data = 0u32.to_le_bytes().to_vec();
+        data.extend(60_000u32.to_le_bytes());
+        for i in 0..60_000 {
+            let entry = format!("K{i}=v");
+            data.extend((entry.len() as u32).to_le_bytes());
+            data.extend(entry.as_bytes());
+        }
+        let comment = XiphComment::parse(&data, &mut Room::default()).unwrap();
+        let mut out = Vec::new();
+        comment.render(&mut out);
+        assert!(out == data);
+        let mut small = Room {
+            values: 10,
+            ..Room::default()
+        };
+        assert!(XiphComment::parse(&data, &mut small).is_err());
     }
 }

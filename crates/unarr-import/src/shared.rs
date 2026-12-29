@@ -3,6 +3,8 @@
 //! profiles that carry no media notion, users, scheduled tasks and the
 //! key/value settings.
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, Transaction};
 use serde_json::json;
 use unarr_core::model::*;
@@ -211,6 +213,14 @@ impl SharedTables {
         }
         Ok(())
     }
+}
+
+/// The ids a table already has before the import writes to it: rows somebody
+/// made after a blank first start, which the import leaves as they are.
+pub(crate) fn ids(conn: &Connection, table: &str) -> anyhow::Result<HashSet<i64>> {
+    let mut stmt = conn.prepare(&format!("SELECT id FROM {table}"))?;
+    let ids = stmt.query_map([], |r| r.get(0))?;
+    Ok(ids.collect::<Result<_, _>>()?)
 }
 
 /// AUTOINCREMENT sequences of the provider tables, so ids created later

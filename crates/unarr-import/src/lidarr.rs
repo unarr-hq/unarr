@@ -26,7 +26,7 @@ use crate::legacy::{
     open_legacy, provider_row as provider, read_library, read_only_uri, read_statuses, read_table,
     skipped_tables, write_row, ImportReport,
 };
-use crate::shared::{provider_sequences, SharedTables};
+use crate::shared::{ids, provider_sequences, SharedTables};
 
 /// Oldest migration level accepted: 81, Lidarr 3.1's, the one the
 /// maintainer's NAS and the pin are at and the only one checked against a
@@ -598,19 +598,26 @@ pub fn import(legacy_db: &Path, db: &Db) -> anyhow::Result<ImportReport> {
         conn.execute("ATTACH DATABASE ?1 AS legacy", [&uri])
             .context("attaching the original's database")?;
         let copied = copy_all(conn, |tx| {
+            let kept_delays = ids(tx, "delay_profiles")?;
+            let kept_roots = ids(tx, "root_folders")?;
             shared.write(tx)?;
             for p in &quality_profiles {
                 write_row(tx, format_args!("QualityProfiles {}", p.id), |tx| {
                     store::catalog::insert_quality_profile(tx, p)
                 })?;
             }
-            for (id, name, items) in &delay_profile_extras {
+            for (id, name, items) in delay_profile_extras
+                .iter()
+                .filter(|e| !kept_delays.contains(&e.0))
+            {
                 tx.execute(
                     "UPDATE delay_profiles SET name = ?2, items = ?3 WHERE id = ?1",
                     rusqlite::params![id, name, items.to_string()],
                 )?;
             }
-            for (id, name, metadata, quality, monitor, new_items, tags) in &root_folder_extras {
+            for (id, name, metadata, quality, monitor, new_items, tags) in
+                root_folder_extras.iter().filter(|e| !kept_roots.contains(&e.0))
+            {
                 tx.execute(
                     "UPDATE root_folders SET name = ?2, default_metadata_profile_id = ?3,
                         default_quality_profile_id = ?4, default_monitor_option = ?5,
@@ -620,7 +627,7 @@ pub fn import(legacy_db: &Path, db: &Db) -> anyhow::Result<ImportReport> {
             }
             if let Some((rename, replace, colon, standard, multi, folder)) = naming.first() {
                 tx.execute(
-                    "INSERT INTO naming_config (id, rename_tracks, replace_illegal_characters,
+                    "INSERT OR REPLACE INTO naming_config (id, rename_tracks, replace_illegal_characters,
                         colon_replacement_format, standard_track_format, multi_disc_track_format,
                         artist_folder_format) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)",
                     rusqlite::params![rename, replace, colon, standard, multi, folder],
@@ -686,12 +693,30 @@ fn copy_all(
         }
         let names: Vec<&str> = columns.iter().map(|(name, _)| *name).collect();
         let reads: Vec<&str> = columns.iter().map(|(_, read)| read.as_str()).collect();
+        // Rows somebody made after a blank first start stay, as `write_row`
+        // has it for the other tables: the original's that clash are left out.
+        let taken: bool = tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM main.{ours})"), [], |r| {
+            r.get(0)
+        })?;
+        let insert = if taken { "INSERT OR IGNORE" } else { "INSERT" };
         let sql = format!(
-            "INSERT INTO main.{ours} ({}) SELECT {} FROM legacy.\"{table}\" ORDER BY \"Id\"",
+            "{insert} INTO main.{ours} ({}) SELECT {} FROM legacy.\"{table}\" ORDER BY \"Id\"",
             names.join(", "),
             reads.join(", ")
         );
         let n = tx.execute(&sql, []).with_context(|| format!("copying {table}"))?;
+        if taken {
+            let all: i64 = tx.query_row(&format!("SELECT count(*) FROM legacy.\"{table}\""), [], |r| {
+                r.get(0)
+            })?;
+            if (n as i64) < all {
+                tracing::warn!(
+                    table,
+                    rows = all - n as i64,
+                    "rows left out of the import: they clash with those already here"
+                );
+            }
+        }
         counts.push((table, n));
     }
     tx.commit()?;

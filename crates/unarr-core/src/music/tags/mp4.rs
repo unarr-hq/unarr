@@ -5,7 +5,8 @@
 
 use super::genres;
 use super::{
-    corrupt, ticks_from_seconds, try_parse_date, Codec, Extras, ReadFile, TagFields, TagResult, TagTypes,
+    corrupt, ticks_from_seconds, try_parse_date, Codec, Extras, ReadFile, Room, TagFields, TagResult,
+    TagTypes,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -16,72 +17,68 @@ struct BoxRef<'a> {
 }
 
 /// The boxes of `data`, one after the other.
-fn boxes(data: &[u8]) -> Vec<BoxRef<'_>> {
-    let mut out = Vec::new();
-    let mut p = 0usize;
-    while p + 8 <= data.len() {
-        let size32 = u32::from_be_bytes([data[p], data[p + 1], data[p + 2], data[p + 3]]) as usize;
-        let kind = [data[p + 4], data[p + 5], data[p + 6], data[p + 7]];
-        let (header, size) = match size32 {
-            0 => (8, data.len() - p),
+fn boxes(data: &[u8]) -> impl Iterator<Item = BoxRef<'_>> {
+    let mut rest = data;
+    std::iter::from_fn(move || {
+        let h = rest.get(..8)?;
+        let (header, size) = match u32::from_be_bytes([h[0], h[1], h[2], h[3]]) {
+            0 => (8, rest.len()),
             1 => {
-                let Some(b) = data.get(p + 8..p + 16) else { break };
+                let b = rest.get(8..16)?;
                 (16, u64::from_be_bytes(b.try_into().unwrap_or([0; 8])) as usize)
             }
-            n => (8, n),
+            n => (8, n as usize),
         };
-        if size < header || size > data.len() - p {
-            break;
-        }
-        out.push(BoxRef {
-            kind,
-            body: &data[p + header..p + size],
-        });
-        p += size;
-    }
-    out
+        let found = BoxRef {
+            kind: [h[4], h[5], h[6], h[7]],
+            body: rest.get(header..size)?,
+        };
+        rest = &rest[size..];
+        Some(found)
+    })
 }
 
 fn child<'a>(parent: &'a [u8], kind: &[u8; 4]) -> Option<BoxRef<'a>> {
-    boxes(parent).into_iter().find(|b| &b.kind == kind)
+    boxes(parent).find(|b| &b.kind == kind)
 }
 
 /// An `ilst` data box: its type flags and its payload.
 #[derive(Debug, Clone)]
-struct DataBox {
+struct DataBox<'a> {
     flags: u32,
-    data: Vec<u8>,
+    data: &'a [u8],
 }
 
-impl DataBox {
+impl DataBox<'_> {
     /// `AppleDataBox.Text`: UTF-8 when the flags say text.
     fn text(&self) -> Option<String> {
-        (self.flags == 1).then(|| String::from_utf8_lossy(&self.data).into_owned())
+        (self.flags == 1).then(|| String::from_utf8_lossy(self.data).into_owned())
     }
 }
 
 #[derive(Debug, Clone)]
-struct Item {
+struct Item<'a> {
     kind: [u8; 4],
     mean: Option<String>,
     name: Option<String>,
-    data: Vec<DataBox>,
+    data: Vec<DataBox<'a>>,
 }
 
 /// `AppleTag`.
 #[derive(Debug, Clone, Default)]
-pub struct AppleTag {
-    items: Vec<Item>,
+struct AppleTag<'a> {
+    items: Vec<Item<'a>>,
 }
 
 fn full_box_text(body: &[u8]) -> String {
     String::from_utf8_lossy(body.get(4..).unwrap_or_default()).into_owned()
 }
 
-impl AppleTag {
-    fn parse(ilst: &[u8]) -> AppleTag {
+impl<'d> AppleTag<'d> {
+    fn parse(ilst: &'d [u8], room: &mut Room) -> TagResult<AppleTag<'d>> {
         let mut tag = AppleTag::default();
         for b in boxes(ilst) {
+            room.values(1)?;
             let mut item = Item {
                 kind: b.kind,
                 mean: None,
@@ -90,21 +87,35 @@ impl AppleTag {
             };
             for c in boxes(b.body) {
                 match &c.kind {
-                    b"data" if c.body.len() >= 8 => item.data.push(DataBox {
-                        flags: u32::from_be_bytes([0, c.body[1], c.body[2], c.body[3]]),
-                        data: c.body[8..].to_vec(),
-                    }),
-                    b"mean" => item.mean = Some(full_box_text(c.body)),
-                    b"name" => item.name = Some(full_box_text(c.body)),
+                    b"data" if c.body.len() >= 8 => {
+                        let data = DataBox {
+                            flags: u32::from_be_bytes([0, c.body[1], c.body[2], c.body[3]]),
+                            data: &c.body[8..],
+                        };
+                        room.values(1)?;
+                        if data.flags == 1 {
+                            room.text(data.data, 1, b";")?;
+                        }
+                        item.data.push(data);
+                    }
+                    b"mean" | b"name" => {
+                        room.text(c.body, 1, b"")?;
+                        let text = Some(full_box_text(c.body));
+                        if &c.kind == b"mean" {
+                            item.mean = text;
+                        } else {
+                            item.name = text;
+                        }
+                    }
                     _ => {}
                 }
             }
             tag.items.push(item);
         }
-        tag
+        Ok(tag)
     }
 
-    fn data_boxes<'a>(&'a self, kind: &'a [u8; 4]) -> impl Iterator<Item = &'a DataBox> + 'a {
+    fn data_boxes<'a>(&'a self, kind: &'a [u8; 4]) -> impl Iterator<Item = &'a DataBox<'d>> + 'a {
         self.items
             .iter()
             .filter(move |i| &i.kind == kind)
@@ -119,7 +130,7 @@ impl AppleTag {
             .collect()
     }
 
-    fn dash_boxes(&self, mean: &str, name: &str) -> Option<Vec<&DataBox>> {
+    fn dash_boxes(&self, mean: &str, name: &str) -> Option<Vec<&DataBox<'d>>> {
         let item = self.items.iter().find(|i| {
             &i.kind == b"----" && i.mean.as_deref() == Some(mean) && i.name.as_deref() == Some(name)
         })?;
@@ -289,10 +300,11 @@ fn esds_bitrate(esds: &[u8]) -> Option<u32> {
 
 /// The `moov` box, found by its header among the top-level boxes, read
 /// whole: the media data is never read.
-fn read_moov(src: &mut super::source::Source) -> TagResult<Option<Vec<u8>>> {
+fn read_moov(src: &mut super::source::Source, room: &mut Room) -> TagResult<Option<Vec<u8>>> {
     let len = src.len();
     let mut p = 0u64;
     while len - p >= 8 {
+        room.values(1)?;
         let h = src.read(p, 16)?;
         let size32 = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64;
         let (header, size) = match size32 {
@@ -305,11 +317,7 @@ fn read_moov(src: &mut super::source::Source) -> TagResult<Option<Vec<u8>>> {
             return Ok(None);
         }
         if &h[4..8] == b"moov" {
-            // Read whole into memory: a moov past what a usize holds is no tag.
-            let Ok(body) = usize::try_from(size - header) else {
-                return Ok(None);
-            };
-            return Ok(Some(src.read(p + header, body)?));
+            return Ok(Some(src.read(p + header, room.bytes(size - header)?)?));
         }
         p += size;
     }
@@ -317,7 +325,8 @@ fn read_moov(src: &mut super::source::Source) -> TagResult<Option<Vec<u8>>> {
 }
 
 pub fn read(src: &mut super::source::Source) -> TagResult<ReadFile> {
-    let Some(moov_body) = read_moov(src)? else {
+    let mut room = Room::default();
+    let Some(moov_body) = read_moov(src, &mut room)? else {
         return corrupt("mvhd box not found.");
     };
     let moov = BoxRef {
@@ -331,7 +340,7 @@ pub fn read(src: &mut super::source::Source) -> TagResult<ReadFile> {
     let tag = match ilst {
         Some(i) => {
             on_disk.insert(TagTypes::APPLE);
-            AppleTag::parse(i.body)
+            AppleTag::parse(i.body, &mut room)?
         }
         None => AppleTag::default(),
     };
@@ -358,7 +367,7 @@ pub fn read(src: &mut super::source::Source) -> TagResult<ReadFile> {
         0
     };
     let mut codec = None;
-    for trak in boxes(moov.body).into_iter().filter(|b| &b.kind == b"trak") {
+    for trak in boxes(moov.body).filter(|b| &b.kind == b"trak") {
         let Some(mdia) = child(trak.body, b"mdia") else {
             continue;
         };
@@ -372,7 +381,7 @@ pub fn read(src: &mut super::source::Source) -> TagResult<ReadFile> {
         else {
             continue;
         };
-        let Some(entry) = stsd.body.get(8..).and_then(|e| boxes(e).into_iter().next()) else {
+        let Some(entry) = stsd.body.get(8..).and_then(|e| boxes(e).next()) else {
             continue;
         };
         let b = entry.body;
@@ -382,7 +391,6 @@ pub fn read(src: &mut super::source::Source) -> TagResult<ReadFile> {
         let channels = u16::from_be_bytes([b[16], b[17]]) as i32;
         let rate = (u32::from_be_bytes([b[24], b[25], b[26], b[27]]) >> 16) as i32;
         let bitrate = boxes(&b[28..])
-            .into_iter()
             .find(|c| &c.kind == b"esds")
             .and_then(|e| esds_bitrate(e.body))
             .unwrap_or(0);

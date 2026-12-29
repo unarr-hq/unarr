@@ -4,8 +4,8 @@
 
 use super::source::Source;
 use super::{
-    ape, corrupt, id3v1, id3v2, ticks_from_seconds, total_seconds, Codec, Extras, ReadFile, TagFields,
-    TagResult, TagTypes, Ticks,
+    ape, corrupt, id3v1, id3v2, ticks_from_seconds, total_seconds, Codec, Extras, ReadFile, Room, TagError,
+    TagFields, TagResult, TagTypes, Ticks,
 };
 
 /// A tag of a non-container file.
@@ -66,7 +66,7 @@ const END_READ: usize = 128;
 const END_READ_U64: u64 = END_READ as u64;
 
 /// `StartTag.Read` then `EndTag.Read`.
-pub fn read_outer(src: &mut Source) -> TagResult<Outer> {
+pub(crate) fn read_outer(src: &mut Source, room: &mut Room) -> TagResult<Outer> {
     let len = src.len();
     let mut out = Outer::default();
     // Start: ID3v2 or APE tags, one after the other.
@@ -83,10 +83,12 @@ pub fn read_outer(src: &mut Source) -> TagResult<Outer> {
             if size < ape::FOOTER_SIZE || size as u64 > len - start {
                 break;
             }
-            let tag = src.read(start, size)?;
+            room.values(1)?;
+            let tag = src.read(start, room.bytes(size as u64)?)?;
             out.tags.push(OuterTag::Ape(ape::Tag::parse_at_footer(
                 &tag,
                 size - ape::FOOTER_SIZE,
+                room,
             )?));
             start += size as u64;
             continue;
@@ -96,7 +98,8 @@ pub fn read_outer(src: &mut Source) -> TagResult<Outer> {
                 break;
             };
             let size = header.complete_size();
-            let tag = id3v2::Tag::parse(&src.read(start, size)?)?;
+            room.values(1)?;
+            let tag = id3v2::Tag::parse(src.read(start, room.bytes(size as u64)?)?, room)?;
             out.tags.push(OuterTag::Id3v2(tag));
             start = start.saturating_add(size as u64);
             continue;
@@ -125,9 +128,11 @@ pub fn read_outer(src: &mut Source) -> TagResult<Outer> {
             if size < ape::FOOTER_SIZE || footer.is_header() || size as u64 > end {
                 break;
             }
-            let tag = src.read(end - size as u64, size)?;
-            match ape::Tag::parse_at_footer(&tag, size - ape::FOOTER_SIZE) {
-                Ok(t) => end_tags.insert(0, OuterTag::Ape(t)),
+            room.values(1)?;
+            let tag = src.read(end - size as u64, room.bytes(size as u64)?)?;
+            match ape::Tag::parse_at_footer(&tag, size - ape::FOOTER_SIZE, room) {
+                Ok(t) => end_tags.push(OuterTag::Ape(t)),
+                Err(e @ TagError::TooLarge(_)) => return Err(e),
                 Err(_) => break,
             }
             end -= size as u64;
@@ -145,20 +150,26 @@ pub fn read_outer(src: &mut Source) -> TagResult<Outer> {
             if size as u64 > end {
                 break;
             }
-            match id3v2::Tag::parse(&src.read(end - size as u64, size)?) {
-                Ok(t) => end_tags.insert(0, OuterTag::Id3v2(t)),
+            room.values(1)?;
+            let tag = src.read(end - size as u64, room.bytes(size as u64)?)?;
+            match id3v2::Tag::parse(tag, room) {
+                Ok(t) => end_tags.push(OuterTag::Id3v2(t)),
+                Err(e @ TagError::TooLarge(_)) => return Err(e),
                 Err(_) => break,
             }
             end -= size as u64;
             continue;
         }
         if block.starts_with(b"TAG") {
-            end_tags.insert(0, OuterTag::Id3v1(Box::new(id3v1::parse(&block))));
+            room.values(1)?;
+            end_tags.push(OuterTag::Id3v1(Box::new(id3v1::parse(&block))));
             end -= id3v1::SIZE as u64;
             continue;
         }
         break;
     }
+    // Read from the end back, they go in the file's order.
+    end_tags.reverse();
     for t in &end_tags {
         out.on_disk.insert(t.kind());
     }
@@ -370,7 +381,7 @@ impl AudioHeader {
 
 /// `Mpeg.AudioFile`.
 pub fn read(src: &mut Source) -> TagResult<ReadFile> {
-    let outer = read_outer(src)?;
+    let outer = read_outer(src, &mut Room::default())?;
     // `AudioHeader.Find(start, 0x4000)`, and the Xing or VBRI header after
     // the last place one may begin.
     let head = src.read(outer.start, 0x4000 + 64)?;

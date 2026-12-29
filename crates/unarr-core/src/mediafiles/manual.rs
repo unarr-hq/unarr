@@ -252,7 +252,8 @@ pub fn get_media_files_for_series(
             let path = &series.path;
             return Err(anyhow::anyhow!("Could not find a part of the path '{path}'.").into());
         }
-        let media = scan::filter_paths(&series.path, &scan::video_files(&series.path, true), true);
+        let on_disk = scan::video_files(&series.path, true).map_err(anyhow::Error::from)?;
+        let media = scan::filter_paths(&series.path, &on_disk, true);
         for file in decide::filter_existing(&media, &files, &series) {
             let mut item = ManualImportItem::bare(&file, &series.path, None);
             item.folder_name = Some(folder_name.clone());
@@ -323,6 +324,12 @@ fn process_folder(
     series_id: Option<i64>,
     filter_existing: bool,
 ) -> Vec<ManualImportItem> {
+    // Only shown: a folder that cannot be read shows nothing.
+    let listed = |all_directories| {
+        scan::video_files(base_folder, all_directories)
+            .inspect_err(|e| tracing::error!(error = %e, "Unable to read {base_folder}"))
+            .unwrap_or_default()
+    };
     let folder_name = super::file_name(base_folder).to_string();
     let mut series: Option<Series> = match series_id {
         Some(id) => db
@@ -354,7 +361,7 @@ fn process_folder(
             .and_then(|r| r.series.as_deref().cloned());
     }
     let Some(series) = series else {
-        let files = scan::filter_paths(root_folder, &scan::video_files(base_folder, false), true);
+        let files = scan::filter_paths(root_folder, &listed(false), true);
         if files.len() > 100 {
             tracing::warn!(
                 "Unable to determine series from folder name and found more than 100 files. Skipping parsing"
@@ -386,7 +393,7 @@ fn process_folder(
         return out;
     };
     let folder_info = parser::parse_title(&folder_name);
-    let files = scan::filter_paths(root_folder, &scan::video_files(base_folder, true), true);
+    let files = scan::filter_paths(root_folder, &listed(true), true);
     let probes = Probes::probe_all(&files);
     let scene = scene_source(&series, base_folder);
     let tracked_flags = tracked

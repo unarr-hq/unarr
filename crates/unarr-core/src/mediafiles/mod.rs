@@ -113,7 +113,7 @@ pub const RADARR_SYSTEM_FOLDERS: [&str; 9] = [
 /// `OsPath`, which drops `.` and repeated slashes but walks `..` as a
 /// name (`/data/../lib/x` is not inside `/lib`, `//lib/./x` is).
 pub fn relationship_to(folder: &str, path: &str) -> Option<&'static str> {
-    if path_equals(&resolve_dots(folder), &resolve_dots(path)) {
+    if same_path(folder, path) {
         Some("set to")
     } else if is_parent_os_path(folder, path) {
         Some("child of")
@@ -209,6 +209,12 @@ pub fn path_equals(a: &str, b: &str) -> bool {
         a.trim_end_matches('/').as_bytes(),
         b.trim_end_matches('/').as_bytes(),
     )
+}
+
+/// Whether two paths name one folder once their `.` and `..` are resolved,
+/// as [`is_parent_path`] resolves them.
+pub fn same_path(a: &str, b: &str) -> bool {
+    path_equals(&resolve_dots(a), &resolve_dots(b))
 }
 
 /// `Path.GetDirectoryName`.

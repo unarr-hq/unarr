@@ -8,7 +8,6 @@ use super::candidates::{
     db_candidates_from_fingerprint, db_candidates_from_tags, remote_candidates, Library, Overrides,
     RemoteAlbums,
 };
-use super::distance::Distance;
 use super::grouping::group_tracks;
 use super::model::{CandidateRelease, LocalAlbumRelease, LocalTrack, TrackInfo, TrackMapping};
 use super::munkres::Munkres;
@@ -80,25 +79,30 @@ fn should_fingerprint(release: &LocalAlbumRelease) -> bool {
         || worst > 0.40
 }
 
+/// The files, and the tracks, of one identification at most: the matching
+/// holds a square matrix of them. A box set of 225 discs, 15 tracks each,
+/// has 3,375. Not in the original.
+pub const MAX_FILES: usize = 5000;
+
 /// `MapReleaseTracks`.
 pub fn map_release_tracks(local: &[LocalTrack], tracks: &[TrackInfo]) -> TrackMapping {
-    let mut distances: Vec<Vec<Distance>> = vec![Vec::with_capacity(tracks.len()); local.len()];
     let mut costs = vec![vec![0.0; tracks.len()]; local.len()];
-    for (col, track) in tracks.iter().enumerate() {
-        let total = total_track_number(track, tracks);
-        for (row, l) in local.iter().enumerate() {
-            let d = track_distance(l, track, total, false);
-            costs[row][col] = d.normalized_distance();
-            distances[row].push(d);
+    let totals: Vec<i32> = tracks.iter().map(|t| total_track_number(t, tracks)).collect();
+    // Only the costs are kept: the few distances the result needs are
+    // computed again.
+    let distance = |row: usize, col: usize| track_distance(&local[row], &tracks[col], totals[col], false);
+    for (row, costs) in costs.iter_mut().enumerate() {
+        for (col, cost) in costs.iter_mut().enumerate() {
+            *cost = distance(row, col).normalized_distance();
         }
     }
-    let mut m = Munkres::new(&costs);
+    let mut m = Munkres::new(costs);
     m.run();
     let mut result = TrackMapping::default();
     for (row, col) in m.solution() {
         result
             .mapping
-            .push((local[row].path.clone(), col, distances[row][col].clone()));
+            .push((local[row].path.clone(), col, distance(row, col)));
     }
     result.local_extra = local
         .iter()
@@ -172,6 +176,15 @@ fn best_release(
                 all.push(e.clone());
             }
         }
+        let tracks = candidate.release.tracks.len();
+        if all.len().max(tracks) > MAX_FILES {
+            tracing::warn!(
+                "Release {} is not compared: {} files and {tracks} tracks, over the limit of {MAX_FILES}",
+                candidate.release.foreign_release_id,
+                all.len()
+            );
+            continue;
+        }
         let mapping = map_release_tracks(&all, &candidate.release.tracks);
         let distance = album_release_distance(&all, &candidate.release, &mapping);
         let current = distance.normalized_distance();
@@ -200,6 +213,14 @@ fn identify_release(
     overrides: &Overrides,
     config: &Config,
 ) {
+    if local.track_count() > MAX_FILES {
+        let first = local.local_tracks.first().map_or("", |t| t.path.as_str());
+        tracing::warn!(
+            "{} files taken for one album are not identified, over the limit of {MAX_FILES}: {first} and the others",
+            local.track_count()
+        );
+        return;
+    }
     let library = sources.library;
     let mut fingerprinted = false;
     let mut candidates = db_candidates_from_tags(library, local, overrides, config.include_existing);

@@ -1120,6 +1120,53 @@ mod tests {
         assert_eq!(outcome.updated, [3]);
     }
 
+    /// A TMDb list whose page count cannot be read failed: Clean Library
+    /// removes nothing. The same list, honestly empty, is cleaned after.
+    #[tokio::test]
+    async fn an_unreadable_page_count_cleans_nothing() {
+        for (count, removed) in [
+            (json!({"results": []}), false),
+            (json!({"total_pages": "1", "results": []}), false),
+            (json!({"total_pages": 0, "results": []}), true),
+        ] {
+            let db = Db::open_in_memory_for(crate::Personality::Radarr).unwrap();
+            db.call(|conn| {
+                store::providers::insert_provider(
+                    conn,
+                    &Provider {
+                        kind: KIND,
+                        id: 1,
+                        name: "TMDb".into(),
+                        implementation: "TMDbListImport".into(),
+                        config_contract: "TMDbListSettings".into(),
+                        settings: json!({"listId": "8500"}),
+                        tags: Vec::new(),
+                        attributes: json!({"enabled": true, "enableAuto": true}),
+                    },
+                )?;
+                let movie = crate::movies::decision::testing::movie(1, "Movie 1", 2020);
+                movies::insert_metadata(conn, &movie.metadata)?;
+                movies::insert_movie(conn, &movie)?;
+                movies::sync_movies_for_list(conn, 1, &[1])?;
+                store::config::set_config(conn, "listsynclevel", "removeAndDelete")
+            })
+            .await
+            .unwrap();
+            let lists = MovieImportLists::new(
+                db.clone(),
+                crate::http::shared().clone(),
+                tmdb::tests::serving(count.clone(), json!({"total_pages": 1, "results": []})).await,
+            );
+            let provider = failing(|| MovieMetadataError::Invalid("asked".into()));
+            let outcome = lists.sync(&provider, None, Utc::now(), &|_| {}).await.unwrap();
+            assert_eq!(outcome.removed.is_some(), removed, "{count}");
+            let left = db.call(|conn| movies::list_movies(conn)).await.unwrap();
+            assert_eq!(left.is_empty(), removed, "{count}");
+            let listed = db.call(|conn| movies::all_list_movies(conn)).await.unwrap();
+            assert_eq!(listed.is_empty(), removed, "{count}");
+        }
+    }
+
     #[test]
     fn the_list_id_is_one_of_three_shapes() {
         let valid = |id: &str| Settings { list_id: id.into() }.validate().is_empty();

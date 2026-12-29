@@ -213,7 +213,9 @@ pub fn scan(env: &DecisionEnv, options: &ScanOptions) -> anyhow::Result<(Vec<Mus
             tracing::error!("Not scanning {folder}, it's not a subdirectory of a defined root folder");
             return Ok((events, message));
         };
-        let exists = Path::new(folder).is_dir();
+        let unreadable = || format!("The folder {folder} cannot be read");
+        let exists =
+            crate::mediafiles::transfer::folder_exists(Path::new(folder)).with_context(unreadable)?;
         if !exists {
             if !Path::new(&root).is_dir() {
                 tracing::warn!("Artists' root folder ({root}) doesn't exist.");
@@ -230,7 +232,8 @@ pub fn scan(env: &DecisionEnv, options: &ScanOptions) -> anyhow::Result<(Vec<Mus
             continue;
         }
         message = format!("Scanning {folder}");
-        let files = decide::filter_files(folder, decide::audio_files(Path::new(folder), true));
+        let files = decide::audio_files(Path::new(folder), true).with_context(unreadable)?;
+        let files = decide::filter_files(folder, files);
         if files.is_empty() {
             tracing::warn!("Scan folder {folder} is empty.");
             continue;

@@ -458,3 +458,18 @@ fn should_cope_with_one_album_in_subfolder_of_another() {
     let output = group_tracks(&tracks);
     assert_eq!(counts(&output), vec![10, 10]);
 }
+
+/// Disc 2's folder does not take the files of disc 20.
+#[test]
+fn should_take_the_files_of_each_disc_once() {
+    let mut tracks = Vec::new();
+    for disc in 1..=21 {
+        tracks.extend(given_tracks(
+            &format!("/music/artist - album/CD{disc}"),
+            "artist",
+            "album",
+            2,
+        ));
+    }
+    assert_eq!(counts(&group_tracks(&tracks)), vec![42]);
+}
