@@ -27,6 +27,7 @@ unarr-core.workspace = true
 unarr-api.workspace = true
 unarr-import.workspace = true
 anyhow.workspace = true
+rusqlite.workspace = true
 tokio.workspace = true
 axum.workspace = true
 clap.workspace = true

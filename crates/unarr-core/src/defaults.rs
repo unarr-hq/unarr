@@ -13,12 +13,16 @@
 //! insert at start come from the API's schemas:
 //! `unarr_api::routes::metadata_writes::insert_missing_consumers`.
 
+use std::collections::BTreeMap;
+
+use rusqlite::types::Value;
 use rusqlite::{params, Connection};
 
-use crate::model::{ProfileFormatItem, ProfileItem, QualityDefinition, QualityProfile};
+use crate::model::{ProfileFormatItem, ProfileItem, ProviderKind, QualityDefinition, QualityProfile};
 use crate::movies::quality::RADARR_QUALITIES;
 use crate::quality::SONARR_QUALITIES;
 use crate::store;
+use crate::Personality;
 
 /// The group a quality shares its weight with, as Sonarr's default
 /// profiles name it.
@@ -340,6 +344,83 @@ pub fn ensure(conn: &Connection) -> anyhow::Result<()> {
     insert_missing_definitions(&tx)?;
     insert_default_profiles(&tx)?;
     insert_default_delay_profile(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// What a blank start fills, in any personality: the table, and which of
+/// its rows.
+const SEEDED: [(&str, &str); 6] = [
+    ("quality_definitions", "1"),
+    ("quality_profiles", "1"),
+    ("metadata_profiles", "1"),
+    ("delay_profiles", "1"),
+    ("app_sync_profiles", "1"),
+    ("providers", "kind = 'metadata'"),
+];
+
+/// The rows this database has in the tables a blank start fills.
+pub type SeededRows = BTreeMap<&'static str, Vec<Vec<Value>>>;
+
+pub fn seeded_rows(conn: &Connection) -> anyhow::Result<SeededRows> {
+    let mut tables = SeededRows::new();
+    for (table, which) in SEEDED {
+        if !conn.table_exists(None, table)? {
+            continue;
+        }
+        let mut stmt = conn.prepare(&format!("SELECT * FROM {table} WHERE {which} ORDER BY id"))?;
+        let columns = stmt.column_count();
+        let rows = stmt.query_map([], |r| (0..columns).map(|i| r.get(i)).collect())?;
+        tables.insert(table, rows.collect::<Result<_, _>>()?);
+    }
+    Ok(tables)
+}
+
+/// Before an import: empty the tables that hold what a blank start put
+/// there (`fresh`, the [`seeded_rows`] of a database just started) and
+/// nothing else, so the original's rows find their ids free. A table with
+/// one row added, changed or removed is somebody's and stays as it is; so
+/// do the profiles as soon as anything could name one by its id. What is
+/// removed here comes back at the next start if the import fails.
+pub fn clear_untouched(
+    conn: &mut Connection,
+    personality: Personality,
+    fresh: &SeededRows,
+) -> anyhow::Result<()> {
+    let users: &[&str] = match personality {
+        Personality::Sonarr => &["series", "providers WHERE kind <> 'metadata'"],
+        Personality::Radarr => &["movies", "collections", "providers WHERE kind <> 'metadata'"],
+        Personality::Lidarr => &["artists", "root_folders", "providers WHERE kind <> 'metadata'"],
+        Personality::Prowlarr => &["providers"],
+    };
+    let tx = conn.transaction()?;
+    let mut profiles_used = false;
+    for user in users {
+        profiles_used |= tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM {user})"), [], |r| {
+            r.get::<_, bool>(0)
+        })?;
+    }
+    let current = seeded_rows(&tx)?;
+    for (table, which) in SEEDED {
+        let Some(rows) = current.get(table).filter(|rows| !rows.is_empty()) else {
+            continue;
+        };
+        let used = profiles_used && table.ends_with("_profiles") && table != "delay_profiles";
+        if used || fresh.get(table) != Some(rows) {
+            tracing::warn!(
+                table,
+                "changed or in use since the first start: kept, the imported rows that clash with it are left out"
+            );
+            continue;
+        }
+        tx.execute(&format!("DELETE FROM {table} WHERE {which}"), [])?;
+        // The ids start over too: seeded again, the rows are the same.
+        if table == "providers" {
+            store::providers::set_provider_sequence(&tx, ProviderKind::Metadata, 0)?;
+        } else {
+            tx.execute("DELETE FROM sequences WHERE name = ?1", [table])?;
+        }
+    }
     tx.commit()?;
     Ok(())
 }

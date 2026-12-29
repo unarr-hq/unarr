@@ -1126,7 +1126,11 @@ been 20 MB since 20 November 2026 (section 21.11).
     import inserted the original's rows with the same ids. The import now
     replaces the seeded rows, last runs included, inside its transaction;
     the scheduler reconciles the table with the defaults on the next start
-    as before. NZBGet's time-left division is checked too, since a client
+    as before. The default profiles, quality definitions and metadata
+    consumers make room too, table by table and only where the rows are
+    still exactly those a blank start makes; the profiles also stay once an
+    import list, a collection or a root folder could name one. What stays
+    wins over the original's row it clashes with. NZBGet's time-left division is checked too, since a client
     reporting a negative rate could overflow it.
   - Left as is: a blank start on a build before the marker file wrote no
     marker, so a later import keeps that generated `config.xml`. The log
@@ -1476,7 +1480,10 @@ been 20 MB since 20 November 2026 (section 21.11).
   backup or an uploaded zip, is staged under `<data>/restore` and applied
   at the next start: an Unarr database is moved into place, an original
   Sonarr backup goes through the importer, and the previous files are set
-  aside as `*.before-restore` and put back if the import fails. The
+  aside as `*.before-restore` and put back if the import fails. A start cut
+  short on the way is taken up by the next: empty marks in the `restore`
+  folder say whether the files are being set aside, are aside, or are being
+  put back, and the folder leaves in one rename at the end. The
   originals restore in place and ask for a restart.
 - **Logs.** Besides the standard output and the recent lines kept for
   `GET /log`, the daemon writes log files where the originals keep theirs

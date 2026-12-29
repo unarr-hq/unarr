@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration as StdDuration, Instant};
 
+use anyhow::Context;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Map, Value};
 
@@ -448,17 +449,20 @@ impl Applications {
     }
 
     /// Run an event's sync in the background, as the original's
-    /// `HandleAsync`: the write that raised it answers first.
+    /// `HandleAsync`: the write that raised it answers first. A sync that
+    /// stopped is logged.
     pub fn spawn<F>(self: &Arc<Self>, work: impl FnOnce(Arc<Self>) -> F + Send + 'static)
     where
-        F: std::future::Future<Output = ()> + Send + 'static,
+        F: std::future::Future<Output = anyhow::Result<()>> + Send + 'static,
     {
         use std::sync::atomic::Ordering;
         self.running.fetch_add(1, Ordering::SeqCst);
         let this = self.clone();
         tokio::spawn(async move {
             let done = this.clone();
-            let _ = crate::panics::catch(work(this)).await;
+            if let Ok(Err(e)) = crate::panics::catch(work(this)).await {
+                tracing::error!("The sync of the applications stopped: {e:#}");
+            }
             done.running.fetch_sub(1, Ordering::SeqCst);
             done.ended.notify_waiters();
         });
@@ -860,6 +864,14 @@ impl Applications {
                     if Self::syncable(app, &caps) {
                         retain_remote(app.kind, &mut local, &remote);
                         self.save_remote(app, &local, true).await?;
+                    } else if caps.categories.tree().is_empty() {
+                        // Not what the original does, which removes it.
+                        tracing::warn!(
+                            "The categories of indexer {} [{}] cannot be read, it is left as it is in {}",
+                            indexer.name,
+                            indexer.id,
+                            app.name
+                        );
                     } else {
                         self.delete_remote(app, remote["id"].as_i64().unwrap_or(0))
                             .await?;
@@ -1128,17 +1140,19 @@ impl Applications {
             .collect()
     }
 
-    /// Prowlarr's indexers as the sync reads them.
-    pub async fn sync_indexers_of(&self, providers: &[Provider]) -> Vec<SyncIndexer> {
+    /// Prowlarr's indexers as the sync reads them. Profiles that cannot be
+    /// read are an error: without them everything would be turned off in
+    /// the applications.
+    async fn sync_indexers_of(&self, providers: &[Provider]) -> anyhow::Result<Vec<SyncIndexer>> {
         let profiles: HashMap<i64, AppSyncProfile> = self
             .db
             .call(|c| store::prowlarr::list_app_sync_profiles(c))
             .await
-            .unwrap_or_default()
+            .context("the sync profiles cannot be read")?
             .into_iter()
             .map(|p| (p.id, p))
             .collect();
-        providers
+        Ok(providers
             .iter()
             .filter_map(|p| {
                 let nab = NabIndexer::from_provider(p);
@@ -1166,11 +1180,16 @@ impl Applications {
                     stored_caps: p.settings.clone(),
                 })
             })
-            .collect()
+            .collect())
     }
 
-    async fn all_indexers(&self) -> Vec<Provider> {
-        self.indexers.indexers().await.unwrap_or_default()
+    /// Every stored indexer. A failed read is an error, never an empty
+    /// list: the sync removes from the applications what is not in it.
+    async fn all_indexers(&self) -> anyhow::Result<Vec<Provider>> {
+        self.indexers
+            .indexers()
+            .await
+            .context("the indexers cannot be read")
     }
 
     /// `ShouldHandleIndexer`.
@@ -1190,7 +1209,7 @@ impl Applications {
         remove_remote: bool,
         force: bool,
         now: DateTime<Utc>,
-    ) {
+    ) -> anyhow::Result<()> {
         let mut sorted = indexers;
         // `StringComparer.OrdinalIgnoreCase`: by the upper-case letters.
         sorted.sort_by_key(|i| i.name.to_uppercase());
@@ -1224,9 +1243,9 @@ impl Applications {
                 }
             }
             if remove_remote {
-                let providers = self.all_indexers().await;
+                let providers = self.all_indexers().await?;
                 let known: Vec<i64> = providers.iter().map(|p| p.id).collect();
-                let all = self.sync_indexers_of(&providers).await;
+                let all = self.sync_indexers_of(&providers).await?;
                 let full = app.sync_level == SyncLevel::FullSync;
                 for (indexer_id, stale) in
                     stale_mappings(&mappings, &known, &all, full, |i| Self::should_handle(app, i))
@@ -1248,13 +1267,14 @@ impl Applications {
                 }
             }
         }
+        Ok(())
     }
 
     /// `IndexerFactory.Enabled()`: the enabled indexers out of their
     /// back-off.
-    async fn enabled_indexers(&self, now: DateTime<Utc>) -> Vec<SyncIndexer> {
+    async fn enabled_indexers(&self, now: DateTime<Utc>) -> anyhow::Result<Vec<SyncIndexer>> {
         let mut out = Vec::new();
-        for p in self.all_indexers().await {
+        for p in self.all_indexers().await? {
             if !p.attributes["enable"].as_bool().unwrap_or(false) {
                 continue;
             }
@@ -1269,41 +1289,41 @@ impl Applications {
     // --- the events
 
     /// `Execute(ApplicationIndexerSyncCommand)`.
-    pub async fn run_sync(&self, force: bool, now: DateTime<Utc>) {
+    pub async fn run_sync(&self, force: bool, now: DateTime<Utc>) -> anyhow::Result<()> {
         let _turn = self.turn.lock().await;
         let apps = self.sync_enabled(now).await;
-        let indexers = self.sync_indexers_of(&self.all_indexers().await).await;
-        self.sync(&apps, indexers, true, force, now).await;
+        let indexers = self.sync_indexers_of(&self.all_indexers().await?).await?;
+        self.sync(&apps, indexers, true, force, now).await
     }
 
     /// `HandleAsync(ApiKeyChangedEvent)`.
-    pub async fn api_key_changed(&self, key: String, now: DateTime<Utc>) {
+    pub async fn api_key_changed(&self, key: String, now: DateTime<Utc>) -> anyhow::Result<()> {
         self.set_api_key(key);
-        self.run_sync(true, now).await;
+        self.run_sync(true, now).await
     }
 
     /// `HandleAsync(ProviderAddedEvent<IApplication>)` and its update: an
     /// enabled application gets the enabled indexers.
-    pub async fn application_saved(&self, id: i64, now: DateTime<Utc>) {
+    pub async fn application_saved(&self, id: i64, now: DateTime<Utc>) -> anyhow::Result<()> {
         let _turn = self.turn.lock().await;
         let Some(app) = self.applications().await.into_iter().find(|a| a.id == id) else {
-            return;
+            return Ok(());
         };
         if !app.sync_level.enabled() {
-            return;
+            return Ok(());
         }
-        let indexers = self.enabled_indexers(now).await;
-        self.sync(&[app], indexers, false, false, now).await;
+        let indexers = self.enabled_indexers(now).await?;
+        self.sync(&[app], indexers, false, false, now).await
     }
 
     /// `HandleAsync(ProviderAddedEvent<IIndexer>)`.
-    pub async fn indexer_added(&self, id: i64, now: DateTime<Utc>) {
+    pub async fn indexer_added(&self, id: i64, now: DateTime<Utc>) -> anyhow::Result<()> {
         let _turn = self.turn.lock().await;
-        let Some(p) = self.all_indexers().await.into_iter().find(|p| p.id == id) else {
-            return;
+        let Some(p) = self.all_indexers().await?.into_iter().find(|p| p.id == id) else {
+            return Ok(());
         };
-        let Some(indexer) = self.sync_indexers_of(&[p]).await.pop() else {
-            return;
+        let Some(indexer) = self.sync_indexers_of(&[p]).await?.pop() else {
+            return Ok(());
         };
         for app in self.sync_enabled(now).await {
             if Self::should_handle(&app, &indexer) {
@@ -1311,46 +1331,48 @@ impl Applications {
                 self.record(&app, r, now).await;
             }
         }
+        Ok(())
     }
 
     /// `HandleAsync(ProviderUpdatedEvent<IIndexer>)`: the applications at
     /// full sync.
-    pub async fn indexer_updated(&self, id: i64, now: DateTime<Utc>) {
+    pub async fn indexer_updated(&self, id: i64, now: DateTime<Utc>) -> anyhow::Result<()> {
         let _turn = self.turn.lock().await;
-        let Some(p) = self.all_indexers().await.into_iter().find(|p| p.id == id) else {
-            return;
+        let Some(p) = self.all_indexers().await?.into_iter().find(|p| p.id == id) else {
+            return Ok(());
         };
-        let indexers = self.sync_indexers_of(&[p]).await;
+        let indexers = self.sync_indexers_of(&[p]).await?;
         let apps: Vec<Application> = self
             .sync_enabled(now)
             .await
             .into_iter()
             .filter(|a| a.sync_level == SyncLevel::FullSync)
             .collect();
-        self.sync(&apps, indexers, false, false, now).await;
+        self.sync(&apps, indexers, false, false, now).await
     }
 
     /// `HandleAsync(ProviderBulkUpdatedEvent<IIndexer>)`.
-    pub async fn indexers_bulk_updated(&self, ids: &[i64], now: DateTime<Utc>) {
+    pub async fn indexers_bulk_updated(&self, ids: &[i64], now: DateTime<Utc>) -> anyhow::Result<()> {
         let _turn = self.turn.lock().await;
         let providers: Vec<Provider> = self
             .all_indexers()
-            .await
+            .await?
             .into_iter()
             .filter(|p| ids.contains(&p.id))
             .collect();
-        let indexers = self.sync_indexers_of(&providers).await;
+        let indexers = self.sync_indexers_of(&providers).await?;
         let apps = self.sync_enabled(now).await;
-        self.sync(&apps, indexers, false, false, now).await;
+        self.sync(&apps, indexers, false, false, now).await
     }
 
     /// `HandleAsync(ProviderDeletedEvent<IIndexer>)`.
-    pub async fn indexer_deleted(&self, id: i64, now: DateTime<Utc>) {
+    pub async fn indexer_deleted(&self, id: i64, now: DateTime<Utc>) -> anyhow::Result<()> {
         let _turn = self.turn.lock().await;
         for app in self.sync_enabled(now).await {
             let r = self.remove_indexer(&app, id).await;
             self.record(&app, r, now).await;
         }
+        Ok(())
     }
 }
 

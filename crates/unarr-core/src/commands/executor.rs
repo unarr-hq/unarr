@@ -1360,7 +1360,7 @@ impl Runtime {
             CommandBody::ApplicationIndexerSync { force_sync } => {
                 let sync = self.applications.read().recover().clone();
                 if let Some(sync) = sync {
-                    sync.run_sync(*force_sync, now).await;
+                    sync.run_sync(*force_sync, now).await?;
                 }
                 Ok(())
             }
