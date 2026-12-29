@@ -531,8 +531,9 @@ class Workflow(unittest.TestCase):
                 self.assertRegex(self.TEXT, rf"(?m)^  {job}-{app}:$", f"{job}-{app}")
             # The job that writes may write only what the bump writes, and
             # the plan job is the one the app's choice starts.
-            self.assertIn(f"if: github.event_name == 'schedule' || inputs.app == '{app}'", self.TEXT)
+            self.assertIn(f"if: github.event.schedule == '23 5 * * 1' || inputs.app == '{app}'", self.TEXT)
             self.assertRegex(self.TEXT, rf"env: {{ APP: {app} }}")
+        self.assertIn('- cron: "23 5 * * 1"', self.TEXT)
         self.assertIn("options: [radarr, sonarr, prowlarr, lidarr]", self.TEXT)
 
     def test_the_tests_have_every_other_web_ui(self):

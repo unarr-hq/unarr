@@ -3,11 +3,11 @@
 
 The definitions' pin, ``upstream/prowlarr-definitions.pin``, is their cursor
 (phase 5, decision 6C). ``scripts/definitions-triage.py`` runs the changes
-since it against the mocks every day; when the engine reads them all, this script moves
-the pin to the triage's target as a person did by hand: the new ``commit``
-and ``date``, the copy fetched as ``make ui`` does, the tests, and the
-goldens that change recorded again by the pinned original reading the new
-copy. The workflow ``upstream`` then opens the draft PR from
+since it against the mocks every day; when the engine reads them all, this
+script moves the pin to the triage's target as a person did by hand: the
+new ``commit`` and ``date``, the copy fetched as ``make ui`` does, the
+tests, and the goldens that change recorded again by the pinned original
+reading the new copy. The workflow ``upstream`` then opens the draft PR from
 ``prowlarr/definitions-<commit>``. It is the release chain of
 ``scripts/pin-bump.py`` and ``scripts/upstream-workflow.py``, reused::
 
@@ -20,8 +20,8 @@ copy. The workflow ``upstream`` then opens the draft PR from
 
 ``plan``
     What the run does, from the triage's ``report.json``: ``failed`` (the
-    engine cannot read a definition: the issue is opened by ``definitions-triage.py issue`` and the
-    pin does not move), ``untested`` (the tests were not run), ``none``
+    engine cannot read a definition: ``definitions-triage.py issue`` opens
+    the issue and the pin does not move), ``untested`` (the tests were not run), ``none``
     (no definition changed), ``open`` (a pull request from a
     ``prowlarr/definitions-*`` branch is open: one at a time, the newer
     commit comes after it), ``branch`` (such a branch exists with no pull

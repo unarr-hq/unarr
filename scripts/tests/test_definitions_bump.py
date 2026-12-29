@@ -70,8 +70,12 @@ class Decide(unittest.TestCase):
         self.assertNotIn("claude", plan["branch"])
         self.assertEqual((plan["from"]["commit"], plan["to"]["commit"]), (OLD, NEW))
 
-    def test_a_failed_run_keeps_the_issue_and_moves_nothing(self):
-        failing = report(runs={"list": {"status": "failed", "failures": ["x"]}, "all": {"status": "ok"}})
+    def test_a_list_that_differs_from_the_old_goldens_is_recorded(self):
+        differs = report(runs={"list": {"status": "differs", "failures": ["x"]}, "all": {"status": "ok"}})
+        self.assertEqual(db.decide(differs, [], [], REPO_SLUG)["action"], "bump")
+
+    def test_a_definition_the_engine_cannot_read_keeps_the_issue_and_moves_nothing(self):
+        failing = report(runs={"list": {"status": "ok"}, "all": {"status": "failed", "failures": ["x"]}})
         plan = db.decide(failing, [], [], REPO_SLUG)
         self.assertEqual(plan["action"], "failed")
         self.assertNotIn("branch", plan)
@@ -146,12 +150,17 @@ class Plan(unittest.TestCase):
 
 
 class Lists(unittest.TestCase):
-    def test_sync_is_left_to_a_person_and_the_natives_read_no_definition(self):
+    def test_every_list_but_the_natives_which_read_no_definition(self):
         ctx = db.bump.Context(app=db.APP, work=Path("/nonexistent"))
         keys = [g.key for g in db.recordable(ctx)]
         self.assertEqual(keys[0], "golden")
-        self.assertEqual(sorted(keys), ["engine", "golden", "writes"])
-        self.assertTrue(set(db.BY_HAND) <= {g.key for g in db.bump.golden_lists(db.APP)})
+        self.assertEqual(sorted(keys), ["engine", "golden", "sync", "writes"])
+
+    def test_the_originals_beside_are_the_pinned_ones(self):
+        script = (SCRIPTS / "prowlarr-fixture.sh").read_text()
+        for key, variable in db.BESIDE.items():
+            self.assertTrue((REPO / "upstream" / f"{key}.pin").is_file(), key)
+            self.assertIn(variable, script)
 
 
 class Written(unittest.TestCase):
@@ -217,7 +226,7 @@ def write_work(work: Path) -> None:
     record = {"lists": [{"list": "golden", "exit": 0, "seconds": 60.0, "ok": True, "missing": []},
                         {"list": "writes", "exit": 1, "seconds": 9.0, "ok": False, "missing": ["x.json"]}],
               "baseline": {"lists": [{"list": "golden", "exit": 0, "seconds": 59.0, "ok": True}]},
-              "seconds": 130.0, "by_hand": ["sync"]}
+              "seconds": 130.0}
     (work / "record.json").write_text(json.dumps(record))
     applied = {"pin": data["to"], "recordings": {"golden": {"indexer-schema.json": {"kind": "shape"}}},
                "schemas": {}, "written": ["tests/fixtures/prowlarr/golden/indexer-schema.json"],
@@ -227,6 +236,13 @@ def write_work(work: Path) -> None:
                        "failures": [{"name": "golden_responses_match", "target": "tests/contract_prowlarr",
                                      "args": [], "output": [], "rerun": "failed"}]},
              "scripts": {"exit": 0, "failures": []}, "seconds": 300.0}
+    (work / "tests.json").write_text(json.dumps(tests))
+
+
+def green(work: Path) -> None:
+    """The same tests, the failed one passed when run again."""
+    tests = json.loads((work / "tests.json").read_text())
+    tests["cargo"]["failures"][0]["rerun"] = "passed"
     (work / "tests.json").write_text(json.dumps(tests))
 
 
@@ -243,7 +259,6 @@ class Summary(unittest.TestCase):
         self.assertIn(f"`{OLD[:12]}` → `{NEW[:12]}`", text)
         self.assertIn("`tests/fixtures/prowlarr/golden/indexer-schema.json`", text)
         self.assertIn("`tests/fixtures/prowlarr/golden/history.json`", text)
-        self.assertIn("`make golden-prowlarr-sync`", text)
         self.assertIn("`writes`", text)
         self.assertIn("900 passed, 1 failed", text)
         self.assertEqual((data["written"], data["failed_lists"]), (1, ["writes"]))
@@ -295,6 +310,7 @@ class PullRequest(unittest.TestCase):
         self.remote = str(remote)
         self.work = self.tmp / "work"
         write_work(self.work)
+        green(self.work)
         ctx = db.bump.Context(app=db.APP, work=self.work)
         text, data = db.render_summary(ctx)
         (self.work / "summary.md").write_text(text)
@@ -329,6 +345,17 @@ class PullRequest(unittest.TestCase):
         self.assertEqual((out["opened"], out["pr"]), ("false", ""))
         self.assertNotIn(("POST", "/pulls"), fake.calls)
         self.assertTrue((self.work / "pr-body.md").exists())
+
+    def test_nothing_is_pushed_when_a_test_still_fails_after_the_recording(self):
+        tests = json.loads((self.work / "tests.json").read_text())
+        tests["cargo"]["failures"][0]["rerun"] = "failed"
+        (self.work / "tests.json").write_text(json.dumps(tests))
+        out, fake = self.run_pr([], "a-token")
+        self.assertEqual((out["opened"], out["pr"], out["branch"]), ("false", "", ""))
+        self.assertEqual(fake.calls, [])
+        pushed = subprocess.run(["git", "-C", self.remote, "branch", "--list"], capture_output=True, text=True,
+                                check=True).stdout
+        self.assertEqual(pushed, "")
 
     def test_a_move_opened_since_the_plan_wins(self):
         out, fake = self.run_pr([pull(90, "prowlarr/definitions-0123456789ab")], "a-token")
@@ -396,8 +423,27 @@ class Workflow(unittest.TestCase):
 
     def test_the_pin_moves_only_after_a_triage_that_passed(self):
         self.assertIn("needs.definitions-prowlarr.outputs.action == 'bump'", self.job("record-prowlarr-definitions"))
-        self.assertIn("needs.definitions-prowlarr.outputs.failed == 'true'", self.job("definitions-issue-prowlarr"))
+        issue = self.job("definitions-issue-prowlarr")
+        self.assertIn("needs.definitions-prowlarr.outputs.failed == 'true'", issue)
+        self.assertIn("needs: [definitions-prowlarr, test-prowlarr-definitions]", issue)
+        self.assertIn("name: tested-prowlarr-definitions", issue)
         self.assertNotIn("loop-prowlarr-definitions", self.TEXT)
+
+    def test_every_day_the_definitions_alone_and_a_day_with_nothing_new_ends_at_once(self):
+        crons = re.findall(r'(?m)^    - cron: "([^"]+)"$', self.TEXT)
+        self.assertEqual(len(crons), 2)
+        daily = next(c for c in crons if c.endswith(" * * *"))
+        self.assertNotIn(daily.split()[0], ("0", "30"))
+        job = self.job("definitions-prowlarr")
+        self.assertIn(f"if: github.event.schedule == '{daily}' ||", job)
+        self.assertEqual(self.TEXT.count(f"github.event.schedule == '{daily}'"), 1)
+        # Every step after the one that looks is left out when nothing changed.
+        steps = re.split(r"(?m)^      - ", job.split("    steps:\n", 1)[1])[1:]
+        after = steps[[i for i, s in enumerate(steps) if "id: changes" in s][0] + 1:]
+        self.assertTrue(after)
+        for step in after:
+            self.assertRegex(step, r"if: (steps\.changes\.outputs\.changed == 'true'"
+                                   r"|steps\.plan\.outputs\.action == 'bump'|\$\{\{ !cancelled\(\) \}\})")
 
     def test_the_makefile_has_the_targets_the_chain_calls(self):
         makefile = (REPO / "Makefile").read_text()

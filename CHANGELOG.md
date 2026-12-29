@@ -44,6 +44,10 @@ an original (issue #9) is an entry of its own. How a version is cut:
 - Radarr: *Clean Library* removes nothing when the number of pages of a TMDb
   list cannot be read. It took the list for an empty one. *Differs* from the
   original, which still does.
+- Prowlarr: an indexer whose definition the server removed, such as EZTV, is
+  no longer offered when you add one, and *System: Status* says to remove the
+  one you have. It keeps working while its old definition is on the disk.
+  Without it, Sonarr and Radarr get a 404. As in the original.
 
 ## 0.5.2 — 2026-12-28
 

@@ -669,15 +669,15 @@ Radarr's are, from `upstream/prowlarr.lock` on the stable branch `master`,
 whose `develop` builds GitHub publishes as pre-releases (`make
 upstream-prowlarr`, `make bump-prowlarr`, the Prowlarr chain of the
 workflow `upstream`); the definitions have their cursor in
-`upstream/prowlarr-definitions.pin` and a weekly triage that runs the
+`upstream/prowlarr-definitions.pin` and a daily triage that runs the
 list's definitions against the mocks (`make upstream-prowlarr-definitions
 RUN=1`; `upstream/README.md`, "Prowlarr's definitions"). The pin moves by
-itself: when the triage passes, the workflow moves it to the triage's
-target, records again with the pinned original the goldens the new copy
-changes, runs the tests and opens a draft PR from
+itself: when the engine reads every definition, the workflow moves it to
+the triage's target, records again with the pinned original the goldens
+the new copy changes, runs the tests and opens a draft PR from
 `prowlarr/definitions-<commit>`, one at a time (`make
-bump-prowlarr-definitions`, `scripts/definitions-bump.py`); when a run
-fails, it opens the issue and moves nothing.
+bump-prowlarr-definitions`, `scripts/definitions-bump.py`); when the tests
+still fail, it opens the issue and moves nothing.
 
 ### 7. Where the definitions come from
 
