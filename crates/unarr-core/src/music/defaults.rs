@@ -44,8 +44,11 @@ pub fn quality_definitions() -> anyhow::Result<Vec<DefaultDefinition>> {
         .collect())
 }
 
-/// Fill what a blank start fills, where nothing is.
+/// Fill what a blank start fills, where nothing is: all of it or nothing,
+/// since a table half filled is not empty at the next start.
 pub fn ensure(conn: &Connection) -> anyhow::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    let conn = &tx;
     let blank: Value = serde_json::from_str(BLANK)?;
     let text = |v: &Value| v.as_str().map(str::to_string);
     if empty(conn, "SELECT count(*) FROM quality_definitions")? {
@@ -133,6 +136,7 @@ pub fn ensure(conn: &Connection) -> anyhow::Result<()> {
             )?;
         }
     }
+    tx.commit()?;
     Ok(())
 }
 

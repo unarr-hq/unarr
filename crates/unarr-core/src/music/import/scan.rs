@@ -323,10 +323,15 @@ pub fn scan(env: &DecisionEnv, options: &ScanOptions) -> anyhow::Result<(Vec<Mus
         }
     }
     let count = new_files.len();
-    let _ = env.db.call_blocking(move |conn| {
+    let written = env.db.call_blocking(move |conn| {
         let tx = conn.transaction()?;
         for mut f in new_files {
-            insert_track_file(&tx, &mut f)?;
+            // A path with a row already, as when a folder and one inside it
+            // are both scanned: the row is updated, not written twice.
+            match store::track_files_where(&tx, "WHERE f.path = ?1", [&f.path])?.first() {
+                Some(row) => updated.push(TrackFile { id: row.id, ..f }),
+                None => insert_track_file(&tx, &mut f)?,
+            }
         }
         for f in updated {
             tx.execute(
@@ -337,7 +342,10 @@ pub fn scan(env: &DecisionEnv, options: &ScanOptions) -> anyhow::Result<(Vec<Mus
         tx.commit()?;
         Ok(())
     });
-    tracing::debug!("Inserted {count} new unmatched trackfiles");
+    match written {
+        Ok(()) => tracing::debug!("Inserted {count} new unmatched trackfiles"),
+        Err(e) => tracing::error!(error = %e, "Unable to record the files of the scan"),
+    }
     for artist_id in &options.artist_ids {
         events.push(MusicImportEvent::ArtistScanned {
             artist_id: *artist_id,

@@ -179,14 +179,14 @@ fn run_ffprobe(args: &[&str], file: &Path, deadline: Option<Instant>) -> anyhow:
     run_until(&ffprobe_path(), args, file, deadline)
 }
 
-/// Most of ffprobe's answer about one file that is read, a thousand times
+/// Most of a probe's answer about one file that is read, a thousand times
 /// the usual, and most of its errors that are kept.
 const MAX_PROBE_OUTPUT: u64 = 16 * 1024 * 1024;
 const MAX_PROBE_ERRORS: u64 = 64 * 1024;
 
 /// `Child::wait_with_output`, for an answer of at most `max` bytes: a child
 /// that writes more is stopped, and an error.
-fn output_within(mut child: Child, max: u64) -> anyhow::Result<Output> {
+fn output_within(mut child: Child, name: &str, max: u64) -> anyhow::Result<Output> {
     let mut errors = child.stderr.take().expect("stderr is piped");
     let errors = std::thread::spawn(move || {
         let mut kept = Vec::new();
@@ -208,12 +208,38 @@ fn output_within(mut child: Child, max: u64) -> anyhow::Result<Output> {
     }
     let status = child.wait()?;
     read?;
-    anyhow::ensure!(!too_long, "ffprobe answered more than {max} bytes");
+    anyhow::ensure!(!too_long, "{name} answered more than {max} bytes");
     Ok(Output {
         status,
         stdout,
         stderr: errors.join().unwrap_or_default(),
     })
+}
+
+/// The output of the probe `name`, its streams piped; `None` when it was
+/// still running at `deadline`, and stopped.
+pub(crate) fn probe_output(
+    child: Child,
+    name: &'static str,
+    deadline: Option<Instant>,
+) -> anyhow::Result<Option<Output>> {
+    let Some(deadline) = deadline else {
+        return output_within(child, name, MAX_PROBE_OUTPUT).map(Some);
+    };
+    let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(output_within(child, name, MAX_PROBE_OUTPUT));
+    });
+    match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(out) => out.map(Some),
+        Err(_) => {
+            // SAFETY: a plain signal to the child's pid; the thread waiting
+            // for it has not reaped it, or the answer would have come.
+            unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            Ok(None)
+        }
+    }
 }
 
 /// `program` with `args` and `file`, its JSON output; stopped, and an
@@ -227,25 +253,8 @@ fn run_until(program: &Path, args: &[&str], file: &Path, deadline: Option<Instan
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| anyhow::anyhow!("unable to start ffprobe ({}): {e}", program.display()))?;
-    let out = match deadline {
-        None => output_within(child, MAX_PROBE_OUTPUT)?,
-        Some(deadline) => {
-            let pid = child.id();
-            let (tx, rx) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(output_within(child, MAX_PROBE_OUTPUT));
-            });
-            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                Ok(out) => out?,
-                Err(_) => {
-                    // SAFETY: a plain signal to the child's pid; the thread
-                    // waiting for it has not reaped it, or the answer
-                    // would have come.
-                    unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
-                    anyhow::bail!("ffprobe timed out on {}", file.display());
-                }
-            }
-        }
+    let Some(out) = probe_output(child, "ffprobe", deadline)? else {
+        anyhow::bail!("ffprobe timed out on {}", file.display());
     };
     if !out.status.success() {
         anyhow::bail!(

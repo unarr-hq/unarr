@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
+use crate::mediafiles::mediainfo::probe_output;
 use crate::metadata::Upstreams;
 use crate::sync::Recover;
 
@@ -128,17 +129,21 @@ impl Fpcalc {
     /// not start.
     pub fn detect() -> Option<Fpcalc> {
         let path = fpcalc_path();
-        let output = Command::new(&path)
+        let child = Command::new(&path)
             .arg("-version")
             .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .ok()?;
-        let version = if output.status.success() {
-            parse_version(&String::from_utf8_lossy(&output.stdout))
-        } else {
-            tracing::warn!("Could not get fpcalc version (may be known issue with fpcalc v1.4)");
-            None
+        let version = match probe_output(child, "fpcalc", None) {
+            Ok(Some(output)) if output.status.success() => {
+                parse_version(&String::from_utf8_lossy(&output.stdout))
+            }
+            _ => {
+                tracing::warn!("Could not get fpcalc version (may be known issue with fpcalc v1.4)");
+                None
+            }
         };
         Some(Fpcalc {
             path,
@@ -176,7 +181,7 @@ impl Fpcalc {
         if !file.exists() {
             return None;
         }
-        let mut child = Command::new(&self.path)
+        let child = Command::new(&self.path)
             .args(&self.args)
             .arg(file)
             .stdin(Stdio::null())
@@ -184,21 +189,17 @@ impl Fpcalc {
             .stderr(Stdio::piped())
             .spawn()
             .ok()?;
-        let started = Instant::now();
-        loop {
-            match child.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) if started.elapsed() > FPCALC_TIMEOUT => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    tracing::warn!("fpcalc timed out.");
-                    return None;
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-                Err(_) => return None,
+        let output = match probe_output(child, "fpcalc", Some(Instant::now() + FPCALC_TIMEOUT)) {
+            Ok(Some(output)) => output,
+            Ok(None) => {
+                tracing::warn!("fpcalc timed out.");
+                return None;
             }
-        }
-        let output = child.wait_with_output().ok()?;
+            Err(e) => {
+                tracing::warn!("fpcalc error: {e}");
+                return None;
+            }
+        };
         if !output.status.success() {
             tracing::warn!("fpcalc error: {}", String::from_utf8_lossy(&output.stderr));
             return None;
