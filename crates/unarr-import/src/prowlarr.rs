@@ -294,9 +294,6 @@ pub fn import(legacy_db: &Path, db: &Db) -> anyhow::Result<ImportReport> {
         );
         let tx = conn.transaction()?;
         shared.write(&tx)?;
-        // A blank start seeds the "Standard" profile; the original's rows
-        // take its place.
-        tx.execute("DELETE FROM app_sync_profiles", [])?;
         for p in &app_sync_profiles {
             write_row(&tx, format_args!("AppSyncProfiles {}", p.id), |tx| {
                 store::prowlarr::insert_app_sync_profile(tx, p)
