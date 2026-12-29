@@ -16,6 +16,9 @@ an original (issue #9) is an entry of its own. How a version is cut:
 - Prowlarr: indexers are no longer removed or turned off in Sonarr, Radarr
   and Lidarr when Prowlarr's own data about them cannot be read. *Differs*
   from the original, which removes an indexer whose categories are unknown.
+- Radarr: *Clean Library* removes nothing when the number of pages of a TMDb
+  list cannot be read. It took the list for an empty one. *Differs* from the
+  original, which still does.
 
 ## 0.5.2 — 2026-12-28
 
