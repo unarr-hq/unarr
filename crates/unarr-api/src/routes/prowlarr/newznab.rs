@@ -227,13 +227,22 @@ fn server_url(headers: &HeaderMap, host: Option<&str>) -> String {
     format!("{scheme}://{name}:{port}")
 }
 
-/// The indexer of a served request: `None` when it is not one.
-async fn indexer_row(state: &AppState, id: i64) -> ApiResult<unarr_core::model::Provider> {
-    state
+/// `IndexerFactory.Get`: a stored indexer; not found when there is none of
+/// that id, or when it is a Cardigann one whose definition is gone.
+pub(super) async fn indexer_row(state: &AppState, id: i64) -> ApiResult<unarr_core::model::Provider> {
+    let row = state
         .db()
         .call(move |c| store::providers::get_provider(c, ProviderKind::Indexer, id))
         .await?
-        .ok_or_else(|| not_found(ProviderKind::Indexer, id))
+        .ok_or_else(|| not_found(ProviderKind::Indexer, id))?;
+    if row.implementation == "Cardigann" {
+        let file = row.settings["definitionFile"].as_str().unwrap_or("");
+        if let Err(e) = state.prowlarr().definition(file) {
+            tracing::debug!("Indexer '{}' has no definition: {e}", row.name);
+            return Err(not_found(ProviderKind::Indexer, id));
+        }
+    }
+    Ok(row)
 }
 
 /// `DisabledTill.ToLocalTime()` as .NET prints it, `M/d/yyyy h:mm:ss tt`.

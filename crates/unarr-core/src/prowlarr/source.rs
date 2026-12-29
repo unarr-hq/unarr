@@ -34,6 +34,11 @@ pub const BLOCKLIST: &[&str] = &[
     "tellytorrent",
 ];
 
+/// In the folder, the names of the definitions the last package held, one
+/// a line: what the server lists. The package is laid over the folder, so a
+/// definition the server removed stays there, and its indexer still works.
+pub const LISTED: &str = "listed.txt";
+
 /// The largest package read.
 const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -93,8 +98,14 @@ pub fn extract(data: &[u8], dir: &Path) -> anyhow::Result<usize> {
         }
         files.push((name, text));
     }
+    let listed: Vec<&str> = files
+        .iter()
+        .filter_map(|(name, _)| name.strip_suffix(".yml"))
+        .filter(|name| !BLOCKLIST.contains(name))
+        .collect();
+    let listed = (LISTED.to_string(), listed.join("\n").into_bytes());
     std::fs::create_dir_all(dir)?;
-    for (name, text) in &files {
+    for (name, text) in files.iter().chain([&listed]) {
         let target = dir.join(name);
         let partial = dir.join(format!(".{name}.{}.part", std::process::id()));
         std::fs::write(&partial, text)?;
@@ -129,6 +140,7 @@ mod tests {
         assert_eq!(extract(buf.get_ref(), &dir).unwrap(), 1);
         assert_eq!(std::fs::read_to_string(dir.join("a.yml")).unwrap(), "id: a\n");
         assert!(!dir.join("readme.md").exists());
+        assert_eq!(std::fs::read_to_string(dir.join(LISTED)).unwrap(), "a");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

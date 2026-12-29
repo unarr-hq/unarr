@@ -462,11 +462,20 @@ class AllowedPaths(unittest.TestCase):
 class Workflow(unittest.TestCase):
     """The workflow file keeps the rules of issue #9 it was written to."""
 
+    # The releases' workflow, and the called one with the jobs that record,
+    # test and open the PR.
     TEXT = (REPO / ".github" / "workflows" / "upstream.yml").read_text()
+    BUMP = (REPO / ".github" / "workflows" / "upstream-bump.yml").read_text()
+
+    def jobs(self) -> list[str]:
+        import re
+        return [job for text in (self.TEXT, self.BUMP)
+                for job in re.split(r"\n  (?=[a-z][a-z0-9-]*:\n)", text.split("\njobs:\n", 1)[1])
+                if re.match(r" *[a-z][a-z0-9-]*:\n", job)]
 
     def test_third_party_actions_are_pinned_to_a_commit(self):
         import re
-        uses = re.findall(r"uses:\s*([^\s#]+)", self.TEXT)
+        uses = re.findall(r"uses:\s*([^\s#]+)", self.TEXT + self.BUMP)
         self.assertTrue(uses)
         for ref in uses:
             if ref.startswith("./.github/workflows/"):  # a workflow of this repository, at this commit
@@ -474,7 +483,7 @@ class Workflow(unittest.TestCase):
             self.assertRegex(ref, r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$", ref)
 
     def test_no_expression_inside_a_run_block(self):
-        lines = self.TEXT.splitlines()
+        lines = (self.TEXT + self.BUMP).splitlines()
         inside, indent = False, 0
         for line in lines:
             stripped = line.lstrip()
@@ -488,8 +497,7 @@ class Workflow(unittest.TestCase):
                 inside, indent = True, depth
 
     def test_every_job_has_a_timeout_and_its_own_permissions(self):
-        import re
-        jobs = re.split(r"\n  (?=[a-z][a-z0-9-]*:\n)", self.TEXT.split("\njobs:\n", 1)[1])
+        jobs = self.jobs()
         names = []
         for job in jobs:
             name = job.split(":", 1)[0].strip()
@@ -502,10 +510,10 @@ class Workflow(unittest.TestCase):
                 self.assertNotIn("secrets: inherit", job, name)
                 continue
             self.assertIn("timeout-minutes:", job, name)
-        self.assertIn("record-radarr", names)
+        self.assertIn("record", names)
         # The jobs that run something of the new tarball hold no token.
-        for name in ("record-radarr", "test-radarr"):
-            job = next(j for j in jobs if j.startswith(name))
+        for name in ("record", "test"):
+            job = next(j for j in jobs if j.strip().startswith(f"{name}:"))
             self.assertIn("permissions: {}", job)
             self.assertNotIn("secrets.", job)
             self.assertNotIn("github.token", job)
@@ -527,12 +535,14 @@ class Workflow(unittest.TestCase):
     def test_every_personality_has_its_chain_of_jobs(self):
         import re
         for app in ("sonarr", "radarr", "prowlarr", "lidarr"):
-            for job in ("plan", "announce", "record", "test", "publish", "loop"):
+            for job in ("plan", "announce", "bump", "loop"):
                 self.assertRegex(self.TEXT, rf"(?m)^  {job}-{app}:$", f"{job}-{app}")
             # The job that writes may write only what the bump writes, and
             # the plan job is the one the app's choice starts.
             self.assertIn(f"if: github.event_name == 'schedule' || inputs.app == '{app}'", self.TEXT)
             self.assertRegex(self.TEXT, rf"env: {{ APP: {app} }}")
+            self.assertIn(f"    uses: ./.github/workflows/upstream-bump.yml\n    with:\n      app: {app}\n", self.TEXT)
+        self.assertIn('- cron: "23 5 * * 1"', self.TEXT)
         self.assertIn("options: [radarr, sonarr, prowlarr, lidarr]", self.TEXT)
 
     def test_the_tests_have_every_other_web_ui(self):
@@ -541,20 +551,21 @@ class Workflow(unittest.TestCase):
         # and Prowlarr's definitions: each test job fetches the others.
         apps = ("sonarr", "radarr", "prowlarr", "lidarr")
         for app in apps:
-            m = re.search(rf"env: {{ APP: {app}, OTHERS: ([a-z -]+) }}", self.TEXT)
+            m = re.search(rf"(?m)^      app: {app}\n      others: ([a-z -]+)$", self.TEXT)
             self.assertIsNotNone(m, app)
             self.assertEqual(sorted(m.group(1).split()),
                              sorted([f"ui-{a}" for a in apps if a != app] + ["prowlarr-definitions"]), app)
-        m = re.search(r"env: { APP: prowlarr-definitions, OTHERS: ([a-z -]+) }", self.TEXT)
+        definitions = (REPO / ".github" / "workflows" / "prowlarr-definitions.yml").read_text()
+        m = re.search(r"(?m)^      app: prowlarr-definitions\n      others: ([a-z -]+)$", definitions)
         self.assertEqual(sorted(m.group(1).split()), sorted(f"ui-{a}" for a in apps))
         # The fixture scripts' library folders, with their marker, for the
         # original that records: Lidarr's is /music.
-        self.assertIn("for d in /movies /tv /music /downloads; do", self.TEXT)
+        self.assertIn("for d in /movies /tv /music /downloads; do", self.BUMP)
 
     def test_the_makefile_has_the_targets_the_workflow_calls(self):
         import re
         makefile = (REPO / "Makefile").read_text()
-        for target in set(re.findall(r"make ([a-z][a-z-]*)-\"\$APP\"", self.TEXT)):
+        for target in set(re.findall(r"make ([a-z][a-z-]*)-\"\$APP\"", self.TEXT + self.BUMP)):
             for app in ("sonarr", "radarr", "prowlarr", "lidarr"):
                 self.assertRegex(makefile, rf"(?m)^{target}-{app}:", target)
 

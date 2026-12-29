@@ -191,7 +191,7 @@ async fn send(app: &axum::Router, method: &str, path: &str, body: Option<String>
         .method(method)
         .uri(path)
         .header("host", "127.0.0.1:9696")
-        .header("user-agent", "Python-urllib/3.13")
+        .header("user-agent", "Python-urllib/3.12")
         .header("X-Api-Key", API_KEY)
         .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
             [127, 0, 0, 1],
@@ -233,6 +233,8 @@ fn mode(name: &str) -> Mode {
             "lastStartTime",
         ]),
         "appprofile-delete-in-use" => Mode::Exact(&["description"]),
+        // The original keeps the results in a hash table.
+        n if n.starts_with("health") => Mode::Multiset(&[]),
         // A connection refused is worded by each runtime.
         "app-test-unreachable" => Mode::Exact(&["errorMessage"]),
         _ => Mode::Exact(&[]),
@@ -713,34 +715,33 @@ async fn an_unreadable_sync_profile_leaves_the_applications_untouched() {
     .await;
 }
 
-/// An indexer whose definition cannot be read has no known categories: at
-/// full sync it stays in the applications.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_indexer_without_a_readable_definition_stays_in_the_applications() {
-    let root = std::env::temp_dir().join(format!("unarr-prowlarr-no-definition-{}", std::process::id()));
+/// The indexer `id` alone, changed by `sql`, synced by force at full sync:
+/// it stays in its three applications. Answers with what they were asked.
+async fn stays_in_the_applications(id: i64, sql: &str) -> Vec<String> {
+    let root = std::env::temp_dir().join(format!("unarr-prowlarr-stays-{id}-{}", std::process::id()));
     let state = build_state(&root);
     let asked = holding_apps(&state).await;
+    // Nothing listens there: no indexer answers its capabilities.
+    state
+        .prowlarr()
+        .set_upstream(Some("http://127.0.0.1:1".to_string()));
     let mapped = || {
-        state.db().call(|c| {
+        state.db().call(move |c| {
             Ok(c.query_row(
-                "SELECT COUNT(*) FROM application_indexer_mapping WHERE indexer_id = 9",
-                [],
+                "SELECT COUNT(*) FROM application_indexer_mapping WHERE indexer_id = ?1",
+                [id],
                 |r| r.get::<_, i64>(0),
             )?)
         })
     };
-    // Alone, so that no other indexer is asked for its capabilities.
+    let sql = format!(
+        "DELETE FROM providers WHERE kind = 'indexer' AND id <> {id};
+         DELETE FROM application_indexer_mapping WHERE indexer_id <> {id};
+         UPDATE providers SET settings = {sql} WHERE kind = 'indexer' AND id = {id};"
+    );
     state
         .db()
-        .call(|c| {
-            c.execute_batch(
-                "DELETE FROM providers WHERE kind = 'indexer' AND id <> 9;
-                 DELETE FROM application_indexer_mapping WHERE indexer_id <> 9;
-                 UPDATE providers SET settings = json_set(settings, '$.definitionFile', 'gone')
-                 WHERE kind = 'indexer' AND id = 9;",
-            )?;
-            Ok(())
-        })
+        .call(move |c| Ok(c.execute_batch(&sql)?))
         .await
         .unwrap();
     assert_eq!(mapped().await.unwrap(), 3, "in the three applications");
@@ -750,12 +751,37 @@ async fn an_indexer_without_a_readable_definition_stays_in_the_applications() {
         .await
         .expect("the sync");
     let asked = asked.lock().unwrap().clone();
-    let compared = asked
-        .iter()
-        .filter(|a| a.starts_with("GET ") && a.rsplit('/').next().is_some_and(|l| l.parse::<i64>().is_ok()))
-        .count();
-    assert_eq!(compared, 3, "each application was asked for it: {asked:?}");
     assert!(asked.iter().all(|a| a.starts_with("GET ")), "{asked:?}");
     assert_eq!(mapped().await.unwrap(), 3);
     let _ = std::fs::remove_dir_all(&root);
+    asked
+}
+
+/// How many of `asked` read one indexer, and how many the schema.
+fn read_of(asked: &[String]) -> (usize, usize) {
+    let last = |a: &&String| a.rsplit('/').next().unwrap_or("").to_string();
+    (
+        asked.iter().filter(|a| last(a).parse::<i64>().is_ok()).count(),
+        asked.iter().filter(|a| last(a) == "schema").count(),
+    )
+}
+
+/// The definition cannot be read: as the original, each application is
+/// asked for its schema, then the sync of that indexer fails.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_indexer_without_a_readable_definition_stays_in_the_applications() {
+    let asked = stays_in_the_applications(9, "json_set(settings, '$.definitionFile', 'gone')").await;
+    assert_eq!(read_of(&asked), (0, 3), "{asked:?}");
+}
+
+/// A Newznab server that does not answer, with no capabilities stored, has
+/// no known categories: the original removes it, Unarr does not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_indexer_without_known_categories_stays_in_the_applications() {
+    let asked = stays_in_the_applications(1, "json_remove(settings, '$.capabilities')").await;
+    assert_eq!(
+        read_of(&asked),
+        (3, 3),
+        "each application was asked for it: {asked:?}"
+    );
 }

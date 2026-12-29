@@ -382,17 +382,17 @@ class GoldenList:
 
 def parse_requests(text: str) -> list[str]:
     """The names a request list records, in order (record-golden.py's format):
-    `sleep N` and `mock - ...` record nothing, `script NAME` the runs of
-    the custom script."""
+    `sleep N`, `wait PATH SECONDS` and `mock - ...` record nothing, `script
+    NAME` the runs of the custom script, `sql NAME` a query's rows."""
     names = []
     for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         parts = line.split()
-        if parts[0] == "sleep":
+        if parts[0] in ("sleep", "wait"):
             continue
-        name = parts[1] if parts[0] in ("mock", "script") and len(parts) > 1 else parts[0]
+        name = parts[1] if parts[0] in ("mock", "script", "sql") and len(parts) > 1 else parts[0]
         if name == "-":
             continue
         if not NAME.match(name):

@@ -129,6 +129,15 @@ class Triage(Upstream):
         self.assertEqual(rep["changed"], [])
         self.assertIn("Nothing to do", text)
 
+    def test_the_workflow_is_told_whether_anything_changed(self):
+        output = self.tmp / "github-output"
+        for target, expect in ((self.pin, "changed=false\nfailed=false\n"),
+                               (self.change, "changed=true\nfailed=false\n")):
+            output.write_text("")
+            with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}):
+                self.triage("--target", target)
+            self.assertEqual(output.read_text(), expect)
+
     def test_a_target_before_the_pin_is_refused(self):
         self.pinfile.write_text(f"commit = {self.change}\nschema = 12\n")
         with self.assertRaises(SystemExit):
@@ -164,8 +173,19 @@ class Runs(Upstream):
         # The pinned copy is back where the tests read it.
         self.assertEqual(sorted(p.name for p in self.dest.iterdir()), ["COMMIT", "eztv.yml"])
         self.assertEqual((self.dest / "eztv.yml").read_text(), "pinned\n")
+        # The goldens are the old copy's: a difference, not a failure.
+        self.assertFalse(dt.failed(rep))
+        self.assertIn("| list | `contract_prowlarr` | differs: 3 passed, 1 failed |", text)
+        self.assertIn("- list: `contract_prowlarr::golden_responses_match`", text)
+
+    def test_a_definition_the_engine_cannot_read_is_a_failure(self):
+        def run_tests(name, logs):
+            return {"status": "failed" if name == "all" else "ok", "passed": 0, "failed": int(name == "all"),
+                    "failures": [], "exit": 0}
+
+        with mock.patch.object(dt, "run_tests", run_tests):
+            rep, _ = self.triage("--target", self.change, "--run")
         self.assertTrue(dt.failed(rep))
-        self.assertIn("| list | `contract_prowlarr` | failed: 3 passed, 1 failed |", text)
 
     def test_a_run_with_nothing_of_its_own_is_skipped(self):
         with mock.patch.object(dt, "run_tests", side_effect=AssertionError("no test should run")):
@@ -203,6 +223,29 @@ class Runs(Upstream):
         self.assertEqual(out.returncode, 0)
 
 
+def tested(**over) -> dict:
+    """A test job's tests.json: green, but for what `over` says of cargo."""
+    cargo = {"passed": 9, "failed": 0, "exit": 0, "compile_errors": [], "failed_targets": [], "failures": []}
+    return {"cargo": dict(cargo, **over), "scripts": {"exit": 0, "failures": []}, "seconds": 1.0}
+
+
+def failure(name: str, rerun: str) -> dict:
+    return {"name": name, "target": "tests/contract_prowlarr", "args": [], "output": [], "rerun": rerun}
+
+
+class StillFailing(unittest.TestCase):
+    def test_only_what_fails_again_counts(self):
+        self.assertEqual(dt.still_failing(tested()), [])
+        flaky, broken = failure("flaky", "passed"), failure("broken", "failed")
+        self.assertEqual(dt.still_failing(tested(exit=101, failed=1, failures=[flaky])), [])
+        self.assertEqual(dt.still_failing(tested(exit=101, failed=2, failures=[flaky, broken])), ["broken"])
+
+    def test_a_run_that_failed_with_no_test_named_is_not_green(self):
+        self.assertEqual(dt.still_failing(tested(exit=101)), ["cargo test (exit 101)"])
+        scripts = dict(tested(), scripts={"exit": 2, "failures": []})
+        self.assertEqual(dt.still_failing(scripts), ["make test-scripts (exit 2)"])
+
+
 class Issue(Upstream):
     def test_no_issue_without_a_failed_run(self):
         rep, _ = self.triage("--target", self.change)
@@ -214,9 +257,28 @@ class Issue(Upstream):
     def test_one_issue_unless_one_is_open(self):
         report = self.tmp / "report.json"
         rep, _ = self.triage("--target", self.change)
-        rep["runs"] = {"list": {"status": "failed", "passed": 1, "failed": 1, "failures": ["t"]}}
+        rep["runs"] = {"all": {"status": "failed", "passed": 1, "failed": 1, "failures": ["t"]}}
         report.write_text(json.dumps(rep))
-        calls = []
+        self.check_issue(report, [], "- all: `t`")
+
+    def test_the_tests_that_fail_after_the_recording_open_it_too(self):
+        report, results = self.tmp / "report.json", self.tmp / "tested"
+        rep, _ = self.triage("--target", self.change)
+        rep["runs"] = {"list": {"status": "differs", "passed": 1, "failed": 1, "failures": ["t"]}}
+        report.write_text(json.dumps(rep))
+        results.mkdir()
+        (results / "tests.json").write_text(json.dumps(tested()))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            dt.main(["issue", "--report", str(report), "--tested", str(results)])
+        self.assertIn("no issue", out.getvalue())
+        broken = tested(exit=101, failed=1, failures=[failure("golden_responses_match", "failed")])
+        (results / "tests.json").write_text(json.dumps(broken))
+        self.check_issue(report, ["--tested", str(results)], "- `golden_responses_match`")
+
+    def check_issue(self, report: Path, extra: list[str], text: str) -> None:
+        real = dt._load
+        calls, bodies = [], []
 
         class FakeGitHub:
             def __init__(self, repo, token, api):
@@ -228,16 +290,20 @@ class Issue(Upstream):
 
             def call(self, method, path, body=None):
                 calls.append((method, path, body["title"]))
+                bodies.append(body["body"])
                 return {"number": 7}
 
         checker = mock.Mock(GitHub=FakeGitHub)
         for open_number, expect in ((None, "opened issue #7"), (12, "issue #12 is open")):
             calls.clear()
             out = io.StringIO()
-            with contextlib.redirect_stdout(out), mock.patch.object(dt, "_load", return_value=checker):
-                dt.main(["issue", "--report", str(report)])
+            with contextlib.redirect_stdout(out), mock.patch.object(
+                    dt, "_load", lambda name, file: checker if name == "metadata_check" else real(name, file)):
+                dt.main(["issue", "--report", str(report), *extra])
             self.assertIn(expect, out.getvalue())
             self.assertEqual(("POST", "/issues", dt.ISSUE_TITLE) in calls, open_number is None)
+        self.assertEqual(len(bodies), 1)
+        self.assertIn(text, bodies[0])
 
 
 class ThePin(unittest.TestCase):

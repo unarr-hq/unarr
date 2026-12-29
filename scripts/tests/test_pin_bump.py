@@ -94,8 +94,10 @@ class PinAndCursor(Temp):
 class RequestLists(Temp):
     def test_names_recorded_by_a_list(self):
         text = "# header\n\nsystem-status GET /api/v3/system/status\nsleep 5\nmock - POST /control/x\n" \
-               "mock mock-sent GET /control/sent\nmovie-add POST /api/v3/movie bodies/movie.json\nscript script-add\n"
-        self.assertEqual(bump.parse_requests(text), ["system-status", "mock-sent", "movie-add", "script-add"])
+               "mock mock-sent GET /control/sent\nwait /api/v3/command/{id:x} 900\n" \
+               "sql mapping-sync SELECT 1 FROM X\nmovie-add POST /api/v3/movie bodies/movie.json\nscript script-add\n"
+        self.assertEqual(bump.parse_requests(text), ["system-status", "mock-sent", "mapping-sync", "movie-add",
+                                                     "script-add"])
         with self.assertRaises(SystemExit):
             bump.parse_requests("../escape GET /x\n")
 

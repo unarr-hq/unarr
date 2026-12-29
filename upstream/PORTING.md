@@ -53,7 +53,7 @@ A port of Prowlarr (phase 5, decision 6) differs in these points only:
   them out, saying so. `docs/originals-comparison.md` is measured with
   `make compare-prowlarr`.
 - **The definitions are not the release's.** `upstream/prowlarr-definitions.pin`
-  is a cursor of its own, triaged weekly against the mocks (`make
+  is a cursor of its own, triaged daily against the mocks (`make
   upstream-prowlarr-definitions`, `upstream/README.md`, "Prowlarr's
   definitions"); a port does not move it, unless the release changes the
   schema version the original asks the server for.

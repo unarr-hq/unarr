@@ -1070,14 +1070,7 @@ impl Service {
         );
         data.insert("source".into(), criteria.source.clone());
         data.insert("host".into(), criteria.host.clone());
-        data.insert(
-            "queryResults".into(),
-            if answer.is_some() || query.results > 0 {
-                query.results.to_string()
-            } else {
-                String::new()
-            },
-        );
+        data.insert("queryResults".into(), query.results.to_string());
         data.insert("url".into(), answer.map(|a| a.url.clone()).unwrap_or_default());
         data.insert("cached".into(), if cached { "1" } else { "0" }.into());
         let event = if criteria.is_rss() {

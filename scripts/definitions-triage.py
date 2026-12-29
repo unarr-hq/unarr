@@ -4,7 +4,7 @@
 The definitions are a second upstream of the Prowlarr personality (phase 5,
 decision 6C): users get them at run time as the original does (decision 7),
 and the repository keeps a pinned copy, ``upstream/prowlarr-definitions.pin``,
-which is also their cursor. This script is the weekly triage of that cursor:
+which is also their cursor. This script is the daily triage of that cursor:
 it says which definitions changed upstream since the pin and, with ``--run``,
 runs them against the mocks, so that a change that breaks Unarr's engine is
 known before the users meet it::
@@ -12,7 +12,7 @@ known before the users meet it::
     scripts/definitions-triage.py triage --fetch
     scripts/definitions-triage.py triage --fetch --run          # the tests too
     scripts/definitions-triage.py triage --target <commit> --format json
-    scripts/definitions-triage.py issue --report .cache/upstream-definitions/report.json
+    scripts/definitions-triage.py issue --report .cache/upstream-definitions/report.json [--tested DIR]
 
 ``triage``:
 
@@ -32,9 +32,11 @@ known before the users meet it::
   ``list``
       the pinned copy with the list's definitions at the target laid over
       it: ``tests/contract_prowlarr.rs``, the list's searches, logins and
-      downloads against the mocks, compared with the original's goldens.
-      A failure is a change of a definition on the list that the engine,
-      or the mock's hand-made pages, no longer follows.
+      downloads against the mocks, compared with the goldens the original
+      recorded with the pinned copy. It never fails the triage: any change
+      of a definition on the list makes them differ (``differs``), and what
+      Unarr does with it is compared once the original has recorded with
+      the new copy (``scripts/definitions-bump.py``).
   ``all``
       every definition at the target: ``tests/cardigann_sweep.rs``, each
       definition loaded and its selectors, filters and templates checked,
@@ -46,10 +48,14 @@ Writes ``report.json`` and ``report.md`` in ``--out`` (default
 ``<UNARR_CACHE or .cache>/upstream-definitions``), prints the Markdown, and
 appends it to the job's summary when ``GITHUB_STEP_SUMMARY`` is set. It
 never moves the pin: ``scripts/definitions-bump.py`` does, after a triage
-that passed (``upstream/README.md``, "The pin moves by itself").
+that passed (``upstream/README.md``, "The pin moves by itself"). In
+``GITHUB_OUTPUT``: ``changed`` (a definition changed since the pin) and
+``failed``.
 
 ``issue`` opens the issue "Prowlarr definitions: an upstream change fails
-the tests" when a run failed, unless one with that title is open.
+the tests" when the run ``all`` failed or, with ``--tested``, when the tests
+still fail after the recording (the test job's ``tests.json``), unless one
+with that title is open.
 
 No tracker or indexer is contacted: the tests answer from the mocks. Upstream
 text (commit subjects, file names) is untrusted data, printed in code spans.
@@ -323,6 +329,18 @@ def failed(rep: dict) -> bool:
     return any(r.get("status") == "failed" for r in (rep.get("runs") or {}).values())
 
 
+def still_failing(tests: dict) -> list[str]:
+    """What fails in a bump's ``tests.json``, the tests that passed when run
+    again left out; empty when all is green."""
+    cargo, scripts = tests["cargo"], tests["scripts"]
+    names = [f["name"] for f in cargo["failures"] if f.get("rerun") != "passed"]
+    if cargo["exit"] != 0 and (cargo.get("compile_errors") or not cargo["failures"]):
+        names.append(f"cargo test (exit {cargo['exit']})")
+    if scripts["exit"] != 0:
+        names += [f["name"] for f in scripts["failures"]] or [f"make test-scripts (exit {scripts['exit']})"]
+    return names
+
+
 # --- main ---------------------------------------------------------------------
 
 
@@ -370,13 +388,13 @@ def cmd_triage(args) -> int:
     text = render(rep)
     (out / "report.md").write_text(text)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
+    if summary and (args.run or not commits):
         with open(summary, "a", encoding="utf-8") as f:
             f.write(text)
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a", encoding="utf-8") as f:
-            f.write(f"failed={str(failed(rep)).lower()}\n")
+            f.write(f"changed={str(bool(commits)).lower()}\nfailed={str(failed(rep)).lower()}\n")
     if args.format == "json":
         json.dump(rep, sys.stdout, indent=2, ensure_ascii=True)
         print()
@@ -409,6 +427,8 @@ def run_both(repo_dir: Path, pin: Pin, target: str, changed: list[dict], logs: P
 
         log(f"run list: the pinned copy with {', '.join(listed)} at {target[:12]}")
         runs["list"] = with_definitions(lay_list, lambda: run_tests("list", logs))
+        if runs["list"]["status"] == "failed":
+            runs["list"]["status"] = "differs"
     if not changed:
         runs["all"] = {"status": "skipped", "why": "no definition changed"}
     else:
@@ -422,7 +442,11 @@ def cmd_issue(args) -> int:
     rep = json.loads(args.report.read_text())
     if not isinstance(rep, dict) or not isinstance(rep.get("pin"), dict) or not isinstance(rep.get("target"), dict):
         die("the report is not a triage's")
-    if not failed(rep):
+    broken: list[str] = []
+    if args.tested:
+        workflow = _load("upstream_workflow", "upstream-workflow.py")
+        broken = still_failing(workflow.check_tests(json.loads((args.tested / "tests.json").read_text())))
+    if not failed(rep) and not broken:
         print("no run failed: no issue")
         return 0
     checker = _load("metadata_check", "metadata-check.py")
@@ -432,11 +456,15 @@ def cmd_issue(args) -> int:
     if found:
         print(f"issue #{found} is open with the same title: no second one")
         return 0
-    body = render(rep) + ("\nThe definitions users get at run time come from the Servarr server, as the "
-                          "original's (phase 5, decision 7): this change reaches them before a new pin. "
-                          "Fix the engine or the mock's pages: the first weekly run that passes then moves "
-                          "`upstream/prowlarr-definitions.pin` (`upstream/README.md`, \"The pin moves by "
-                          "itself\").\n")
+    body = render(rep)
+    if broken:
+        body += "\nThe tests that still fail after the pinned original recorded with the new copy:\n\n"
+        body += "".join(f"- {md_code(n, 160)}\n" for n in broken[:40])
+    body += ("\nThe definitions users get at run time come from the Servarr server, as the "
+             "original's (phase 5, decision 7): this change reaches them before a new pin. "
+             "Fix the engine or the mock's pages: the first daily run that passes then moves "
+             "`upstream/prowlarr-definitions.pin` (`upstream/README.md`, \"The pin moves by "
+             "itself\").\n")
     issue = gh.call("POST", "/issues", {"title": ISSUE_TITLE, "body": body})
     print(f"opened issue #{issue.get('number') if isinstance(issue, dict) else '?'}")
     return 0
@@ -455,6 +483,7 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("--format", choices=("markdown", "json"), default="markdown")
     i = sub.add_parser("issue", help="open the issue of a failed run, unless one is open")
     i.add_argument("--report", type=Path, required=True)
+    i.add_argument("--tested", type=Path, help="the test job's results (tests.json), after the recording")
     args = ap.parse_args(argv)
     try:
         return cmd_triage(args) if args.cmd == "triage" else cmd_issue(args)

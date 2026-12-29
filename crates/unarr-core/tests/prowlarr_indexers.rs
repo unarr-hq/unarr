@@ -259,12 +259,16 @@ fn a_folder_that_lacks_a_definition_falls_back_to_the_built_in_copy() {
     }
     let dir = std::env::temp_dir().join(format!("unarr-prowlarr-partial-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(definitions_dir().join("eztv.yml"), dir.join("eztv.yml")).unwrap();
+    std::fs::copy(
+        definitions_dir().join("limetorrents.yml"),
+        dir.join("limetorrents.yml"),
+    )
+    .unwrap();
     let partial = Definitions::from_dir(&dir);
     let builtin = Definitions::embedded();
     assert_eq!(partial.files(), builtin.files());
     assert!(partial.load("thepiratebay").is_ok());
-    assert!(partial.load("eztv").is_ok());
+    assert!(partial.load("limetorrents").is_ok());
     assert!(partial.load("no-such-definition").is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
