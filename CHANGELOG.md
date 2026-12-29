@@ -24,13 +24,13 @@ an original (issue #9) is an entry of its own. How a version is cut:
   takes the file found, where their scan fails.
 - Sonarr and Radarr: a link that leads to itself has the size of the link.
 - Sonarr: a link that leads nowhere is not imported.
-- Sonarr: the permissions of the settings go to the subtitle or other extra
-  file that was in the download, not to its copy in the library, as in the
-  original.
 - Lidarr: a renamed file gets the permissions of the settings.
-- Lidarr: a link has its own size, not that of the file it leads to, hidden
-  files are not added, and of two equally good files the first in the order of
-  the disk is imported.
+- Lidarr: hidden files are not added, and those already in the library are
+  forgotten, as in the original. The files stay on the disk.
+- Lidarr: of two equally good files the first in the order of the disk is
+  imported.
+- Lidarr: the keys in the answers of the indexers are hidden in the log, as in
+  the original.
 
 ## 0.5.3 — 2026-12-29
 

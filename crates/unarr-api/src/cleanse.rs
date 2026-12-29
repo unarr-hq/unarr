@@ -228,6 +228,23 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             &["info_hash", "token", "key"],
             r#"(?i)"(info_hash|token|((pass|rss)[- _]?key))":"(?<secret>[^&=]+?)""#,
         ),
+        // Lidarr's own: the keys in the indexers' JSON answers.
+        Rule {
+            only: &[Personality::Lidarr],
+            ..rule(
+                &["avistaz"],
+                r"(?i)avistaz\.[a-z]{2,3}\\/rss\\/download\\/(?<secret>[^&=]+?)\\/(?<secret2>[^&=]+?)\.torrent",
+            )
+        },
+        // Three rules in the original. The last comma is only looked at,
+        // so that one key right after another goes too.
+        Rule {
+            only: &[Personality::Lidarr],
+            ..rule(
+                &["info_hash", "key"],
+                r#"(?i),"(info_hash|(pass|rss)[- _]?key)":"(?<secret>[^&=]+?)"(?=,)"#,
+            )
+        },
         // Discord
         rule(
             &["/api/webhooks/"],
@@ -542,6 +559,24 @@ mod tests {
         }
         for personality in [Personality::Sonarr, Personality::Lidarr] {
             assert_eq!(cleanse_for(Some(personality), case), case);
+        }
+    }
+
+    /// `CleanseLogMessageFixture`'s cases of Lidarr alone.
+    #[test]
+    fn lidarr_removes_the_keys_in_an_indexers_answer() {
+        for (text, cleansed) in [
+            (
+                r#""download":"https:\/\/avistaz.to\/rss\/download\/2b51db35\/tb51db35.torrent","#,
+                r#""download":"https:\/\/avistaz.to\/rss\/download\/(removed)\/(removed).torrent","#,
+            ),
+            (
+                r#"{"id":1,"info_hash":"2b51db35","passkey":"2b51db35","rss_key":"2b51db35","x":1}"#,
+                r#"{"id":1,"info_hash":"(removed)","passkey":"(removed)","rss_key":"(removed)","x":1}"#,
+            ),
+        ] {
+            assert_eq!(cleanse_for(Some(Personality::Lidarr), text), cleansed);
+            assert_eq!(cleanse_for(Some(Personality::Sonarr), text), text);
         }
     }
 
