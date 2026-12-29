@@ -257,14 +257,17 @@ pub fn filter_existing(
 ) -> Vec<String> {
     let known: Vec<String> = existing
         .iter()
-        .map(|f| super::join(&series.path, &f.relative_path))
+        .map(|f| super::composed(&super::join(&series.path, &f.relative_path)).into_owned())
         .collect();
     if known.is_empty() {
         return files.to_vec();
     }
     files
         .iter()
-        .filter(|f| !known.iter().any(|k| super::path_equals_in_any_form(k, f)))
+        .filter(|f| {
+            let file = super::composed(f);
+            !known.iter().any(|k| super::path_equals(k, &file))
+        })
         .cloned()
         .collect()
 }

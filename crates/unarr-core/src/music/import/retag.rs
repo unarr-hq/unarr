@@ -467,7 +467,7 @@ pub fn write_tags(
         return Ok(None);
     }
     // `UpdateTrackfileSizeAndModified`.
-    let meta = std::fs::symlink_metadata(&path)?;
+    let meta = std::fs::metadata(&path)?;
     let size = meta.len() as i64;
     let modified = meta
         .modified()

@@ -423,9 +423,12 @@ pub fn import_episode(
                 Ok(None) => {}
                 Ok(Some(relative)) => {
                     extra.relative_path = relative;
-                    // The permissions go to the path the file came from, as
-                    // the original applies them.
-                    transfer::set_permissions(config, Path::new(path));
+                    // Not in Sonarr, which sets those of the file it came
+                    // from (`docs/DESIGN.md`, section 33).
+                    transfer::set_permissions(
+                        config,
+                        Path::new(&super::join(&series.path, &extra.relative_path)),
+                    );
                     let mut row = extra.clone();
                     db.call_blocking(move |conn| {
                         upsert(conn, &mut row, now)?;
@@ -455,7 +458,7 @@ pub fn import_episode(
         match import_file(config, series, episode_file, &path, read_only, "", &extension) {
             Ok(None) => {}
             Ok(Some(relative)) => {
-                transfer::set_permissions(config, Path::new(&path));
+                transfer::set_permissions(config, Path::new(&super::join(&series.path, &relative)));
                 let mut row = ExtraFile::new(Kind::Other, series, episode_file, relative, &extension);
                 db.call_blocking(move |conn| {
                     upsert(conn, &mut row, now)?;
@@ -875,9 +878,6 @@ mod tests {
         };
         let mut config = MediaManagementConfig {
             extra_file_extensions: "srt, .nfo".into(),
-            set_permissions_linux: true,
-            chmod_folder: "770".into(),
-            copy_using_hardlinks: false,
             ..Default::default()
         };
         let now = Utc::now();
@@ -908,19 +908,6 @@ mod tests {
             download.join("Show.S01E01.1080p.WEB-GRP.en.srt").is_file(),
             "the source stays"
         );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-            let made = mode(&video);
-            let season = Path::new(&lib.series.path).join("Season 01");
-            for (from, to) in [("en.srt", "en.srt"), ("nfo", "nfo")] {
-                let from = download.join(format!("Show.S01E01.1080p.WEB-GRP.{from}"));
-                assert_eq!(mode(&from), 0o660, "the permissions go to the source");
-                let to = season.join(format!("Show - S01E01 - Pilot.{to}"));
-                assert_eq!(mode(&to), made, "and not to its copy");
-            }
-        }
         let rows = lib.rows();
         let italian = rows
             .iter()

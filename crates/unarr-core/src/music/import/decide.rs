@@ -188,7 +188,7 @@ fn filter_unchanged(db: &Db, files: Vec<String>, filter: FilterFiles) -> Vec<Str
             if filter == FilterFiles::Matched && !matched {
                 return true;
             }
-            let meta = std::fs::symlink_metadata(f).ok();
+            let meta = std::fs::metadata(f).ok();
             let disk_size = meta.as_ref().map_or(0, |m| m.len() as i64);
             let disk_modified = meta.and_then(|m| m.modified().ok()).map(DateTime::<Utc>::from);
             let stored = crate::music::decision::parse_date(modified);
@@ -216,7 +216,9 @@ pub fn local_tracks(
     let mut tracks = Vec::with_capacity(files.len());
     for (i, path) in files.into_iter().enumerate() {
         tracing::debug!("Reading file {}/{count}", i + 1);
-        let meta = std::fs::symlink_metadata(&path).ok();
+        // Of the file a link leads to: Lidarr takes the link's own size and
+        // time (`docs/DESIGN.md`, section 33).
+        let meta = std::fs::metadata(&path).ok();
         let file_track_info = crate::music::tags::read_tags(Path::new(&path));
         let mut t = MusicLocalTrack {
             local: LocalTrack {
@@ -384,7 +386,7 @@ pub fn import_decisions(
                         None => {
                             let mut t = MusicLocalTrack {
                                 local: lt.clone(),
-                                modified: std::fs::symlink_metadata(&lt.path)
+                                modified: std::fs::metadata(&lt.path)
                                     .and_then(|m| m.modified())
                                     .ok()
                                     .map(DateTime::<Utc>::from),
@@ -903,25 +905,15 @@ fn track_specifications(
     out
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
-
     use super::*;
-    use crate::music::fingerprint::AllowFingerprinting;
-    use crate::Personality;
-
-    fn temp(test: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("unarr-music-decide-{}-{test}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     #[test]
     fn hidden_files_are_not_listed_and_a_folders_files_come_first() {
         // The folder asked for may be hidden itself.
-        let dir = temp("listed").join(".music");
+        let dir = std::env::temp_dir().join(format!(".unarr-music-listed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         for folder in ["A", ".hidden/B"] {
             std::fs::create_dir_all(dir.join(folder)).unwrap();
         }
@@ -939,32 +931,6 @@ mod tests {
             audio_files(&dir, true).unwrap(),
             [dir.join("b.flac"), dir.join("A/a.flac")].map(|f| f.to_string_lossy().into_owned())
         );
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
-    }
-
-    #[test]
-    fn a_link_has_its_own_size_and_time() {
-        let dir = temp("link");
-        let (file, link) = (dir.join("file.flac"), dir.join("link.flac"));
-        std::fs::write(&file, b"more than the name of the file it leads to").unwrap();
-        let old = std::time::SystemTime::UNIX_EPOCH;
-        std::fs::File::open(&file).unwrap().set_modified(old).unwrap();
-        symlink("file.flac", &link).unwrap();
-        let env = DecisionEnv {
-            db: Db::open_in_memory_for(Personality::Lidarr).unwrap(),
-            acoustid: None,
-            fpcalc: None,
-            allow_fingerprinting: AllowFingerprinting::Never,
-            metadata: None,
-            config: Default::default(),
-            tags: Default::default(),
-            now: Utc::now(),
-            changes: Default::default(),
-        };
-        let files = vec![link.to_string_lossy().into_owned()];
-        let (tracks, _) = local_tracks(&env, files, None, None, FilterFiles::None);
-        assert_eq!(tracks[0].local.size, "file.flac".len() as i64);
-        assert!(tracks[0].modified.unwrap() > DateTime::<Utc>::from(old));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

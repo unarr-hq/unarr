@@ -4263,3 +4263,20 @@ could not settle it. What changed, and what was decided on the way:
   `make fpcalc-armv7` is the same recipe for 32-bit ARM (ARMv7-A,
   VFPv3-D16, no NEON), with FFmpeg's assembly disabled: zig does not
   assemble it, and fpcalc's work is light.
+
+## 33. Files out of the ordinary (issue #288)
+
+What the comparison on unusual data found, and Unarr keeps as it is:
+
+- **The permissions of an extra go to the file in the library.** Sonarr
+  sets those of the path a subtitle or another extra came from
+  (`SubtitleService`, `OtherExtraService`): the file in the library is left
+  without what the settings ask for, and the one still in the download
+  changes. *Differs*, for Sonarr. Radarr, whose original does the same, is
+  as the original.
+- **A link in Lidarr has the size and the time of the file it leads to.**
+  Lidarr takes the link's own: about 100 bytes for each track of a library
+  of links, and totals to match. *Differs*.
+- **A file known under the other Unicode form of its name**, the only one
+  on the disk: the scan of Sonarr and Radarr keeps the old row and fails.
+  Unarr drops the row and takes the file it finds. *Differs*.

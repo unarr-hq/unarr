@@ -213,12 +213,14 @@ pub fn path_equals(a: &str, b: &str) -> bool {
     )
 }
 
-/// `PathEqualityComparer`: [`path_equals`], one letter written in either
-/// Unicode form being the same letter.
-pub fn path_equals_in_any_form(a: &str, b: &str) -> bool {
-    path_equals(a, b)
-        || (!(a.is_ascii() && b.is_ascii())
-            && path_equals(&a.nfc().collect::<String>(), &b.nfc().collect::<String>()))
+/// The composed Unicode form, in which `PathEqualityComparer` compares two
+/// paths: one letter written in either form is the same letter.
+pub fn composed(path: &str) -> std::borrow::Cow<'_, str> {
+    if path.is_ascii() {
+        path.into()
+    } else {
+        path.nfc().collect::<String>().into()
+    }
 }
 
 /// Whether two paths name one folder once their `.` and `..` are resolved,

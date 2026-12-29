@@ -114,7 +114,7 @@ fn map_item(
     let size = decision
         .item
         .as_ref()
-        .and_then(|t| std::fs::symlink_metadata(t.path()).ok())
+        .and_then(|t| std::fs::metadata(t.path()).ok())
         .map_or(0, |m| m.len() as i64);
     ManualItem {
         decision,
@@ -217,7 +217,7 @@ pub fn media_files(
         return files
             .into_iter()
             .map(|f| {
-                let size = std::fs::symlink_metadata(&f).map_or(0, |m| m.len() as i64);
+                let size = std::fs::metadata(&f).map_or(0, |m| m.len() as i64);
                 let t = MusicLocalTrack {
                     local: LocalTrack {
                         path: f,
@@ -429,7 +429,7 @@ pub fn execute(
                 .cloned();
             let track = tracks.next();
             let more_tracks = tracks.collect();
-            let meta = std::fs::symlink_metadata(&file.path).ok();
+            let meta = std::fs::metadata(&file.path).ok();
             let local = MusicLocalTrack {
                 local: LocalTrack {
                     path: file.path.clone(),

@@ -12,7 +12,7 @@ use crate::decision::upgradable;
 use crate::downloadclients::DownloadClientItem;
 use crate::mediafiles::decide::Probes;
 use crate::mediafiles::sample::DetectSampleResult;
-use crate::mediafiles::{file_name, is_parent_path, join};
+use crate::mediafiles::{composed, file_name, is_parent_path, join, path_equals};
 use crate::model::{CustomFormat, ReleaseType};
 use crate::movies::decision::{MovieCatalog, MovieLookup, StoreMovieLookup};
 use crate::movies::formats::facts;
@@ -299,7 +299,7 @@ fn decide(
 pub fn filter_existing(files: &[String], existing: &[MovieFile], movie: &Movie) -> Vec<String> {
     let known: Vec<String> = existing
         .iter()
-        .map(|f| join(&movie.path, &f.relative_path))
+        .map(|f| composed(&join(&movie.path, &f.relative_path)).into_owned())
         .collect();
     if known.is_empty() {
         return files.to_vec();
@@ -307,9 +307,8 @@ pub fn filter_existing(files: &[String], existing: &[MovieFile], movie: &Movie) 
     files
         .iter()
         .filter(|f| {
-            !known
-                .iter()
-                .any(|k| crate::mediafiles::path_equals_in_any_form(k, f))
+            let file = composed(f);
+            !known.iter().any(|k| path_equals(k, &file))
         })
         .cloned()
         .collect()
