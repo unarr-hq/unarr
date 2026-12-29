@@ -3579,10 +3579,11 @@ could not settle it. What changed, and what was decided on the way:
   while starting, the cache headers, the action (`api/lib.rs`). The request
   log sits after the host filter and before the path rewrite, as
   `LoggingMiddleware` sits after `UseHostFiltering`.
-- **The limits of a connection.** The head of a request has 30 seconds to
-  arrive (`unarr_api::server`), as Kestrel's `RequestHeadersTimeout`; the
-  connection is then closed, without Kestrel's 408. The same 30 seconds hold
-  for a connection kept open between two requests, where Kestrel waits 130.
+- **The limits of a connection.** A connection waits 130 seconds for the head of
+  a request, the first or the next (`unarr_api::server`), and is then closed.
+  That is Kestrel's `KeepAliveTimeout`, above the time reverse proxies keep an
+  idle connection. hyper has one timer for both cases; Kestrel gives a head
+  under way 30 seconds and answers 408.
   Uploads, answers and SignalR's WebSockets have no such limit, and TCP
   keepalive finds the clients that are gone.
 - **Static files are kept a year.** `CacheableSpecification` is applied as

@@ -22,7 +22,7 @@ an original (issue #9) is an entry of its own. How a version is cut:
   are open, and so does the restore of a backup. After this update you log in
   once more. *Differs* from the originals, where they last until they expire.
 - Sonarr, Radarr, Lidarr and Prowlarr: a connection that sends no complete
-  request within 30 seconds is closed, similar to the originals.
+  request within 130 seconds is closed, similar to the originals.
 - Sonarr, Radarr, Lidarr and Prowlarr: in the log files, the lines of a message
   after the first are indented. *Differs* from the originals, which write them
   as they are.

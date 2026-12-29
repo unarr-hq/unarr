@@ -1,5 +1,6 @@
-//! The HTTP server: `axum::serve` with the limits Kestrel, the originals'
-//! server, has by default and axum gives no way to set.
+//! The HTTP server: `axum::serve` with a limit on how long a connection waits
+//! for a request, as Kestrel, the originals' server, has by default and axum
+//! gives no way to set.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -12,10 +13,14 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::{TcpListener, TcpStream};
 use tower::ServiceExt;
 
-/// `RequestHeadersTimeout`: how long a client has to send the head of a
-/// request, the first of a connection or the next. What comes after the
-/// head (an upload, a slow answer, a WebSocket) has no such limit.
-const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a connection waits for the whole head of a request, the first or
+/// the next. hyper has one timer for a head under way and for a connection
+/// idle between two requests, where Kestrel has two (`RequestHeadersTimeout`,
+/// 30 s, and `KeepAliveTimeout`, 130 s). This is the idle one: it must be
+/// above what the proxies in front keep an idle connection for (90 s in
+/// Traefik), or one could send a request on a connection just closed. What
+/// comes after the head (an upload, a slow answer, a WebSocket) has no limit.
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(130);
 
 /// How long a connection is silent before the system asks whether the
 /// client is still there.
