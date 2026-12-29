@@ -11,39 +11,46 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+## 0.5.3 — 2026-12-29
+
+**Before you upgrade**
+
+- Sonarr and Radarr: the indexer option *Fail Downloads* starts to work. If it
+  is on, a download with a dangerous file is removed and searched for again.
+
 **Fixed**
 
-- Prowlarr: a page of an indexer's site has limits on its size and on the
-  time to read it; past them its request fails with an error. *Differs* from
-  the original, which has none (`docs/DESIGN.md`, section 24).
-- Lidarr: the disambiguation in a new artist's folder is cleaned like the rest
-  of the folder name. *Differs* from the original, which adds it as it is.
-- Lidarr: titles, tags and albums far over any real size are skipped, with a
-  line in the log. *Differs* from the original, which has no such limits.
 - Sonarr, Radarr, Lidarr and Prowlarr: a forwarded header with unusual
   characters is read like the originals do.
 - Sonarr, Radarr, Lidarr and Prowlarr: limits on feeds, torrents, covers and
   probe output, far above what real ones need. *Differs* from the originals:
   what is larger is refused or left as it is, and the log says so.
+- Sonarr, Radarr, Lidarr and Prowlarr: when the restore of a backup is
+  interrupted, the next start completes it, and the copy of the previous
+  database is kept. That start used to delete the copy.
 - Sonarr, Radarr and Lidarr: a folder that cannot be read for a moment, as on
   a network share, is no longer taken for an empty one: the scan stops and
   nothing is forgotten or deleted. *Differs* from the originals, which take
   the folder of a series, movie or artist for gone when it cannot be reached.
-- Sonarr and Radarr: the indexer option *Fail Downloads* works: a download
-  with an executable or dangerous file fails, is blocklisted and removed from
-  its client, and is searched for again.
-- Sonarr, Radarr, Lidarr and Prowlarr: when the restore of a backup is
-  interrupted, the next start completes it, and the copy of the previous
-  database is kept. That start used to delete the copy.
 - Sonarr, Radarr and Lidarr: an import after a first start with no library
   brings your quality profiles, quality sizes, delay profiles and metadata
   settings, not Unarr's defaults. Lidarr did not start any more in this case.
-- Prowlarr: indexers are no longer removed or turned off in Sonarr, Radarr
-  and Lidarr when Prowlarr's own data about them cannot be read. *Differs*
-  from the original, which removes an indexer whose categories are unknown.
+- Sonarr and Radarr: the indexer option *Fail Downloads* works: a download
+  with an executable or dangerous file fails, is blocklisted and removed from
+  its client, and is searched for again.
 - Radarr: *Clean Library* removes nothing when the number of pages of a TMDb
   list cannot be read. It took the list for an empty one. *Differs* from the
   original, which still does.
+- Lidarr: the disambiguation in a new artist's folder is cleaned like the rest
+  of the folder name. *Differs* from the original, which adds it as it is.
+- Lidarr: titles, tags and albums far over any real size are skipped, with a
+  line in the log. *Differs* from the original, which has no such limits.
+- Prowlarr: a page of an indexer's site has limits on its size and on the
+  time to read it; past them its request fails with an error. *Differs* from
+  the original, which has none (`docs/DESIGN.md`, section 24).
+- Prowlarr: indexers are no longer removed or turned off in Sonarr, Radarr
+  and Lidarr when Prowlarr's own data about them cannot be read. *Differs*
+  from the original, which removes an indexer whose categories are unknown.
 - Prowlarr: an indexer whose definition the server removed, such as EZTV, is
   no longer offered when you add one, and *System: Status* says to remove the
   one you have. It keeps working while its old definition is on the disk.
