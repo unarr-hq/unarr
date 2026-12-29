@@ -11,6 +11,12 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+**Fixed**
+
+- Prowlarr: indexers are no longer removed or turned off in Sonarr, Radarr
+  and Lidarr when Prowlarr's own data about them cannot be read. *Differs*
+  from the original, which removes an indexer whose categories are unknown.
+
 ## 0.5.2 — 2026-12-28
 
 **Before you upgrade**
