@@ -11,6 +11,16 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+**Fixed**
+
+- Sonarr, Radarr and Lidarr: a folder that cannot be read for a moment, as on
+  a network share, is no longer taken for an empty one: the scan stops and
+  nothing is forgotten or deleted. *Differs* from the originals, which take
+  the folder of a series, movie or artist for gone when it cannot be reached.
+- Sonarr and Radarr: the indexer option *Fail Downloads* works: a download
+  with an executable or dangerous file fails, is blocklisted and removed from
+  its client, and is searched for again.
+
 ## 0.5.2 — 2026-12-28
 
 **Before you upgrade**

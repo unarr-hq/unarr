@@ -348,7 +348,7 @@ pub fn import_episode(
         .collect();
     let source_folder = super::parent_path(&local.path).unwrap_or("").to_string();
     let source_stem = super::file_stem(&local.path).to_string();
-    let files: Vec<String> = super::scan::files_in(&source_folder, recursive)
+    let files: Vec<String> = super::scan::files_in(&source_folder, recursive)?
         .into_iter()
         .filter(|f| wanted.iter().any(|w| w == super::extension(f)))
         .collect();
@@ -366,7 +366,7 @@ pub fn import_episode(
         .collect();
     if matching.is_empty() && !subtitle_files.is_empty() {
         // The only episode in the folder takes whatever subtitles are there.
-        let videos = super::scan::video_files(&source_folder, true);
+        let videos = super::scan::video_files(&source_folder, true)?;
         if videos.len() <= 2 {
             let real: Vec<&String> = videos
                 .iter()
@@ -938,6 +938,7 @@ mod tests {
         }
         let on_disk = || -> Vec<String> {
             super::super::scan::files_in(&lib.series.path, true)
+                .unwrap()
                 .into_iter()
                 .filter(|f| !f.ends_with(".mkv"))
                 .collect()
@@ -1050,6 +1051,33 @@ mod tests {
         .unwrap();
         super::super::scan::scan(&lib.db, &env, &lib.series, now, &mut |_| {}).unwrap();
         assert!(lib.rows().is_empty());
+        let _ = fs::remove_dir_all(&lib.root);
+    }
+
+    /// A folder below the series' that cannot be read: the scan stops, and
+    /// neither the file it does not see nor its subtitle is forgotten.
+    #[test]
+    fn a_scan_that_cannot_read_a_folder_forgets_nothing() {
+        let lib = library("unreadable");
+        let folder = Path::new(&lib.series.path).join("Season 01");
+        let subtitle = folder.join("Show - S01E01 - Pilot.it.srt");
+        fs::write(&subtitle, b"x").unwrap();
+        let now = Utc::now();
+        let env = lib
+            .db
+            .call_blocking(move |conn| super::super::decide::Environment::load(conn, now))
+            .unwrap();
+        super::super::scan::scan(&lib.db, &env, &lib.series, now, &mut |_| {}).unwrap();
+        fs::remove_file(Path::new(&lib.series.path).join(&lib.file.relative_path)).unwrap();
+        transfer::nest_out_of_reach(Path::new(&lib.series.path));
+        assert!(super::super::scan::scan(&lib.db, &env, &lib.series, now, &mut |_| {}).is_err());
+        let files = lib
+            .db
+            .call_blocking(|conn| store::episodes::list_files(conn, 1))
+            .unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(lib.paths(), ["Season 01/Show - S01E01 - Pilot.it.srt"]);
+        assert!(subtitle.is_file());
         let _ = fs::remove_dir_all(&lib.root);
     }
 }

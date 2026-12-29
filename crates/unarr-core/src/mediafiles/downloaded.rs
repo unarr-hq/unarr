@@ -61,7 +61,10 @@ pub fn process_root_folder(db: &Db, env: &Environment, path: &str, now: DateTime
             process_folder(db, env, &folder, ImportMode::Auto, None, None, None, now),
         );
     }
-    for file in scan::video_files(path, false) {
+    let files = scan::video_files(path, false)
+        .inspect_err(|e| tracing::error!(error = %e, "Unable to read {path}"))
+        .unwrap_or_default();
+    for file in files {
         merge(
             &mut out,
             process_file(db, env, &file, ImportMode::Auto, None, None, None, now),
@@ -105,11 +108,17 @@ pub fn process_path(
 /// `ShouldDeleteFolder(directoryInfo, series)`: only when every video file
 /// is a sample and no sizeable archive is left.
 pub fn should_delete_folder(folder: &str, series: &Series) -> bool {
-    let video_files = scan::video_files(folder, true);
-    let rar_files: Vec<String> = scan::files_in(folder, true)
-        .into_iter()
-        .filter(|f| super::extension(f).eq_ignore_ascii_case(".rar"))
-        .collect();
+    let files = match super::transfer::all_files_under(Path::new(folder)) {
+        Ok(files) => files,
+        Err(e) => {
+            tracing::debug!(error = %e, "Unable to determine whether folder {folder} should be removed");
+            return false;
+        }
+    };
+    let (video_files, others): (Vec<String>, Vec<String>) = files
+        .iter()
+        .map(|f| f.to_string_lossy().into_owned())
+        .partition(|f| is_media_extension(super::extension(f)));
     for video in &video_files {
         let Some(parsed) = parser::parse_title(super::file_name(video)) else {
             tracing::warn!("Unable to parse file on import: [{video}]");
@@ -122,10 +131,9 @@ pub fn should_delete_folder(folder: &str, series: &Series) -> bool {
             return false;
         }
     }
-    if rar_files.iter().any(|f| {
-        std::fs::metadata(f)
-            .map(|m| m.len() > 10 * 1024 * 1024)
-            .unwrap_or(false)
+    if others.iter().any(|f| {
+        super::extension(f).eq_ignore_ascii_case(".rar")
+            && std::fs::metadata(f).map_or(true, |m| m.len() > 10 * 1024 * 1024)
     }) {
         tracing::warn!("RAR file detected, will require manual cleanup");
         return false;
@@ -208,7 +216,13 @@ fn process_folder(
         };
     }
     let folder_info = parser::parse_title(&name);
-    let video_files = scan::filter_paths(folder, &scan::video_files(folder, true), true);
+    let video_files = match scan::video_files(folder, true) {
+        Ok(files) => scan::filter_paths(folder, &files, true),
+        Err(e) => {
+            tracing::error!(error = %e, "Import failed, unable to read {folder}");
+            return Imported::default();
+        }
+    };
     let mut imported = import_files(
         db,
         env,
@@ -379,7 +393,9 @@ fn import_files(
 
 /// `CheckEmptyResultForIssue(folder)`.
 fn check_empty_result_for_issue(folder: &str) -> Option<ImportResult> {
-    let files = scan::files_in(folder, true);
+    let files = scan::files_in(folder, true)
+        .inspect_err(|e| tracing::error!(error = %e, "Unable to read {folder}"))
+        .ok()?;
     if files.iter().any(|f| has_extension(DANGEROUS_EXTENSIONS, f)) {
         return Some(rejection_result(
             None,

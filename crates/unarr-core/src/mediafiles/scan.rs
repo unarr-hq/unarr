@@ -2,6 +2,7 @@
 //! read, the rows for files that are gone removed, the files not yet in the
 //! library imported, the sizes and media info of the known ones refreshed.
 
+use std::io;
 use std::path::Path;
 
 use anyhow::Context;
@@ -52,9 +53,9 @@ fn matches(re: &Regex, s: &str) -> bool {
 }
 
 /// `GetVideoFiles(path, allDirectories)`.
-pub fn video_files(path: &str, all_directories: bool) -> Vec<String> {
+pub fn video_files(path: &str, all_directories: bool) -> io::Result<Vec<String>> {
     tracing::debug!("Scanning '{path}' for video files");
-    let files = files_in(path, all_directories);
+    let files = files_in(path, all_directories)?;
     let video: Vec<String> = files
         .iter()
         .filter(|f| is_media_extension(super::extension(f)))
@@ -62,29 +63,24 @@ pub fn video_files(path: &str, all_directories: bool) -> Vec<String> {
         .collect();
     tracing::trace!("{} files were found in {path}", files.len());
     tracing::debug!("{} video files were found in {path}", video.len());
-    video
+    Ok(video)
 }
 
-/// The files under `path`, sorted, as forward-slash strings.
-pub fn files_in(path: &str, all_directories: bool) -> Vec<String> {
+/// The files under `path`, sorted, as forward-slash strings. What cannot be
+/// read is skipped or an error as in [`transfer::files_under`].
+pub fn files_in(path: &str, all_directories: bool) -> io::Result<Vec<String>> {
     let root = Path::new(path);
-    let mut out: Vec<String> = if all_directories {
-        transfer::files_under(root)
+    let files = if all_directories {
+        transfer::files_under(root)?
     } else {
-        std::fs::read_dir(root)
-            .map(|rd| {
-                rd.filter_map(Result::ok)
-                    .map(|e| e.path())
-                    .filter(|p| p.is_file())
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-    .into_iter()
-    .map(|p| p.to_string_lossy().into_owned())
-    .collect();
+        transfer::files_directly_under(root)?
+    };
+    let mut out: Vec<String> = files
+        .into_iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
     out.sort();
-    out
+    Ok(out)
 }
 
 /// `FilterPaths(basePath, paths, filterExtras)`.
@@ -227,7 +223,8 @@ pub fn scan(
     let mut events = Events::default();
     let root_folders = db.call_blocking(|conn| store::catalog::list_root_folders(conn))?;
     let root_folder = approve::best_root_folder_path(&root_folders, &series.path);
-    let series_folder_exists = Path::new(&series.path).is_dir();
+    let series_folder_exists = transfer::folder_exists(Path::new(&series.path))
+        .with_context(|| format!("Series' folder ({}) cannot be read", series.path))?;
     if !series_folder_exists {
         if !Path::new(&root_folder).is_dir() {
             tracing::warn!("Series' root folder ({root_folder}) doesn't exist.");
@@ -272,7 +269,9 @@ pub fn scan(
         return Ok(events);
     }
     let started = std::time::Instant::now();
-    let media_files = filter_paths(&series.path, &video_files(&series.path, true), true);
+    let on_disk = video_files(&series.path, true)
+        .with_context(|| format!("Series' folder ({}) cannot be read", series.path))?;
+    let media_files = filter_paths(&series.path, &on_disk, true);
     tracing::trace!(
         "Finished getting episode files for: {} [{:?}]",
         series.title,
@@ -351,17 +350,21 @@ pub fn scan(
     }
     // `ExistingExtraFileService`: the subtitles and other extras in the
     // folder are remembered with the episode files they belong to.
-    let possible: Vec<String> = if Path::new(&series.path).is_dir() {
-        let extras: Vec<String> = files_in(&series.path, true)
-            .into_iter()
-            .filter(|f| !crate::parser::media_extensions::is_media_extension(super::extension(f)))
-            .collect();
-        filter_paths(&series.path, &extras, true)
-    } else {
-        Vec::new()
-    };
-    let series2 = series.clone();
-    db.call_blocking(move |conn| super::extras::import_existing(conn, &series2, &possible, now))?;
+    let possible = transfer::folder_exists(Path::new(&series.path)).and_then(|exists| {
+        if !exists {
+            return Ok(Vec::new());
+        }
+        let mut extras = files_in(&series.path, true)?;
+        extras.retain(|f| !is_media_extension(super::extension(f)));
+        Ok(filter_paths(&series.path, &extras, true))
+    });
+    match possible {
+        Ok(possible) => {
+            let series2 = series.clone();
+            db.call_blocking(move |conn| super::extras::import_existing(conn, &series2, &possible, now))?;
+        }
+        Err(e) => tracing::error!(error = %e, "Unable to look for the extra files in {}", series.path),
+    }
     tracing::info!("Completed scanning disk for {}", series.title);
     unmonitor_missing(db, &env.config, &events)?;
     events.push(ImportEvent::SeriesScanned { series_id: series.id });

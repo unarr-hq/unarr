@@ -725,7 +725,7 @@ fn import_subtitle_files(
     }
     // Use any sub if only episode in folder.
     if matching.is_empty() && !filtered.is_empty() {
-        let videos = video_files(&source_folder, true);
+        let videos = video_files(&source_folder, true)?;
         if videos.len() > 2 {
             return Ok(imported);
         }
@@ -909,7 +909,7 @@ pub fn import_movie(
     };
     let folder_search_option = local.folder_movie_info.is_some();
     let source_folder = parent_path(&local.path).unwrap_or("");
-    let files = files_in(source_folder, folder_search_option);
+    let files = files_in(source_folder, folder_search_option)?;
     let metadata = movie.metadata.clone();
     let is_sample = move |file: &str| {
         let info = mediainfo::probe_for(Path::new(file), crate::Personality::Radarr);
@@ -1274,7 +1274,7 @@ mod tests {
         /// The files of the movie's folder that are not videos, as a scan
         /// lists them.
         fn possible_extra_files(&self) -> Vec<String> {
-            super::super::scan::non_video_files(&self.movie.path, true)
+            super::super::scan::non_video_files(&self.movie.path, true).unwrap()
         }
 
         fn scan(&self, movie: &Movie) -> anyhow::Result<Vec<String>> {
