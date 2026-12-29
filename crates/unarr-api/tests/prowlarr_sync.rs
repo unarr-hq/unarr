@@ -233,6 +233,8 @@ fn mode(name: &str) -> Mode {
             "lastStartTime",
         ]),
         "appprofile-delete-in-use" => Mode::Exact(&["description"]),
+        // The original keeps the results in a hash table.
+        n if n.starts_with("health") => Mode::Multiset(&[]),
         // A connection refused is worded by each runtime.
         "app-test-unreachable" => Mode::Exact(&["errorMessage"]),
         _ => Mode::Exact(&[]),
