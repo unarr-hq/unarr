@@ -7,7 +7,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde_json::json;
 
 use crate::db::Db;
-use crate::indexers::client::{IndexerClient, LastRssRelease};
+use crate::indexers::client::{Fetch, IndexerClient, LastRssRelease};
 use crate::indexers::request::SearchCriteria;
 use crate::indexers::rss::ReleaseInfo;
 use crate::indexers::{status, IndexerDefinition, IndexerError};
@@ -314,53 +314,45 @@ impl IndexerService {
         now: DateTime<Utc>,
     ) -> Vec<ReleaseInfo> {
         let id = definition.id;
+        let mut last = None;
+        let rss = matches!(query, Query::Rss);
         let result = match query {
-            Query::Series(criteria) => self
-                .client
-                .search(definition, criteria, interactive)
-                .await
-                .map(|r| (r, None)),
-            Query::Movie(criteria) => self
-                .client
-                .search_movie(definition, criteria, interactive)
-                .await
-                .map(|r| (r, None)),
-            Query::Music(criteria) => self
-                .client
-                .search_music(definition, criteria, interactive)
-                .await
-                .map(|r| (r, None)),
+            Query::Series(criteria) => self.client.search(definition, criteria, interactive).await,
+            Query::Movie(criteria) => self.client.search_movie(definition, criteria, interactive).await,
+            Query::Music(criteria) => self.client.search_music(definition, criteria, interactive).await,
             Query::Rss => {
-                let last = self.last_rss_release(id).await;
-                self.client
-                    .fetch_recent(definition, last.as_ref())
-                    .await
-                    .map(|fetch| {
-                        if !fetch.fully_updated && last.is_some() && !fetch.releases.is_empty() {
-                            let oldest = fetch.releases.iter().map(|r| r.publish_date).min();
-                            tracing::warn!(
-                                indexer = definition.name,
-                                from = %last.as_ref().map(|l| crate::time::format_utc(l.publish_date)).unwrap_or_default(),
-                                to = %oldest.map(crate::time::format_utc).unwrap_or_default(),
-                                "RSS sync didn't cover the period; a search may be required"
-                            );
-                        }
-                        let newest = fetch.releases.iter().max_by_key(|r| r.publish_date).cloned();
-                        (fetch.releases, newest)
-                    })
+                last = self.last_rss_release(id).await;
+                self.client.fetch_recent(definition, last.as_ref()).await
             }
         };
-        match result {
-            Ok((releases, newest)) => {
-                tracing::debug!(
-                    indexer = definition.name,
-                    count = releases.len(),
-                    "releases fetched"
-                );
-                self.record_success(id, newest.as_ref()).await;
-                releases
+        let fetch = result.unwrap_or_else(|e| Fetch {
+            failure: Some(e),
+            ..Fetch::default()
+        });
+        let releases = fetch.releases;
+        tracing::debug!(
+            indexer = definition.name,
+            count = releases.len(),
+            "releases fetched"
+        );
+        match fetch.failure {
+            None => {
+                if let (false, Some(last), Some(oldest)) = (
+                    fetch.fully_updated,
+                    &last,
+                    releases.iter().map(|r| r.publish_date).min(),
+                ) {
+                    tracing::warn!(
+                        indexer = definition.name,
+                        from = %crate::time::format_utc(last.publish_date),
+                        to = %crate::time::format_utc(oldest),
+                        "RSS sync didn't cover the period; a search may be required"
+                    );
+                }
+                let newest = releases.iter().filter(|_| rss).max_by_key(|r| r.publish_date);
+                self.record_success(id, newest).await;
             }
-            Err(e) => {
+            Some(e) => {
                 let minimum = match &e {
                     IndexerError::RequestLimit(_) => Duration::hours(1),
                     IndexerError::Http {
@@ -385,9 +377,9 @@ impl IndexerService {
                     }
                 }
                 self.record_failure(id, minimum, now).await;
-                Vec::new()
             }
         }
+        releases
     }
 
     /// `GetLastRssSyncReleaseInfo`.
@@ -409,59 +401,43 @@ impl IndexerService {
             .ok()
     }
 
-    async fn store_status(&self, id: i64, status: ProviderStatus) {
-        if let Err(e) = self
-            .db
-            .call(move |conn| store::provider_status::upsert_provider_status(conn, KIND, id, &status))
-            .await
-        {
-            tracing::error!(indexer = id, error = %e, "failed to store the indexer status");
-        }
-    }
-
     /// `RecordSuccess`, with `UpdateRssSyncStatus` when the RSS sync saw
     /// something.
     pub async fn record_success(&self, id: i64, newest: Option<&ReleaseInfo>) {
-        let Some(mut status) = self.status(id).await else {
-            return;
-        };
-        let mut changed = status::record_success(&mut status);
-        if let Some(r) = newest {
-            // The originals store the whole release; the fields the next sync
-            // reads come first, under their JSON names.
-            status.last_rss_sync_release_info = Some(
-                json!({
-                    "guid": r.guid,
-                    "title": r.title,
-                    "publishDate": crate::time::format_utc(r.publish_date),
-                    "downloadUrl": r.download_url,
-                    "indexerId": r.indexer_id,
-                    "indexer": r.indexer,
-                    "size": r.size,
-                })
-                .to_string(),
-            );
-            changed = true;
-        }
-        if changed {
-            self.store_status(id, status).await;
-        }
+        // The originals store the whole release; the fields the next sync
+        // reads come first, under their JSON names.
+        let newest = newest.map(|r| {
+            json!({
+                "guid": r.guid,
+                "title": r.title,
+                "publishDate": crate::time::format_utc(r.publish_date),
+                "downloadUrl": r.download_url,
+                "indexerId": r.indexer_id,
+                "indexer": r.indexer,
+                "size": r.size,
+            })
+            .to_string()
+        });
+        status::update(&self.db, KIND, id, move |status| {
+            let changed = status::record_success(status);
+            if newest.is_some() {
+                status.last_rss_sync_release_info = newest;
+                return true;
+            }
+            changed
+        })
+        .await;
     }
 
     /// `RecordFailure`, escalating; `minimum` is the back-off a request
     /// limit demands.
     pub async fn record_failure(&self, id: i64, minimum: Duration, now: DateTime<Utc>) {
-        let Some(mut status) = self.status(id).await else {
-            return;
-        };
-        status::record_failure_with(
-            &mut status,
-            now,
-            minimum,
-            true,
-            &status::Policy::indexer(Some(crate::time::process_start())),
-        );
-        self.store_status(id, status).await;
+        let policy = status::Policy::indexer(Some(crate::time::process_start()));
+        status::update(&self.db, KIND, id, move |status| {
+            status::record_failure_with(status, now, minimum, true, &policy);
+            true
+        })
+        .await;
     }
 }
 
@@ -539,6 +515,53 @@ mod tests {
                 Some(now + Duration::minutes(minutes)),
                 "{retry_after:?}"
             );
+        }
+    }
+
+    /// The releases an indexer gave before a request of it failed are kept,
+    /// the earlier page and the earlier title, and the failure counts.
+    #[tokio::test]
+    async fn a_failed_request_keeps_the_releases_before_it() {
+        const CAPS: &str = r#"<?xml version="1.0" encoding="UTF-8"?><caps><limits max="1" default="1"/><searching><search available="yes" supportedParams="q"/><tv-search available="yes" supportedParams="q,season,ep"/></searching><categories><category id="5000" name="TV"/></categories></caps>"#;
+        const FEED: &str = r#"<?xml version="1.0" encoding="utf-8"?><rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel><item><title>Doc.S02.1080p.WEB.x264-A</title><guid>1</guid><pubDate>Mon, 02 Mar 2026 17:40:06 +0000</pubDate><enclosure url="http://my.indexer.com/get/1.nzb" length="1000" type="application/x-nzb" /></item></channel></rss>"#;
+        use std::time::Duration as StdDuration;
+        for failing in ["offset=1&", "q=Second"] {
+            let app = axum::Router::new().fallback(move |uri: axum::http::Uri| async move {
+                use axum::response::IntoResponse;
+                let query = format!("{}&", uri.query().unwrap_or(""));
+                if query.contains("t=caps") {
+                    return ([("content-type", "application/xml")], CAPS).into_response();
+                }
+                if query.contains(failing) {
+                    return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                }
+                // Past the first page of the first title, nothing.
+                let feed = if query.contains("offset=0&") {
+                    FEED.to_string()
+                } else {
+                    r#"<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>"#.to_string()
+                };
+                ([("content-type", "application/rss+xml")], feed).into_response()
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let db = Db::open_in_memory().unwrap();
+            db.call(move |conn| store::providers::insert_provider(conn, &indexer(1, "A", port, true)))
+                .await
+                .unwrap();
+            let client = IndexerClient::new(crate::http::build(StdDuration::from_secs(5)));
+            client.set_rate_limit(StdDuration::ZERO);
+            let service = IndexerService::with_client(db, Box::leak(Box::new(client)));
+            let criteria = SearchCriteria {
+                series: Default::default(),
+                scene_titles: vec!["Doc".into(), "Second".into()],
+                mode: crate::indexers::request::SearchMode::Default,
+                kind: crate::indexers::request::SearchKind::Season { season: 2 },
+            };
+            let found = service.search(&criteria, false, &[], Utc::now()).await.unwrap();
+            assert_eq!(found.releases.len(), 1, "{failing}");
+            assert_eq!(service.status(1).await.unwrap().escalation_level, 1, "{failing}");
         }
     }
 

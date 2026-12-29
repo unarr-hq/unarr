@@ -124,7 +124,8 @@ pub(super) fn notifier(app: &str, far_end: &FarEnd, connection: Provider) -> Not
 pub(super) async fn escalation(notifier: &Notifier) -> i64 {
     notifier
         .statuses
-        .status(1)
+        .db
+        .call(|c| crate::store::provider_status::provider_status(c, super::KIND, 1))
         .await
         .map_or(0, |s| s.escalation_level)
 }

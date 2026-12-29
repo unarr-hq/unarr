@@ -188,9 +188,11 @@ pub fn backfill_media_info(
 }
 
 /// `UpdateMediaInfoService.Update(episodeFile, series)`: the media info
-/// read again; `true` when the row was written.
+/// read again, not on the database's thread, and the row written; false
+/// when media info is off or the probe gave nothing, and the caller writes
+/// the row.
 pub fn update_media_info(
-    conn: &Connection,
+    db: &Db,
     config: &MediaManagementConfig,
     file: &mut EpisodeFile,
     series: &Series,
@@ -203,7 +205,8 @@ pub fn update_media_info(
     match mediainfo::probe(Path::new(&path)) {
         Some(info) => {
             file.media_info = Some(info.model);
-            store::episodes::update_file(conn, file)?;
+            let file2 = file.clone();
+            db.call_blocking(move |conn| store::episodes::update_file(conn, &file2))?;
             tracing::debug!("Updated MediaInfo for '{path}'");
             Ok(true)
         }
@@ -318,7 +321,7 @@ pub fn scan(
         })?
     };
     tracing::trace!("Import decisions complete for: {}", series.title);
-    let imported = approve::import(db, env, decisions, false, None, ImportMode::Auto, now);
+    let imported = approve::import(db, env, decisions, false, None, None, ImportMode::Auto, now);
     events.extend(imported.events);
     // Known files whose size changed get their size and media info back.
     let mut to_update = Vec::new();
@@ -331,15 +334,14 @@ pub fn scan(
             continue;
         }
         file.size = size;
-        to_update.push(file);
+        if !update_media_info(db, &env.config, &mut file, series)? {
+            to_update.push(file);
+        }
     }
     if !to_update.is_empty() {
-        let (config, series2) = (env.config.clone(), series.clone());
         db.call_blocking(move |conn| {
-            for mut file in to_update {
-                if !update_media_info(conn, &config, &mut file, &series2)? {
-                    store::episodes::update_file(conn, &file)?;
-                }
+            for file in &to_update {
+                store::episodes::update_file(conn, file)?;
             }
             Ok(())
         })?;
@@ -607,6 +609,67 @@ mod tests {
             update_file_dates(&db, &config(FileDateType::LocalAirDate), &series).unwrap(),
             0
         );
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A known file whose size changed gets its size and, when ffprobe can
+    /// read it, its media info.
+    #[test]
+    fn a_file_of_another_size_is_read_again() {
+        use crate::model::{QualityModel, ReleaseType};
+        let folder = std::env::temp_dir().join(format!("unarr_resized_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let clip = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/media/episode.mkv");
+        std::fs::copy(&clip, folder.join("a.mkv")).unwrap();
+        std::fs::write(folder.join("b.mkv"), b"no video").unwrap();
+        let db = Db::open_in_memory().unwrap();
+        let mut series = crate::store::series::tests::sample(1);
+        series.path = folder.to_string_lossy().into_owned();
+        let stored = series.clone();
+        db.call_blocking(move |conn| {
+            conn.execute_batch(
+                "INSERT INTO quality_profiles (id, name, cutoff, items) VALUES (1, 'Any', 1, '[]');
+                 INSERT INTO tags (id, label) VALUES (1, 'drama');",
+            )?;
+            crate::store::series::insert(conn, &stored)?;
+            for (id, name) in [(1, "a.mkv"), (2, "b.mkv")] {
+                store::episodes::insert_file(
+                    conn,
+                    &EpisodeFile {
+                        id,
+                        series_id: 1,
+                        season_number: 1,
+                        relative_path: name.into(),
+                        original_file_path: None,
+                        size: 1,
+                        date_added: Utc::now(),
+                        scene_name: None,
+                        release_group: None,
+                        release_hash: None,
+                        quality: QualityModel::default(),
+                        languages: vec![1],
+                        media_info: Some(serde_json::json!({"schemaRevision": 11, "videoFormat": "old"})),
+                        indexer_flags: 0,
+                        release_type: ReleaseType::Unknown,
+                    },
+                )?;
+                store::episodes::insert_episode(conn, &episode(id, id, "2020-01-01"))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let env = db
+            .call_blocking(|conn| Environment::load(conn, Utc::now()))
+            .unwrap();
+        scan(&db, &env, &series, Utc::now(), &mut |_| {}).unwrap();
+        let files = db
+            .call_blocking(|conn| store::episodes::list_files(conn, 1))
+            .unwrap();
+        let format = |f: &EpisodeFile| f.media_info.as_ref().unwrap()["videoFormat"].clone();
+        assert_eq!(files[0].size as u64, std::fs::metadata(&clip).unwrap().len());
+        assert_eq!(format(&files[0]) != "old", mediainfo::ffprobe_available());
+        assert_eq!((files[1].size, format(&files[1])), (8, "old".into()));
         let _ = std::fs::remove_dir_all(&folder);
     }
 

@@ -11,7 +11,7 @@ pub mod service;
 pub mod settings;
 pub mod status;
 
-pub use client::{shared, IndexerClient, LastRssRelease, RecentFetch};
+pub use client::{shared, Fetch, IndexerClient, LastRssRelease};
 pub use rss::ReleaseInfo;
 pub use service::{IndexerService, Purpose, SearchResult};
 

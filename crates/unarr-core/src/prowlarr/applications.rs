@@ -353,7 +353,7 @@ pub enum AppError {
         method: String,
         url: String,
         body: String,
-        retry_after: Option<i64>,
+        retry_after: Option<Duration>,
     },
     /// `JsonReaderException`.
     Json(String),
@@ -557,7 +557,7 @@ impl Applications {
                 .map(str::to_string)
         };
         let version = header("X-Application-Version");
-        let retry_after = header("Retry-After").and_then(|v| v.trim().parse::<i64>().ok());
+        let retry_after = crate::http::retry_after(response.headers(), Utc::now());
         let body = crate::http::read_text(response, crate::http::MAX_RESPONSE_BYTES)
             .await
             .map_err(|e| AppError::Transport {
@@ -838,11 +838,17 @@ impl Applications {
     }
 
     /// `RemoveIndexer`: the remote one deleted, then the mapping.
-    async fn remove_indexer(&self, app: &Application, indexer_id: i64) -> Result<(), AppError> {
-        let mappings = self.mappings(app.id).await;
-        if let Some(m) = mappings.iter().find(|m| m.indexer_id == indexer_id) {
-            self.delete_remote(app, m.remote_indexer_id).await?;
-            self.delete_mapping(m.id).await;
+    async fn remove_indexer(
+        &self,
+        app: &Application,
+        indexer_id: i64,
+        now: DateTime<Utc>,
+    ) -> anyhow::Result<()> {
+        if let Some(m) = self.mapping(app.id, indexer_id).await? {
+            let removed = self.delete_remote(app, m.remote_indexer_id).await;
+            if self.record(app, removed, now).await.is_some() {
+                self.delete_mapping(m.id).await;
+            }
         }
         Ok(())
     }
@@ -852,14 +858,11 @@ impl Applications {
         &self,
         app: &Application,
         indexer: &SyncIndexer,
+        mapping: IndexerMapping,
         force: bool,
     ) -> Result<(), AppError> {
         tracing::debug!("Updating indexer {} [{}]", indexer.name, indexer.id);
         let caps = self.capabilities(indexer).await;
-        let mappings = self.mappings(app.id).await;
-        let Some(mapping) = mappings.iter().find(|m| m.indexer_id == indexer.id).cloned() else {
-            return Ok(());
-        };
         let schema = self.schema(app).await?;
         let caps = caps?;
         let mut local = self.build(app, &schema, indexer, &caps, mapping.remote_indexer_id)?;
@@ -1003,11 +1006,18 @@ impl Applications {
 
     // --- the mapping table
 
-    async fn mappings(&self, app_id: i64) -> Vec<IndexerMapping> {
+    /// The application's mappings. A failed read is an error, never an empty
+    /// list: the sync adds again what is not in it.
+    async fn mappings(&self, app_id: i64) -> anyhow::Result<Vec<IndexerMapping>> {
         self.db
             .call(move |c| store::prowlarr::indexer_mappings_of_app(c, app_id))
             .await
-            .unwrap_or_default()
+            .context("the applications' indexers cannot be read")
+    }
+
+    async fn mapping(&self, app_id: i64, indexer_id: i64) -> anyhow::Result<Option<IndexerMapping>> {
+        let mappings = self.mappings(app_id).await?;
+        Ok(mappings.into_iter().find(|m| m.indexer_id == indexer_id))
     }
 
     async fn insert_mapping(&self, app_id: i64, indexer_id: i64, remote: i64, name: Option<String>) {
@@ -1037,7 +1047,13 @@ impl Applications {
     ) -> Option<T> {
         match result {
             Ok(v) => {
-                self.update_status(app.id, status_rules::record_success).await;
+                status_rules::update(
+                    &self.db,
+                    ProviderKind::Application,
+                    app.id,
+                    status_rules::record_success,
+                )
+                .await;
                 Some(v)
             }
             Err(e) => {
@@ -1047,13 +1063,7 @@ impl Applications {
                         status: 429,
                         retry_after,
                         ..
-                    } => (
-                        retry_after
-                            .filter(|r| *r > 0)
-                            .map(Duration::seconds)
-                            .unwrap_or(Duration::hours(1)),
-                        true,
-                    ),
+                    } => (retry_after.unwrap_or(Duration::hours(1)), true),
                     _ => (Duration::zero(), true),
                 };
                 if e.status() == Some(429) {
@@ -1062,7 +1072,7 @@ impl Applications {
                     tracing::warn!("{} {}", app.kind.name(), e.message());
                 }
                 let policy = Policy::download_client(Some(crate::time::process_start()));
-                self.update_status(app.id, move |s| {
+                status_rules::update(&self.db, ProviderKind::Application, app.id, move |s| {
                     status_rules::record_failure_with(s, now, minimum, escalate, &policy);
                     true
                 })
@@ -1072,28 +1082,6 @@ impl Applications {
         }
     }
 
-    async fn update_status(
-        &self,
-        id: i64,
-        change: impl FnOnce(&mut store::provider_status::ProviderStatus) -> bool + Send + 'static,
-    ) {
-        let _ = self
-            .db
-            .call(move |c| {
-                let mut status = store::provider_status::provider_status(c, ProviderKind::Application, id)?;
-                if change(&mut status) {
-                    store::provider_status::upsert_provider_status(
-                        c,
-                        ProviderKind::Application,
-                        id,
-                        &status,
-                    )?;
-                }
-                Ok(())
-            })
-            .await;
-    }
-
     /// `_providerFactory.Test`'s status: a passed test of a saved
     /// application is a success, a failed one a failure.
     pub async fn record_test(&self, id: i64, passed: bool, now: DateTime<Utc>) {
@@ -1101,10 +1089,16 @@ impl Applications {
             return;
         }
         if passed {
-            self.update_status(id, status_rules::record_success).await;
+            status_rules::update(
+                &self.db,
+                ProviderKind::Application,
+                id,
+                status_rules::record_success,
+            )
+            .await;
         } else {
             let policy = Policy::download_client(Some(crate::time::process_start()));
-            self.update_status(id, move |s| {
+            status_rules::update(&self.db, ProviderKind::Application, id, move |s| {
                 status_rules::record_failure_with(s, now, Duration::zero(), true, &policy);
                 true
             })
@@ -1115,18 +1109,19 @@ impl Applications {
     // --- what is synced
 
     /// The stored applications Unarr syncs.
-    pub async fn applications(&self) -> Vec<Application> {
-        self.db
+    pub async fn applications(&self) -> anyhow::Result<Vec<Application>> {
+        Ok(self
+            .db
             .call(|c| store::providers::list_providers(c, ProviderKind::Application))
             .await
-            .unwrap_or_default()
+            .context("the applications cannot be read")?
             .iter()
             .filter_map(Application::from_provider)
-            .collect()
+            .collect())
     }
 
     /// `SyncEnabled`: those with a sync level, not in their back-off.
-    async fn sync_enabled(&self, now: DateTime<Utc>) -> Vec<Application> {
+    async fn sync_enabled(&self, now: DateTime<Utc>) -> anyhow::Result<Vec<Application>> {
         let statuses: HashMap<i64, store::provider_status::ProviderStatus> = self
             .db
             .call(|c| store::provider_status::provider_statuses(c, ProviderKind::Application))
@@ -1134,8 +1129,9 @@ impl Applications {
             .unwrap_or_default()
             .into_iter()
             .collect();
-        self.applications()
-            .await
+        Ok(self
+            .applications()
+            .await?
             .into_iter()
             .filter(|a| a.sync_level.enabled())
             .filter(|a| {
@@ -1148,7 +1144,7 @@ impl Applications {
                 }
                 !blocked
             })
-            .collect()
+            .collect())
     }
 
     /// Prowlarr's indexers as the sync reads them. Profiles that cannot be
@@ -1225,7 +1221,7 @@ impl Applications {
         // `StringComparer.OrdinalIgnoreCase`: by the upper-case letters.
         sorted.sort_by_key(|i| i.name.to_uppercase());
         for app in apps {
-            let mut mappings = self.mappings(app.id).await;
+            let mut mappings = self.mappings(app.id).await?;
             let Some(remote) = self.record(app, self.remote_mappings(app).await, now).await else {
                 continue;
             };
@@ -1245,8 +1241,10 @@ impl Applications {
             for indexer in &sorted {
                 if mappings.iter().any(|m| m.indexer_id == indexer.id) {
                     if app.sync_level == SyncLevel::FullSync && Self::should_handle(app, indexer) {
-                        let r = self.update_indexer(app, indexer, force).await;
-                        self.record(app, r, now).await;
+                        if let Some(mapping) = self.mapping(app.id, indexer.id).await? {
+                            let r = self.update_indexer(app, indexer, mapping, force).await;
+                            self.record(app, r, now).await;
+                        }
                     }
                 } else if indexer.enable && Self::should_handle(app, indexer) {
                     let r = self.add_indexer(app, indexer).await;
@@ -1273,8 +1271,7 @@ impl Applications {
                             app.name
                         ),
                     }
-                    let r = self.remove_indexer(app, indexer_id).await;
-                    self.record(app, r, now).await;
+                    self.remove_indexer(app, indexer_id, now).await?;
                 }
             }
         }
@@ -1302,7 +1299,7 @@ impl Applications {
     /// `Execute(ApplicationIndexerSyncCommand)`.
     pub async fn run_sync(&self, force: bool, now: DateTime<Utc>) -> anyhow::Result<()> {
         let _turn = self.turn.lock().await;
-        let apps = self.sync_enabled(now).await;
+        let apps = self.sync_enabled(now).await?;
         let indexers = self.sync_indexers_of(&self.all_indexers().await?).await?;
         self.sync(&apps, indexers, true, force, now).await
     }
@@ -1317,7 +1314,7 @@ impl Applications {
     /// enabled application gets the enabled indexers.
     pub async fn application_saved(&self, id: i64, now: DateTime<Utc>) -> anyhow::Result<()> {
         let _turn = self.turn.lock().await;
-        let Some(app) = self.applications().await.into_iter().find(|a| a.id == id) else {
+        let Some(app) = self.applications().await?.into_iter().find(|a| a.id == id) else {
             return Ok(());
         };
         if !app.sync_level.enabled() {
@@ -1336,7 +1333,7 @@ impl Applications {
         let Some(indexer) = self.sync_indexers_of(&[p]).await?.pop() else {
             return Ok(());
         };
-        for app in self.sync_enabled(now).await {
+        for app in self.sync_enabled(now).await? {
             if Self::should_handle(&app, &indexer) {
                 let r = self.add_indexer(&app, &indexer).await;
                 self.record(&app, r, now).await;
@@ -1355,7 +1352,7 @@ impl Applications {
         let indexers = self.sync_indexers_of(&[p]).await?;
         let apps: Vec<Application> = self
             .sync_enabled(now)
-            .await
+            .await?
             .into_iter()
             .filter(|a| a.sync_level == SyncLevel::FullSync)
             .collect();
@@ -1372,16 +1369,15 @@ impl Applications {
             .filter(|p| ids.contains(&p.id))
             .collect();
         let indexers = self.sync_indexers_of(&providers).await?;
-        let apps = self.sync_enabled(now).await;
+        let apps = self.sync_enabled(now).await?;
         self.sync(&apps, indexers, false, false, now).await
     }
 
     /// `HandleAsync(ProviderDeletedEvent<IIndexer>)`.
     pub async fn indexer_deleted(&self, id: i64, now: DateTime<Utc>) -> anyhow::Result<()> {
         let _turn = self.turn.lock().await;
-        for app in self.sync_enabled(now).await {
-            let r = self.remove_indexer(&app, id).await;
-            self.record(&app, r, now).await;
+        for app in self.sync_enabled(now).await? {
+            self.remove_indexer(&app, id, now).await?;
         }
         Ok(())
     }

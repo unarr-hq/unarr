@@ -31,6 +31,48 @@ an original (issue #9) is an entry of its own. How a version is cut:
   imported.
 - Lidarr: the keys in the answers of the indexers are hidden in the log, as in
   the original.
+- Sonarr, Radarr and Lidarr: when a request to an indexer fails during a search
+  or an RSS sync, the releases that the indexer already gave are kept.
+  *Differs* from the originals for the pages of one query: they drop the
+  earlier pages when a later one fails.
+- Sonarr, Radarr, Lidarr and Prowlarr: when two requests to an indexer, a
+  download client or a connection end together, both count for its pause.
+- Prowlarr: the sync of the applications stops with an error in the log when
+  the applications, or the indexers already added to them, cannot be read. No
+  indexer is added twice.
+- Prowlarr: a pause that an indexer or an application asks for as a date is
+  respected, as in the original.
+- Prowlarr: an indexer's credentials go to its own site only. *Differs* from
+  the original.
+- Sonarr: the rest of the application no longer waits while a scan reads the
+  media info of changed files.
+- Sonarr, Radarr and Lidarr: ffprobe is stopped after five minutes on a file,
+  which is then taken as one that cannot be read. *Differs* from Sonarr's
+  original, which waits without a limit.
+- Sonarr, Radarr and Lidarr: a file moved to another disk is written to it in
+  full before the original is removed. *Differs* from the originals, which do
+  not wait for the disk.
+- Sonarr: the downloads of a client that misses one refresh are remembered, as
+  in the original, and are not warned about again.
+- Sonarr and Radarr: a rename that cannot be saved in the database is undone.
+  *Differs* from the originals, which leave the file under its new name.
+- Radarr: *Clean Library* waits when a list could not be read whole or one of
+  its movies could not be looked up, and the log says so. *Differs* from the
+  original, which takes those movies as gone from the list.
+- Radarr: a TMDb list is read to its first empty page, 500 pages at most.
+  *Differs* from the original, which asks for every page announced.
+- Sonarr, Radarr and Lidarr: the folder of an imported download is deleted by
+  the same rules as a download removed from the queue: not when it is, holds or
+  is inside a root folder. *Differs* from the originals.
+- Sonarr, Radarr and Lidarr: the folder of a finished SABnzbd job is the
+  nearest one named like the job. *Differs* from the originals, which take the
+  outermost.
+- Sonarr, Radarr and Lidarr: a file that a download only links to, in a folder
+  elsewhere, is copied or hard linked, not moved. *Differs* from the originals.
+- Sonarr, Radarr and Lidarr: importing the file that is already in the library
+  is refused, with the reason. *Differs* from the originals.
+- Sonarr and Radarr: a folder written with `..` is recognized as the folder it
+  leads to when paths are compared with root, series and movie folders.
 
 ## 0.5.3 — 2026-12-29
 

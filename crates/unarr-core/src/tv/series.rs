@@ -720,7 +720,7 @@ pub fn delete_series_folder(
             );
             return;
         }
-        if crate::mediafiles::path_equals(&series.path, p) {
+        if crate::mediafiles::same_path(&series.path, p) {
             tracing::error!(
                 "Series path: '{}' is the same as another series, not deleting files.",
                 series.path

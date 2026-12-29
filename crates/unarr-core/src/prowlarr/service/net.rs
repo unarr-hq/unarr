@@ -72,7 +72,7 @@ pub(crate) fn answer_of(response: &Response) -> Answer {
         content_type: response.content_type().map(str::to_string),
         retry_after: response
             .header("Retry-After")
-            .and_then(super::retry_after_seconds),
+            .and_then(|v| crate::http::retry_after_value(v, chrono::Utc::now())),
         body: response.content(),
     }
 }
@@ -254,7 +254,8 @@ impl Service {
 
     /// `HttpClient.ExecuteAsync`: the redirects followed when the request
     /// allows it (a `POST` becoming a `GET` on 300, 301, 302 and 303), each
-    /// carrying the cookies the last answer left; an error status refused
+    /// carrying the cookies the last answer left, and off the site none of
+    /// the indexer's credentials ([`Request::redirect_to`]); an error status refused
     /// unless the request suppresses it.
     pub(crate) async fn execute(
         &self,
@@ -276,7 +277,7 @@ impl Service {
             let mut gathered: Vec<(String, String)> = Vec::new();
             loop {
                 let next = response.redirect_url();
-                request.url = next.clone();
+                request.redirect_to(next.clone());
                 tracing::trace!(target: "HttpClient", "Redirected to {}", crate::http::redact(&next));
                 chain.push(next);
                 if chain.len() > MAX_REDIRECTS {
@@ -1677,7 +1678,7 @@ mod tests {
         let with_cookie = |url: String| {
             let mut r = Request::new(Method::Get, url);
             r.set_cookies(&cookies);
-            r.cookie_scope = Some("127.0.0.1".into());
+            r.site = vec!["127.0.0.1".into()];
             r
         };
 
@@ -1824,7 +1825,7 @@ mod tests {
         let port = base.rsplit(':').next().unwrap().to_string();
         let mut request = Request::new(Method::Get, format!("{base}/echo"));
         request.set_cookie("session", Some("secret".into()));
-        request.cookie_scope = Some("127.0.0.1".into());
+        request.site = vec!["127.0.0.1".into()];
         let answer = service.execute(request.clone(), StdDuration::ZERO).await.unwrap();
         assert_eq!(answer.content(), "session=secret");
         // A grab on another host carries no cookie...
@@ -1840,10 +1841,55 @@ mod tests {
         // A subdomain of the site is the site.
         let mut sub = Request::new(Method::Get, "https://dl.tracker.example/x");
         sub.set_cookie("session", Some("secret".into()));
-        sub.cookie_scope = Some("tracker.example".into());
+        sub.site = vec!["tracker.example".into()];
         assert_eq!(sub.cookie_header().as_deref(), Some("session=secret"));
         sub.url = "https://eviltracker.example/x".into();
         assert_eq!(sub.cookie_header(), None);
+    }
+
+    /// A redirect to another host takes neither the headers nor the form
+    /// along; one to the same host, or to another of the site's, does.
+    #[tokio::test]
+    async fn a_redirect_takes_the_credentials_to_the_site_only() {
+        async fn landed(headers: HeaderMap, body: String) -> String {
+            let sent = |n: &str| headers.contains_key(n);
+            format!(
+                "{} {} {} {} {body}",
+                sent("apikey"),
+                sent("authorization"),
+                sent("cookie"),
+                sent("accept")
+            )
+        }
+        let app = Router::new().route("/landed", get(landed).post(landed)).route(
+            "/hop",
+            post(|uri: axum::http::Uri| async move {
+                let to = uri.query().unwrap_or("").to_string();
+                (StatusCode::TEMPORARY_REDIRECT, [(header::LOCATION, to)])
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let (service, _stand, _base) = setup().await;
+        let away = format!("http://localhost:{port}/landed");
+        let whole = "true true true true user=u";
+        for (to, site, want) in [
+            ("/landed", vec!["127.0.0.1"], whole),
+            (away.as_str(), vec!["127.0.0.1", "localhost"], whole),
+            (away.as_str(), vec!["127.0.0.1"], "false false false true "),
+        ] {
+            let mut r = Request::new(Method::Post, format!("http://127.0.0.1:{port}/hop?{to}"));
+            r.allow_auto_redirect = true;
+            r.site = site.iter().map(|s| s.to_string()).collect();
+            r.set_header("ApiKey", Some("k"));
+            r.set_header("Authorization", Some("Bearer k"));
+            r.set_header("Accept", Some("application/json"));
+            r.set_cookie("session", Some("s".into()));
+            r.set_form(&[("user".into(), "u".into())]);
+            let answer = service.execute(r, StdDuration::ZERO).await.unwrap();
+            assert_eq!(answer.content(), want, "{to} {site:?}");
+        }
     }
 
     /// A solver that takes `delay` and counts the calls under way, and
@@ -2152,7 +2198,7 @@ mod tests {
         let next = || {
             let mut r = Request::new(Method::Get, "https://site1.example/guarded");
             r.set_cookies(&cookies);
-            r.cookie_scope = Some("site1.example".into());
+            r.site = vec!["site1.example".into()];
             r
         };
         let again = restarted(&service);

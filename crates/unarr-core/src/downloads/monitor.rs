@@ -29,11 +29,14 @@ pub async fn refresh(downloads: &Downloads, now: DateTime<Utc>) -> anyhow::Resul
         DownloadClientItem,
         Option<DownloadClientItem>,
     )> = Vec::new();
+    // The clients that answered: only their downloads can be missing.
+    let mut answered: Vec<i64> = Vec::new();
     for definition in definitions {
         let client = Client::new(&definition, &context);
         match client.items().await {
             Ok(items) => {
                 clients.record_success(definition.id).await;
+                answered.push(definition.id);
                 for item in items {
                     let import_item = if item.status == DownloadItemStatus::Completed {
                         client.import_item(&item).await.ok()
@@ -115,11 +118,14 @@ pub async fn refresh(downloads: &Downloads, now: DateTime<Utc>) -> anyhow::Resul
     {
         let mut cache = downloads.tracked.lock().recover();
         // `UpdateTrackable` marks downloads no client reports any more as
-        // not trackable; dropping them instead keeps the cache from growing
-        // for the life of the process. A finished state comes back from the
-        // history when the client reports the download again.
+        // not trackable; dropping those of the clients that answered keeps
+        // the cache from growing for the life of the process. A finished
+        // state comes back from the history when the client reports the
+        // download again.
         let seen: Vec<String> = processed.iter().map(|t| t.item.download_id.clone()).collect();
-        cache.retain(|id, _| seen.contains(id));
+        forget_missing(&mut cache, &seen, &answered, |t| {
+            (t.download_client, &mut t.is_trackable)
+        });
         for mut t in processed {
             t.is_trackable = trackable(&t);
             cache.insert(t.item.download_id.clone(), t);
@@ -129,6 +135,26 @@ pub async fn refresh(downloads: &Downloads, now: DateTime<Utc>) -> anyhow::Resul
     *downloads.last_refresh.lock().recover() = Some(now);
     downloads.raised.lock().recover().extend(raised);
     Ok(downloads.queue() != before)
+}
+
+/// A tracked download of a client that answered and no longer reports it is
+/// forgotten; one of a client that did not answer is kept, with what was
+/// said of it, no longer trackable, out of the queue until its client
+/// answers again. `parts` gives a download's client and its trackable flag.
+pub(crate) fn forget_missing<T>(
+    cache: &mut std::collections::HashMap<String, T>,
+    seen: &[String],
+    answered: &[i64],
+    parts: impl Fn(&mut T) -> (i64, &mut bool),
+) {
+    cache.retain(|id, t| {
+        if seen.contains(id) {
+            return true;
+        }
+        let (client, trackable) = parts(t);
+        *trackable = false;
+        !answered.contains(&client)
+    });
 }
 
 /// `SetStateToImportBlocked`: blocked, and `ManualInteractionRequiredEvent`
@@ -225,4 +251,54 @@ fn completed_check(
     }
     t.state = TrackedDownloadState::ImportPending;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::downloadclients::{ClientKind, ItemClientInfo};
+    use crate::downloads::TrackedDownloadStatus;
+    use crate::model::Protocol;
+
+    /// `UpdateTrackable`: a client that misses one refresh keeps its
+    /// downloads, and what was said of them is not said again.
+    #[test]
+    fn a_client_that_does_not_answer_keeps_its_downloads() {
+        let tracked = |client: i64, id: &str| {
+            let info = ItemClientInfo {
+                protocol: Protocol::Usenet,
+                kind: ClientKind::Sabnzbd,
+                id: client,
+                name: "SABnzbd".into(),
+                remove_completed_downloads: true,
+                has_post_import_category: false,
+            };
+            let t = TrackedDownload {
+                download_client: client,
+                item: DownloadClientItem::new(info, id, id),
+                import_item: None,
+                state: TrackedDownloadState::ImportBlocked,
+                status: TrackedDownloadStatus::Warning,
+                remote: None,
+                status_messages: Vec::new(),
+                protocol: Protocol::Usenet,
+                indexer: None,
+                added: None,
+                is_trackable: true,
+                has_notified_manual_interaction_required: true,
+            };
+            (id.to_string(), t)
+        };
+        let mut cache: std::collections::HashMap<String, TrackedDownload> =
+            [tracked(1, "kept"), tracked(1, "gone"), tracked(2, "unanswered")]
+                .into_iter()
+                .collect();
+        forget_missing(&mut cache, &["kept".to_string()], &[1], |t| {
+            (t.download_client, &mut t.is_trackable)
+        });
+        assert_eq!(cache.len(), 2);
+        assert!(cache["kept"].is_trackable);
+        let unanswered = &cache["unanswered"];
+        assert!(!unanswered.is_trackable && unanswered.has_notified_manual_interaction_required);
+    }
 }

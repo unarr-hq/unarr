@@ -652,6 +652,10 @@ fn import_file(
         tracing::debug!("Extra file {source} not imported, due to naming interference with movie file");
         return Ok(None);
     }
+    // It is there already, through a link in the download.
+    if Path::new(&target) != Path::new(source) && transfer::same_file(Path::new(source), Path::new(&target)) {
+        return Ok(Some(relative_path(&movie.path, &target).to_string()));
+    }
     let mode = match (read_only, config.copy_using_hardlinks) {
         (false, _) => TransferMode::Move,
         (true, true) => TransferMode::HardLinkOrCopy,
@@ -771,7 +775,7 @@ fn import_subtitle_files(
                 movie,
                 movie_file,
                 path,
-                read_only,
+                read_only || transfer::is_linked_from_outside(Some(&source_folder), path),
                 &row.extension,
                 Some(&suffix),
             ) {
@@ -825,6 +829,7 @@ fn import_other_files(
     }
     for file in matching {
         let extension = extension(file);
+        let read_only = read_only || transfer::is_linked_from_outside(parent_path(&local.path), file);
         match import_file(config, movie, movie_file, file, read_only, extension, None) {
             Ok(Some(relative)) => {
                 transfer::set_permissions(config, Path::new(file));

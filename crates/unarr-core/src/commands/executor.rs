@@ -1968,7 +1968,7 @@ impl Runtime {
                     .await;
             }
             if let Some(MusicImportEvent::FolderImported { folder }) = batch.last() {
-                completed::delete_imported_folder(folder.clone()).await;
+                completed::delete_imported_folder(self.db.clone(), folder.clone()).await;
             }
         }
         for e in events {
@@ -2589,8 +2589,12 @@ impl Runtime {
                 converted.extend(notifier.on_import_events(batch, self.now()).await);
             }
             if let Some(MovieImportEvent::FolderImported { folder, movie }) = batch.last() {
-                crate::movies::import::downloaded::delete_imported_folder(folder.clone(), movie.clone())
-                    .await;
+                crate::movies::import::downloaded::delete_imported_folder(
+                    self.db.clone(),
+                    folder.clone(),
+                    movie.clone(),
+                )
+                .await;
             }
         }
         if let Some(notifier) = &self.movie_notifier {
@@ -2800,7 +2804,7 @@ impl Runtime {
         for batch in events.split_inclusive(|e| matches!(e, ImportEvent::FolderImported { .. })) {
             self.notifier.on_import_events(batch, self.now()).await;
             if let Some(ImportEvent::FolderImported { folder, series }) = batch.last() {
-                downloaded::delete_imported_folder(folder.clone(), series.clone()).await;
+                downloaded::delete_imported_folder(self.db.clone(), folder.clone(), series.clone()).await;
             }
         }
         // The health checks an import's outcome triggers, debounced; their

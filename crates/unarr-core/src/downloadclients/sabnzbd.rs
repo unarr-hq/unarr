@@ -531,16 +531,7 @@ impl<'a> Sabnzbd<'a> {
             };
             let output = self.client.context.remap(&self.settings.host, &h.storage);
             if !output.is_empty() {
-                // The job folder: the nearest parent named like the title.
-                let mut chosen = output.clone();
-                let mut parent = remote_path::parent(&output);
-                while let Some(p) = parent {
-                    if remote_path::file_name(&p) == h.title {
-                        chosen = p.clone();
-                    }
-                    parent = remote_path::parent(&p);
-                }
-                item.output_path = Some(chosen);
+                item.output_path = Some(job_folder(output, &h.title));
             }
             out.push(item);
         }
@@ -865,9 +856,41 @@ fn removes_completed_downloads(config: &SabConfig) -> bool {
     retention != "0"
 }
 
+/// The folder or file of a finished job: the path SABnzbd reports when it is
+/// named like the job, else the nearest parent that is, else that path. The
+/// original takes the outermost such parent.
+fn job_folder(output: String, title: &str) -> String {
+    std::iter::successors(Some(output.clone()), |path| remote_path::parent(path))
+        .find(|path| remote_path::file_name(path) == title)
+        .unwrap_or(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_job_folder_is_the_nearest_named_like_the_job() {
+        let folder = |output: &str, title: &str| job_folder(output.into(), title);
+        assert_eq!(
+            folder("/downloads/complete/tv/tv", "tv"),
+            "/downloads/complete/tv/tv"
+        );
+        assert_eq!(
+            folder("/downloads/complete/tv/tv/file.mkv", "tv"),
+            "/downloads/complete/tv/tv"
+        );
+        assert_eq!(
+            folder("/downloads/complete/tv/Show.S01E01/sub/file.mkv", "Show.S01E01"),
+            "/downloads/complete/tv/Show.S01E01"
+        );
+        // Named by nothing: what SABnzbd reports.
+        assert_eq!(
+            folder("/downloads/complete/tv/a.mkv", "Show"),
+            "/downloads/complete/tv/a.mkv"
+        );
+        assert_eq!(folder("C:\\done\\tv\\Show\\a.mkv", "Show"), "C:\\done\\tv\\Show");
+    }
 
     #[test]
     fn parses_versions_and_time_left() {
