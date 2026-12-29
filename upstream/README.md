@@ -682,7 +682,7 @@ make bump-prowlarr-definitions             # STEPS=fetch,record,apply,test,summa
 |---|---|
 | `fetch` | the pinned originals' tarballs (`make ui` fetched them; checked against their pins: Prowlarr, and the Sonarr and Radarr that `sync` runs beside it) and the definitions at the target and at the pin, into `.cache/bump/prowlarr-definitions`: the record step has no network |
 | `record` | the pinned original, the goldens' own binary, records the request lists of `make bump-prowlarr` twice, reading the copy at the target, then the pinned copy (the baseline): `golden`, `engine`, `sync`, `writes`. Not the native indexers' (`natives-*`) and the custom scripts' (`golden-script*`), which read no definition |
-| `apply` | the recordings compared with HEAD's, read as untrusted; the copy at the target fetched where the tests read it; then the new `commit` and `date` in the pin, and only the recordings and schemas the new copy changed: they say neither what the tree's say nor what the baseline says |
+| `apply` | the recordings compared with HEAD's, read as untrusted; the copy at the target fetched where the tests read it; then the new `commit` and `date` in the pin, and the lists and schemas the new copy changed: a recording that says neither what the tree's says nor what the baseline says. A list with one is written whole |
 | `test` | `cargo test --workspace` and the scripts' tests, as `make bump-<app>`'s |
 | `summary` | `summary.md`: the definitions, what was written, the tests, and what is left to check by hand |
 
@@ -690,9 +690,11 @@ A recording of the same original changes from one run to the next: the
 tokens of the download links, relative dates, elapsed times. Before two
 are compared, the links are read back and the rest is left out. What then
 still differs from the tree's with both copies follows the machine or the
-day (hence the baseline): it is not written, nor `golden/log.json` (the
-original's own log lines, which one line logged earlier or later changes),
-and the summary names them. Tried on 4 December 2026, from
+day (hence the baseline), as does `golden/log.json` (the original's own log
+lines): alone, it writes nothing, and the summary names it. A list is one
+session of the original, and its replay sets the clock from each answer:
+one recording renewed among older ones would give it two days at once, so
+the list is written whole. Tried on 4 December 2026, from
 `e33e63ba` to `b8358803` (13 definitions changed, one removed): the record
 step took 7 minutes, the move wrote `golden/indexer-schema.json` alone,
 and `contract_prowlarr`, which fails on the new copy with the old golden,

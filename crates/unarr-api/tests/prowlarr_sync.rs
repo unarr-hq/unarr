@@ -191,7 +191,7 @@ async fn send(app: &axum::Router, method: &str, path: &str, body: Option<String>
         .method(method)
         .uri(path)
         .header("host", "127.0.0.1:9696")
-        .header("user-agent", "Python-urllib/3.13")
+        .header("user-agent", "Python-urllib/3.12")
         .header("X-Api-Key", API_KEY)
         .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
             [127, 0, 0, 1],

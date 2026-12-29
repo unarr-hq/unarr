@@ -63,7 +63,12 @@ fn mode(name: &str) -> Mode {
         | "history-since-event-undefined"
         | "history-indexer-limit-invalid" => Mode::Exact(&["traceId"]),
         // The original's exception names its stack.
-        n if n.ends_with("-404") => Mode::Exact(&["description"]),
+        n if n.ends_with("-404")
+            || n.starts_with("served-eztv-")
+            || n == "served-cardigann-caps-categories" =>
+        {
+            Mode::Exact(&["description"])
+        }
         // The scheduled tasks' clocks are the recording's start.
         "system-task" | "system-task-1" | "system-task-7" | "signalr-negotiate" => Mode::Shape,
         // Each program logs its own lines.

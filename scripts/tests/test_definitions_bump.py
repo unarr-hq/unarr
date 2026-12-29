@@ -203,15 +203,25 @@ class Written(unittest.TestCase):
         return [Path(d).name for _, d in out], [Path(n).name for n in noisy]
 
     def test_what_the_new_copy_changed_is_written_and_the_rest_named(self):
-        self.assertEqual(self.written({
-            "changed.json": ({"a": 1}, {"a": 2}, {"a": 1}),
-            # The tree's is older than both: written when the copies differ.
-            "page.json": ({"a": 1}, {"a": 2}, {"a": 3}),
+        quiet = {
             "machine.json": ({"a": 1}, {"a": 2}, {"a": 2}),
             "back.json": ({"a": 1}, {"a": 1}, {"a": 2}),
-            "new.json": (None, {"a": 1}, {"a": 2}),
             "log.json": ([1], [2], [1]),
-        }), (["changed.json", "page.json", "new.json"], ["log.json", "machine.json"]))
+        }
+        self.assertEqual(self.written(quiet), ([], ["log.json", "machine.json"]))
+        for changed in (({"a": 1}, {"a": 2}, {"a": 1}),
+                        # The tree's is older than both: written when the copies differ.
+                        ({"a": 1}, {"a": 2}, {"a": 3}),
+                        (None, {"a": 1}, {"a": 2})):
+            # One session of the original: the list is written whole.
+            self.assertEqual(self.written({**quiet, "changed.json": changed}),
+                             (["machine.json", "back.json", "log.json", "changed.json"], []))
+
+    def test_a_schema_is_written_alone(self):
+        self.assertEqual(self.written({
+            "changed.json": ({"a": 1}, {"a": 2}, {"a": 1}),
+            "machine.json": ({"a": 1}, {"a": 2}, {"a": 2}),
+        }, "schemas"), (["changed.json"], ["machine.json"]))
 
     def test_the_run_s_own_values_are_no_change(self):
         def served(link: str, day: str, ms: str, title: str = "x") -> dict:
@@ -224,17 +234,18 @@ class Written(unittest.TestCase):
         self.assertEqual(self.written({
             "same.json": (tree, served(two, "Tue, 08 Dec 2026", "9"), served(one, "Tue, 08 Dec 2026", "1")),
             "title.json": (tree, served(two, "Tue, 08 Dec 2026", "9", "y"), served(one, "Tue, 08 Dec 2026", "1")),
-        }), (["title.json"], []))
+        }), (["same.json", "title.json"], []))
+        self.assertEqual(self.written({"same.json": (tree, served(two, "Tue, 08 Dec 2026", "9"),
+                                                     served(one, "Tue, 08 Dec 2026", "1"))}), ([], []))
 
     def test_a_command_that_started_before_it_answered_is_no_change(self):
         def command(status: str, **more) -> dict:
             return {"status": 201, "body": {"commandName": "Sync", "status": status, **more}}
 
         queued, started = command("queued"), command("started", started="2026-12-29T10:26:52Z")
-        self.assertEqual(self.written({
-            "sync.json": (queued, started, queued),
-            "done.json": (command("completed"), command("failed"), command("completed")),
-        }), (["done.json"], []))
+        self.assertEqual(self.written({"sync.json": (queued, started, queued)}), ([], []))
+        self.assertEqual(self.written({"done.json": (command("completed"), command("failed"), command("completed"))}),
+                         (["done.json"], []))
 
     def test_a_link_is_read_back_and_what_is_none_is_left(self):
         one, two = self.LINKS

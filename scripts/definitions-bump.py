@@ -106,10 +106,11 @@ BESIDE = {"sonarr": "SONARR_CACHE", "radarr": "RADARR_CACHE"}
 UNTIED = "natives"
 # Recordings that are the run's own, whatever the definitions: the
 # original's log lines (the contract tests compare their shape only), which
-# a line logged a moment earlier or later changes. Named, never written.
+# a line logged a moment earlier or later changes. No reason to write a list.
 RUNS_OWN = ("tests/fixtures/prowlarr/golden/log.json",)
-# What a recording becomes in the tree: written when it is not ALIKE the
-# tree's, nor the one made in the same run with the pinned copy.
+# What a recording becomes against the tree's: the new copy's doing when it
+# is not ALIKE the tree's, nor the one made in the same run with the pinned
+# copy.
 WRITTEN = ("values", "shape", "status", "new")
 ALIKE = ("same", "time")
 # What the original writes anew at each recording, read back or blanked
@@ -422,12 +423,14 @@ def alike(old: bytes, new: bytes, name: str) -> bool:
 
 def written(ctx, changes: dict, schemas: dict, base: dict, base_schemas: dict) -> tuple[list[tuple[str, str]],
                                                                                         list[str]]:
-    """The recordings and schema files the new copy changed: not alike the
-    tree's, nor what the same run recorded with the pinned copy (`base`, the
-    baseline). The only ones copied into the tree. The others that are not
+    """The files to copy into the tree. A recording or schema is the new
+    copy's doing when it is not alike the tree's, nor what the same run
+    recorded with the pinned copy (`base`, the baseline). A list with one
+    such recording is written whole: it is one session of the original, and
+    its replay follows the instants of its answers. The others that are not
     alike the tree's follow the machine or the day, or have no baseline:
     they are named (the tree's paths)."""
-    out, noisy = [], []
+    out, noisy, moved = [], [], set()
     pairs = [(src, dest, changes["lists"][Path(src).parent.name], base["lists"].get(Path(src).parent.name, {}))
              for src, dest in changes["copy"]]
     pairs += [(src, dest, schemas["files"], base_schemas["files"]) for src, dest in schemas["copy"]]
@@ -442,9 +445,13 @@ def written(ctx, changes: dict, schemas: dict, base: dict, base_schemas: dict) -
         recorded = old.get(name, {}).get("kind") not in (None, "gone", "not recorded")
         if rel in RUNS_OWN or not recorded or alike(other.read_bytes(), raw, name):
             noisy.append(rel)
-        else:
+        elif new is schemas["files"]:
             out.append((src, dest))
-    return out, sorted(noisy)
+        else:
+            moved.add(Path(src).parent)
+    out += [(src, dest) for src, dest in changes["copy"] if Path(src).parent in moved]
+    whole = {str(Path(dest).relative_to(REPO)) for _, dest in out}
+    return out, sorted(set(noisy) - whole)
 
 
 def step_apply(ctx) -> None:
