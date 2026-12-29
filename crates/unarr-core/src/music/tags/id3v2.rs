@@ -3,7 +3,7 @@
 //! and 2.3 frame ids, and the 2.3 date frames folded into `TDRC`.
 
 use super::genres;
-use super::{corrupt, try_parse_date, Extras, TagFields, TagResult};
+use super::{corrupt, try_parse_date, Extras, Room, TagFields, TagResult};
 use chrono::NaiveDate;
 
 pub const HEADER_SIZE: usize = 10;
@@ -61,18 +61,19 @@ pub fn synch_to_uint(d: &[u8]) -> u32 {
     d.iter().fold(0u32, |acc, b| (acc << 7) | (*b as u32 & 0x7f))
 }
 
-/// `SynchData.ResynchByteVector`: `FF 00` back to `FF`.
-fn resynch(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len());
-    let mut i = 0;
-    while i < data.len() {
-        out.push(data[i]);
-        if data[i] == 0xff && i + 1 < data.len() && data[i + 1] == 0 {
-            i += 1;
+/// `SynchData.ResynchByteVector`: `FF 00` back to `FF`, in place. Returns
+/// the length left.
+fn resynch(data: &mut [u8]) -> usize {
+    let (mut from, mut to) = (0, 0);
+    while from < data.len() {
+        data[to] = data[from];
+        if data[from] == 0xff && data.get(from + 1) == Some(&0) {
+            from += 1;
         }
-        i += 1;
+        from += 1;
+        to += 1;
     }
-    out
+    to
 }
 
 /// A frame Lidarr reads, its fields parsed.
@@ -301,8 +302,8 @@ const F_GROUPING: u16 = 0x0040;
 impl Tag {
     /// `new Id3v2.Tag(file, position)`, from the bytes of the whole tag
     /// (its header first).
-    pub fn parse(data: &[u8]) -> TagResult<Tag> {
-        let header = Header::parse(data)?;
+    pub(crate) fn parse(mut data: Vec<u8>, room: &mut Room) -> TagResult<Tag> {
+        let header = Header::parse(&data)?;
         let mut tag = Tag {
             version: header.major,
             frames: Vec::new(),
@@ -314,31 +315,32 @@ impl Tag {
         if data.len() < end {
             return corrupt("Does not contain enough tag data.");
         }
-        let mut body = data[HEADER_SIZE..end].to_vec();
+        let mut body = &mut data[HEADER_SIZE..end];
         let full_unsynch = header.major < 4 && header.flags & FLAG_UNSYNCH != 0;
         if full_unsynch {
-            body = resynch(&body);
+            let len = resynch(body);
+            body = &mut body[..len];
         }
         let frame_header_size = if header.major < 3 { 6 } else { 10 };
         let mut pos = 0usize;
-        let mut endpos = body.len() as isize - frame_header_size as isize;
+        let mut endpos = body.len().saturating_sub(frame_header_size);
         if header.flags & FLAG_EXTENDED != 0 && body.len() >= 4 {
             // `ExtendedHeader`: its size, synch-safe in 2.4 and counting
             // itself, plain in 2.3 and not counting its four bytes.
             let size = if header.major == 4 {
                 synch_to_uint(&body[..4]) as usize
             } else {
-                u32::from_be_bytes([body[0], body[1], body[2], body[3]]) as usize + 4
+                (u32::from_be_bytes([body[0], body[1], body[2], body[3]]) as usize).saturating_add(4)
             };
             if size <= body.len() {
                 pos += size;
-                endpos -= size as isize;
+                endpos = endpos.saturating_sub(size);
             }
         }
         let mut tdrc: Option<usize> = None;
         let mut tdat: Option<usize> = None;
         let mut time: Option<usize> = None;
-        while (pos as isize) < endpos {
+        while pos < endpos {
             if body[pos] == 0 {
                 break;
             }
@@ -359,7 +361,10 @@ impl Tag {
                 ),
             };
             let frame_start = pos;
-            pos += size as usize + frame_header_size;
+            // A size past the tag's end counts as one that reaches it: added
+            // as it is, it would wrap on a 32-bit build.
+            let size = (size as usize).min(body.len());
+            pos += frame_header_size + size;
             let Some(id) = convert_id(raw_id, header.major) else {
                 // `NotImplementedException`: skipped.
                 continue;
@@ -394,11 +399,15 @@ impl Tag {
             if data_len < 0 {
                 return corrupt("Frame size less than zero.");
             }
-            let mut field = body[data_offset..data_offset + data_len as usize].to_vec();
+            let mut field = &mut body[data_offset..data_offset + data_len as usize];
             if flags & F_UNSYNCH != 0 {
-                field = resynch(&field);
+                let len = resynch(field);
+                field = &mut field[..len];
             }
-            let frame = parse_frame(&id, &field, header.major);
+            let frame = parse_frame(&id, field, header.major, room)?;
+            if matches!(frame, Frame::Other) {
+                continue;
+            }
             if header.major < 4 {
                 if let Frame::Text { id, .. } = &frame {
                     match id {
@@ -632,44 +641,104 @@ pub fn exclusive(values: Option<&Vec<String>>) -> Option<String> {
     }
 }
 
-fn parse_frame(id: &[u8; 4], data: &[u8], version: u8) -> Frame {
+/// The room a text frame's fields take, asked before it is parsed.
+pub(crate) fn text_room(id: &[u8; 4], data: &[u8], version: u8, room: &mut Room) -> TagResult<()> {
+    let Some((encoding, text)) = data.split_first() else {
+        return Ok(());
+    };
+    let separators: &[u8] = if version > 3 || id == b"TXXX" {
+        b"\0"
+    } else {
+        b"/;("
+    };
+    room.text(text, StringType::from_byte(*encoding).delimiter_len(), separators)
+}
+
+fn parse_frame(id: &[u8; 4], data: &[u8], version: u8, room: &mut Room) -> TagResult<Frame> {
     if data.is_empty() {
-        return Frame::Other;
+        return Ok(Frame::Other);
+    }
+    if id[0] == b'T' {
+        text_room(id, data, version, room)?;
     }
     if id == b"TXXX" {
         let mut fields = text_fields(id, data, version);
         if fields.is_empty() {
-            return Frame::UserText {
+            return Ok(Frame::UserText {
                 description: String::new(),
                 text: Vec::new(),
-            };
+            });
         }
         let description = fields.remove(0);
-        return Frame::UserText {
+        return Ok(Frame::UserText {
             description,
             text: fields,
-        };
+        });
     }
     if id[0] == b'T' {
-        return Frame::Text {
+        return Ok(Frame::Text {
             id: *id,
             text: text_fields(id, data, version),
-        };
+        });
     }
     if id == b"UFID" {
         // The owner, Latin-1 up to a NUL, then the identifier.
         let Some(nul) = data.iter().position(|b| *b == 0) else {
-            return Frame::Other;
+            return Ok(Frame::Other);
         };
-        return Frame::Ufid {
+        room.text(data, 1, b"")?;
+        return Ok(Frame::Ufid {
             owner: decode(&data[..nul], StringType::Latin1),
             identifier: data[nul + 1..].to_vec(),
-        };
+        });
     }
     if id == b"APIC" {
-        return picture(data, version).map_or(Frame::Other, |size| Frame::Picture { size });
+        room.values(1)?;
+        return Ok(picture(data, version).map_or(Frame::Other, |size| Frame::Picture { size }));
     }
-    Frame::Other
+    Ok(Frame::Other)
+}
+
+/// The fields of an ID3v2.3 text frame's text: up to its first NUL, split
+/// for the frames that hold a list.
+pub(super) fn split_v3_text(id: &[u8; 4], value: &str) -> Vec<String> {
+    let mut rest = value.split('\0').next().unwrap_or_default();
+    let mut fields: Vec<String> = Vec::new();
+    if matches!(
+        id,
+        b"TCOM"
+            | b"TEXT"
+            | b"TMCL"
+            | b"TOLY"
+            | b"TOPE"
+            | b"TSOC"
+            | b"TSOP"
+            | b"TSO2"
+            | b"TPE1"
+            | b"TPE2"
+            | b"TPE3"
+            | b"TPE4"
+    ) {
+        fields.extend(rest.split('/').map(str::to_string));
+    } else if id == b"TCON" {
+        while rest.len() > 1 && rest.starts_with('(') {
+            let Some(closing) = rest.find(')') else {
+                break;
+            };
+            let number = &rest[1..closing];
+            rest = rest[closing + 1..].trim_start_matches(['/', ' ']);
+            if let Some(after) = genres::text_to_audio(number).and_then(|text| rest.strip_prefix(text)) {
+                rest = after.trim_start_matches(['/', ' ']);
+            }
+            fields.push(number.to_string());
+        }
+        if !rest.is_empty() {
+            fields.extend(rest.split(['/', ';']).map(str::to_string));
+        }
+    } else {
+        fields.push(rest.to_string());
+    }
+    fields
 }
 
 /// `TextInformationFrame.ParseRawData`.
@@ -680,46 +749,7 @@ fn text_fields(id: &[u8; 4], data: &[u8], version: u8) -> Vec<String> {
     if version > 3 || id == b"TXXX" {
         fields = split_strings(&data[1..], ty);
     } else if data.len() > 1 && !data[1..].iter().take(delim).all(|b| *b == 0) {
-        let mut value = decode(&data[1..], ty);
-        if let Some(i) = value.find('\0') {
-            value.truncate(i);
-        }
-        if matches!(
-            id,
-            b"TCOM"
-                | b"TEXT"
-                | b"TMCL"
-                | b"TOLY"
-                | b"TOPE"
-                | b"TSOC"
-                | b"TSOP"
-                | b"TSO2"
-                | b"TPE1"
-                | b"TPE2"
-                | b"TPE3"
-                | b"TPE4"
-        ) {
-            fields.extend(value.split('/').map(str::to_string));
-        } else if id == b"TCON" {
-            while value.chars().count() > 1 && value.starts_with('(') {
-                let Some(closing) = value.find(')') else {
-                    break;
-                };
-                let number = value[1..closing].to_string();
-                value = value[closing + 1..].trim_start_matches(['/', ' ']).to_string();
-                if let Some(text) = genres::text_to_audio(&number) {
-                    if value.starts_with(text) {
-                        value = value[text.len()..].trim_start_matches(['/', ' ']).to_string();
-                    }
-                }
-                fields.push(number);
-            }
-            if !value.is_empty() {
-                fields.extend(value.split(['/', ';']).map(str::to_string));
-            }
-        } else {
-            fields.push(value);
-        }
+        fields = split_v3_text(id, &decode(&data[1..], ty));
     }
     while fields.last().is_some_and(|f| f.is_empty()) {
         fields.pop();

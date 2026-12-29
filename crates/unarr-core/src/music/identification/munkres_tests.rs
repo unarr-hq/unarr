@@ -3,7 +3,7 @@
 use super::munkres::Munkres;
 
 fn run(c: &[Vec<f64>], expected: f64) {
-    let mut m = Munkres::new(c);
+    let mut m = Munkres::new(c.to_vec());
     m.run();
     let cost: f64 = m.solution().iter().map(|(r, col)| c[*r][*col]).sum();
     assert_eq!(cost, expected);

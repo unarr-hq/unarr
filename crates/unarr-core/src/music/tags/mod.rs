@@ -132,7 +132,33 @@ fn first_num(tags: &[TagFields], f: impl Fn(&TagFields) -> u32) -> u32 {
     tags.iter().map(f).find(|v| *v != 0).unwrap_or(0)
 }
 
+fn sizes<'a>(texts: impl IntoIterator<Item = &'a Option<String>>) -> usize {
+    texts.into_iter().flatten().map(String::len).sum()
+}
+
 impl TagFields {
+    /// The bytes its texts take.
+    fn text_size(&self) -> usize {
+        let lists = [&self.performers, &self.album_artists, &self.genres];
+        sizes([
+            &self.title,
+            &self.album,
+            &self.publisher,
+            &self.mb_release_country,
+            &self.mb_release_status,
+            &self.mb_release_type,
+            &self.mb_release_id,
+            &self.mb_artist_id,
+            &self.mb_release_artist_id,
+            &self.mb_release_group_id,
+            &self.mb_track_id,
+        ]) + lists
+            .into_iter()
+            .flatten()
+            .map(|v| size_of::<String>() + v.len())
+            .sum::<usize>()
+    }
+
     /// `CombinedTag` over the tags in their order.
     pub fn combine(tags: &[TagFields]) -> TagFields {
         TagFields {
@@ -183,6 +209,19 @@ pub struct Extras {
     pub release_type: Option<String>,
 }
 
+impl Extras {
+    fn text_size(&self) -> usize {
+        sizes([
+            &self.media,
+            self.publisher.as_ref().unwrap_or(&None),
+            &self.album_comment,
+            &self.release_track_id,
+            &self.release_status,
+            &self.release_type,
+        ])
+    }
+}
+
 /// One audio codec's properties, as `IAudioCodec` gives them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Codec {
@@ -213,6 +252,9 @@ pub enum TagError {
     Corrupt(String),
     #[error("unsupported format: {0}")]
     Unsupported(String),
+    /// Over what [`Room`] gives one file. Not in the original.
+    #[error("over the limit of {0}")]
+    TooLarge(&'static str),
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -221,6 +263,66 @@ pub type TagResult<T> = Result<T, TagError>;
 
 pub(crate) fn corrupt<T>(why: impl Into<String>) -> TagResult<T> {
     Err(TagError::Corrupt(why.into()))
+}
+
+/// What the tags of one file may take of the memory, all together: far more
+/// than any file a tagger writes, covers of tens of MB and the index of a
+/// week-long audiobook included. Not in the original.
+#[derive(Debug)]
+pub(crate) struct Room {
+    bytes: usize,
+    text: usize,
+    values: usize,
+}
+
+impl Default for Room {
+    fn default() -> Room {
+        Room {
+            bytes: 96 << 20,
+            text: 16 << 20,
+            values: 1 << 16,
+        }
+    }
+}
+
+impl Room {
+    fn take(left: &mut usize, n: usize, limit: &'static str) -> TagResult<()> {
+        *left = left.checked_sub(n).ok_or(TagError::TooLarge(limit))?;
+        Ok(())
+    }
+
+    /// Room for `n` bytes of a tag, asked before they are read.
+    pub(crate) fn bytes(&mut self, n: u64) -> TagResult<usize> {
+        let n = usize::try_from(n).unwrap_or(usize::MAX);
+        Self::take(&mut self.bytes, n, "96 MiB of tags")?;
+        Ok(n)
+    }
+
+    /// Room for `n` more values, frames, items or blocks.
+    pub(crate) fn values(&mut self, n: usize) -> TagResult<()> {
+        Self::take(&mut self.values, n, "65,536 values in the tags")
+    }
+
+    /// Room for a text in characters of `width` bytes, and for the values
+    /// that `separators` split it into.
+    pub(crate) fn text(&mut self, data: &[u8], width: usize, separators: &[u8]) -> TagResult<()> {
+        Self::take(&mut self.text, data.len(), "16 MiB of text in the tags")?;
+        let splits = data
+            .chunks_exact(width)
+            .filter(|c| separators.contains(&c.iter().fold(0, |all, b| all | b)))
+            .count();
+        self.values(1 + splits)
+    }
+}
+
+/// The text a library scan keeps of each file, limited: a title, an artist
+/// and the ids are a few hundred bytes. Not in the original.
+fn kept(file: ReadFile) -> TagResult<ReadFile> {
+    let size: usize = file.tags.iter().map(TagFields::text_size).sum::<usize>() + file.extras.text_size();
+    if size > 64 << 10 {
+        return Err(TagError::TooLarge("64 KiB in the fields read"));
+    }
+    Ok(file)
 }
 
 /// `AudioTag`: what Lidarr reads from a track file.
@@ -284,20 +386,21 @@ pub fn read_container(path: &Path) -> TagResult<ReadFile> {
         "m4a" | "m4b" | "m4p" | "mp4" | "m4v" => mp4::read,
         other => return Err(TagError::Unsupported(format!(".{other}"))),
     };
-    reader(&mut source::Source::open(std::fs::File::open(path)?)?)
+    kept(reader(&mut source::Source::open(std::fs::File::open(path)?)?)?)
 }
 
 /// The reader of a format, on bytes in memory (the tests).
 pub fn read_bytes(extension: &str, data: Vec<u8>) -> TagResult<ReadFile> {
     let mut src = source::Source::Memory(data);
-    match extension {
+    let file = match extension {
         "mp3" => mpeg::read(&mut src),
         "flac" => flac::read(&mut src),
         "wma" => asf::read(&mut src),
         "wv" => wavpack::read(&mut src),
         "m4a" => mp4::read(&mut src),
         other => Err(TagError::Unsupported(format!(".{other}"))),
-    }
+    }?;
+    kept(file)
 }
 
 /// `AudioTag.Read(path)`.

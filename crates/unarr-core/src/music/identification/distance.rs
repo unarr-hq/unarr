@@ -1,6 +1,6 @@
 //! Lidarr's `Distance`: weighted penalties, normalised by their maximum.
 
-use crate::music::decision::mapping::levenshtein_coefficient;
+use crate::music::decision::mapping::{compared, levenshtein_coefficient};
 
 /// `Distance.Weights`.
 pub fn weight(key: &str) -> f64 {
@@ -146,7 +146,9 @@ impl Distance {
     }
 
     pub fn add_number(&mut self, key: &'static str, value: i64, target: i64) {
-        let diff = (value - target).abs();
+        // One penalty for each: more discs apart than any box set has are
+        // no farther. Not in the original.
+        let diff = (value - target).abs().min(1000);
         if diff > 0 {
             for _ in 0..diff {
                 self.add(key, 1.0);
@@ -157,8 +159,8 @@ impl Distance {
     }
 
     pub fn add_string(&mut self, key: &'static str, value: Option<&str>, target: Option<&str>) {
-        let v = clean(value.unwrap_or(""));
-        let t = clean(target.unwrap_or(""));
+        let v = clean(compared(value.unwrap_or("")));
+        let t = clean(compared(target.unwrap_or("")));
         if v.trim().is_empty() && !t.trim().is_empty() {
             self.add(key, 1.0);
         } else if v.trim().is_empty() && t.trim().is_empty() {
@@ -204,6 +206,18 @@ impl Distance {
 
 #[cfg(test)]
 mod clean_tests {
+    #[test]
+    fn a_number_far_off_adds_a_bounded_count_of_penalties() {
+        let count = |value: i64| {
+            let mut d = super::Distance::new();
+            d.add_number("media_count", value, 1);
+            d.penalties[0].1.len()
+        };
+        assert_eq!(count(1), 1);
+        assert_eq!(count(334), 333);
+        assert_eq!(count(i64::from(i32::MAX)), 1000);
+    }
+
     #[test]
     fn only_letters_and_decimal_digits_are_kept() {
         assert_eq!(super::clean("Ⅳ ½ ² Café-9 ٣"), "cafe9٣");

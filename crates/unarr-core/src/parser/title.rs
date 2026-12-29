@@ -743,7 +743,7 @@ pub fn remove_file_extension(title: &str) -> String {
 
 /// Longer than any release name; past it the backtracking patterns cost
 /// seconds on the database thread.
-const MAX_TITLE_LEN: usize = 512; // characters: a Chinese one is three bytes
+pub(crate) const MAX_TITLE_LEN: usize = 512; // characters: a Chinese one is three bytes
 
 fn validate_before_parsing(title: &str) -> bool {
     if title.chars().count() > MAX_TITLE_LEN {

@@ -148,9 +148,19 @@ fn units(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
+/// The part of a name the fuzzy matches compare, whose cost is the product
+/// of the two lengths: longer than any title. Not in the original.
+pub(crate) fn compared(s: &str) -> &str {
+    const MAX_COMPARED: usize = 2048;
+    match s.char_indices().nth(MAX_COMPARED) {
+        Some((end, _)) => &s[..end],
+        None => s,
+    }
+}
+
 /// `LevenshteinCoefficient`.
 pub(crate) fn levenshtein_coefficient(a: &str, b: &str) -> f64 {
-    let (a, b) = (units(a), units(b));
+    let (a, b) = (units(compared(a)), units(compared(b)));
     let longest = a.len().max(b.len());
     if longest == 0 {
         return 1.0;
@@ -178,6 +188,7 @@ fn fuzzy_match_components(a: &[&str], b: &[&str]) -> f64 {
 
 /// `FuzzyMatch`.
 pub fn fuzzy_match(a: &str, b: &str) -> f64 {
+    let (a, b) = (compared(a), compared(b));
     if a.trim().is_empty() || b.trim().is_empty() {
         return 0.0;
     }
@@ -195,7 +206,7 @@ pub fn fuzzy_match(a: &str, b: &str) -> f64 {
 /// `text`, by the Bitap search of diff-match-patch with a threshold of
 /// 0.25.
 pub fn fuzzy_contains(text: &str, pattern: &str) -> f64 {
-    let (text, pattern) = (units(text), units(pattern));
+    let (text, pattern) = (units(compared(text)), units(compared(pattern)));
     if text.is_empty() || pattern.is_empty() {
         return 0.0;
     }
@@ -562,6 +573,10 @@ mod tests {
         assert_eq!(fuzzy_contains("tonightfranzferdinand", "franzferdinand"), 1.0);
         assert!(fuzzy_contains("tonightfranzferdinand", "franzferdinamd") >= 0.9);
         assert_eq!(fuzzy_contains("abc", "xyz"), 0.25);
+        // Past the limit nothing is compared.
+        let long = "é".repeat(2048);
+        assert_eq!(compared(&long), long);
+        assert_eq!(fuzzy_match(&format!("{long}abc"), &format!("{long}xyz")), 1.0);
     }
 
     #[test]

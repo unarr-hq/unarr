@@ -11,6 +11,13 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+**Fixed**
+
+- Lidarr: the disambiguation in a new artist's folder is cleaned like the rest
+  of the folder name. *Differs* from the original, which adds it as it is.
+- Lidarr: titles, tags and albums far over any real size are skipped, with a
+  line in the log. *Differs* from the original, which has no such limits.
+
 ## 0.5.2 — 2026-12-28
 
 **Before you upgrade**

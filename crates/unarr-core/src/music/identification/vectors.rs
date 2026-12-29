@@ -227,6 +227,36 @@ fn run(name: &str) {
     assert_eq!(found, expected, "{name}");
 }
 
+/// More files than [`super::service::MAX_FILES`] taken for one album: left
+/// unmatched, nothing asked of the library or the fingerprints.
+#[test]
+fn too_many_files_for_one_album_are_not_identified() {
+    struct NotAsked;
+    impl Fingerprints for NotAsked {
+        fn lookup(&self, _: &mut [LocalTrack], _: f64) {
+            panic!("fingerprints asked for");
+        }
+    }
+    let tracks = vec![LocalTrack::default(); super::service::MAX_FILES + 1];
+    let config = Config {
+        new_download: true,
+        single_release: true,
+        include_existing: false,
+        add_new_artists: false,
+        allow_fingerprinting: AllowFingerprinting::AllFiles,
+    };
+    let sources = Sources {
+        library: &MemoryLibrary::default(),
+        remote: &NoRemote,
+        fingerprints: &NotAsked,
+        augment: &super::service::NoAugment,
+        read_tags: &|_| ParsedTrackInfo::default(),
+    };
+    let result = identify(&sources, tracks, &Overrides::default(), &config);
+    assert_eq!(result.len(), 1);
+    assert!(result[0].album_release.is_none());
+}
+
 #[test]
 fn should_match_tracks_files_with_mb_ids() {
     run("FilesWithMBIds");

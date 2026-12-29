@@ -557,7 +557,7 @@ fn artist_path_failure(
     let roots = unarr_core::store::catalog::list_root_folders(conn)?;
     if roots
         .iter()
-        .any(|r| unarr_core::mediafiles::path_equals(&r.path, path))
+        .any(|r| unarr_core::mediafiles::same_path(&r.path, path))
     {
         return Ok(Some(refused(
             "RootFolderValidator",
@@ -568,7 +568,7 @@ fn artist_path_failure(
     if own.is_some_and(|own| {
         paths
             .iter()
-            .any(|(id, p)| *id != own && unarr_core::mediafiles::path_equals(p, path))
+            .any(|(id, p)| *id != own && unarr_core::mediafiles::same_path(p, path))
     }) {
         return Ok(Some(refused(
             "ArtistPathValidator",
@@ -818,10 +818,14 @@ async fn add_artist(state: &AppState, body: &Value, do_refresh: bool) -> ApiResu
             let mut new = new;
             if new.path.trim().is_empty() {
                 new.path = manage::new_artist_path(conn, &root, &remote)?;
+                if let Some(failure) = artist_path_failure(conn, "Path", &new.path, Some(0))? {
+                    return Ok(Err(failure));
+                }
             }
-            manage::insert_artist(conn, &remote, &new, now)
+            manage::insert_artist(conn, &remote, &new, now).map(Ok)
         })
-        .await?;
+        .await?
+        .map_err(|failure| ApiError::Validation(vec![failure]))?;
     if do_refresh {
         push(
             state,
@@ -1825,6 +1829,31 @@ mod tests {
             let (_, rescan) = save_album_edit(conn, album, &body)?.unwrap();
             assert!(rescan.is_none());
             assert_eq!(linked(new)?, new_linked);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// A path is compared as the folder it names, `..` resolved.
+    #[test]
+    fn a_path_is_refused_for_the_folder_it_names() {
+        let db = unarr_core::Db::open_in_memory_for(unarr_core::Personality::Lidarr).unwrap();
+        db.call_blocking(|conn| {
+            conn.execute_batch(
+                "INSERT INTO root_folders (path) VALUES ('/music');
+                 INSERT INTO artist_metadata (id, foreign_artist_id, name) VALUES (1, 'a', 'A');
+                 INSERT INTO artists (id, artist_metadata_id, clean_name, path) VALUES (1, 1, 'a', '/music/A');",
+            )?;
+            let code = |path: &str| {
+                artist_path_failure(conn, "Path", path, Some(0))
+                    .unwrap()
+                    .map(|f| f.error_code)
+            };
+            assert_eq!(code("/music/B"), None);
+            assert_eq!(code("/music/B/../A"), code("/music/A"));
+            assert!(code("/music/A").is_some());
+            assert_eq!(code("/music/B/.."), code("/music"));
+            assert!(code("/music").is_some());
             Ok(())
         })
         .unwrap();

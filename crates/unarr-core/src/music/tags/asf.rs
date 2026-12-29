@@ -5,7 +5,7 @@
 
 use super::genres;
 use super::id3v2::{decode, StringType};
-use super::{corrupt, try_parse_date, Codec, Extras, ReadFile, TagFields, TagResult, TagTypes};
+use super::{corrupt, try_parse_date, Codec, Extras, ReadFile, Room, TagFields, TagResult, TagTypes};
 
 /// A GUID as it is stored: the first three fields little endian.
 const fn guid(a: u32, b: u16, c: u16, d: [u8; 8]) -> [u8; 16] {
@@ -56,19 +56,19 @@ const AUDIO_MEDIA: [u8; 16] = guid(
 
 /// `ContentDescriptor`'s value.
 #[derive(Debug, Clone)]
-enum Value {
+enum Value<'a> {
     Unicode(String),
-    Bytes(Vec<u8>),
+    Bytes(&'a [u8]),
     Number(u64),
 }
 
 #[derive(Debug, Clone)]
-struct Descriptor {
+struct Descriptor<'a> {
     name: String,
-    value: Value,
+    value: Value<'a>,
 }
 
-impl Descriptor {
+impl Descriptor<'_> {
     /// `ToDWord()`.
     fn dword(&self) -> u32 {
         match &self.value {
@@ -81,10 +81,10 @@ impl Descriptor {
 
 /// `Asf.Tag`.
 #[derive(Debug, Clone, Default)]
-pub struct Tag {
+struct Tag<'a> {
     title: String,
     author: String,
-    descriptors: Vec<Descriptor>,
+    descriptors: Vec<Descriptor<'a>>,
 }
 
 struct Reader<'a> {
@@ -92,9 +92,9 @@ struct Reader<'a> {
     p: usize,
 }
 
-impl Reader<'_> {
-    fn take(&mut self, n: usize) -> TagResult<&[u8]> {
-        let Some(s) = self.d.get(self.p..self.p + n) else {
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> TagResult<&'a [u8]> {
+        let Some(s) = self.d.get(self.p..).and_then(|d| d.get(..n)) else {
             return corrupt("Unexpected end of ASF data.");
         };
         self.p += n;
@@ -113,8 +113,10 @@ impl Reader<'_> {
         Ok(u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
     }
     /// `ReadUnicode`: UTF-16LE cut at the first NUL.
-    fn unicode(&mut self, n: usize) -> TagResult<String> {
-        let s = decode(self.take(n)?, StringType::Utf16Le);
+    fn unicode(&mut self, n: usize, room: &mut Room) -> TagResult<String> {
+        let data = self.take(n)?;
+        room.text(data, 2, b"")?;
+        let s = decode(data, StringType::Utf16Le);
         Ok(match s.find('\0') {
             Some(i) => s[..i].to_string(),
             None => s,
@@ -137,8 +139,8 @@ fn split_clean(s: Option<String>) -> Vec<String> {
     }
 }
 
-impl Tag {
-    fn descriptors<'a>(&'a self, names: &'a [&'a str]) -> impl Iterator<Item = &'a Descriptor> + 'a {
+impl<'d> Tag<'d> {
+    fn descriptors<'a>(&'a self, names: &'a [&'a str]) -> impl Iterator<Item = &'a Descriptor<'d>> + 'a {
         names
             .iter()
             .flat_map(move |n| self.descriptors.iter().filter(move |d| d.name == *n))
@@ -269,11 +271,12 @@ pub fn read(src: &mut super::source::Source) -> TagResult<ReadFile> {
     }
     let size = u64::from_le_bytes(head[16..24].try_into().unwrap_or([0; 8]));
     let size = usize::try_from(size.min(src.len())).unwrap_or(usize::MAX);
-    parse(&src.read(0, size)?)
+    let mut room = Room::default();
+    parse(&src.read(0, room.bytes(size as u64)?)?, &mut room)
 }
 
 /// The header object's children.
-fn parse(data: &[u8]) -> TagResult<ReadFile> {
+fn parse(data: &[u8], room: &mut Room) -> TagResult<ReadFile> {
     let mut r = Reader { d: data, p: 0 };
     if r.take(16)? != HEADER {
         return corrupt("File does not start with AsfHeaderObject.");
@@ -317,19 +320,19 @@ fn parse(data: &[u8]) -> TagResult<ReadFile> {
         } else if id == CONTENT_DESCRIPTION {
             on_disk.insert(TagTypes::ASF);
             let lens = [r.word()?, r.word()?, r.word()?, r.word()?, r.word()?];
-            tag.title = r.unicode(lens[0] as usize)?;
-            tag.author = r.unicode(lens[1] as usize)?;
+            tag.title = r.unicode(lens[0] as usize, room)?;
+            tag.author = r.unicode(lens[1] as usize, room)?;
         } else if id == EXTENDED_CONTENT_DESCRIPTION {
             on_disk.insert(TagTypes::ASF);
             let n = r.word()?;
             for _ in 0..n {
                 let name_len = r.word()? as usize;
-                let name = r.unicode(name_len)?;
+                let name = r.unicode(name_len, room)?;
                 let ty = r.word()?;
                 let value_len = r.word()? as usize;
                 let value = match ty {
-                    0 => Value::Unicode(r.unicode(value_len)?),
-                    1 => Value::Bytes(r.take(value_len)?.to_vec()),
+                    0 => Value::Unicode(r.unicode(value_len, room)?),
+                    1 => Value::Bytes(r.take(value_len)?),
                     2 | 3 => Value::Number(r.dword()? as u64),
                     4 => Value::Number(r.qword()?),
                     5 => Value::Number(r.word()? as u64),

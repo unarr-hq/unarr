@@ -228,3 +228,115 @@ fn tags_past_4_gib_are_read() {
     assert_eq!(m4a_title, title(&fixtures.join("formats/01.m4a")));
     assert!(m4a_title.is_some());
 }
+
+/// An ID3v2 tag around `body`.
+fn id3(version: u8, body: &[u8]) -> Vec<u8> {
+    let n = body.len();
+    let mut out = vec![b'I', b'D', b'3', version, 0, 0];
+    out.extend([21, 14, 7, 0].map(|shift| (n >> shift) as u8 & 0x7f));
+    out.extend(body);
+    out
+}
+
+/// An ID3v2.3 frame, its size as given.
+fn frame(id: &[u8; 4], size: u32, flags: [u8; 2], body: &[u8]) -> Vec<u8> {
+    [id, &size.to_be_bytes()[..], &flags, body].concat()
+}
+
+fn too_large<T: std::fmt::Debug>(read: TagResult<T>) {
+    assert!(matches!(read, Err(TagError::TooLarge(_))), "{read:?}");
+}
+
+#[test]
+fn a_frame_reaching_past_its_tag_ends_it() {
+    let title = frame(b"TIT2", 6, [0, 0], b"\0Title");
+    // As it is, compressed, encrypted, and of a kind TagLib drops.
+    for (id, flags) in [
+        (b"TALB", [0, 0]),
+        (b"TALB", [0, 0x80]),
+        (b"TALB", [0, 0x40]),
+        (b"TSIZ", [0, 0]),
+    ] {
+        for size in [400, u32::MAX - 9, u32::MAX] {
+            let body = [title.clone(), frame(id, size, flags, b"\0Album and more")].concat();
+            let tag = id3v2::Tag::parse(id3(3, &body), &mut Room::default()).unwrap();
+            assert_eq!(tag.fields().title.as_deref(), Some("Title"));
+        }
+    }
+}
+
+#[test]
+fn resynchronized_frames_read_as_they_were_written() {
+    // Latin-1 `a`, FF, `b`: FF is followed by the 00 to take out.
+    let mut data = id3(3, &frame(b"TIT2", 4, [0, 0], b"\0a\xff\0b"));
+    data[5] = 0x80;
+    let tag = id3v2::Tag::parse(data, &mut Room::default()).unwrap();
+    assert_eq!(tag.fields().title.as_deref(), Some("a\u{ff}b"));
+}
+
+#[test]
+fn genre_references_are_split_one_after_the_other() {
+    let split = |v: &str| id3v2::split_v3_text(b"TCON", v);
+    assert_eq!(split("(17)Rock/(4)Disco/Own;Two"), ["17", "4", "Own", "Two"]);
+    assert_eq!(split("(17"), ["(17"]);
+    assert_eq!(split("(17)\0(4)"), ["17"]);
+    assert_eq!(split(&"(1)".repeat(60_000)).len(), 60_000);
+}
+
+#[test]
+fn tags_over_the_limits_are_refused() {
+    // The size a tag gives is refused before anything is read.
+    too_large(read_bytes("mp3", vec![b'I', b'D', b'3', 4, 0, 0, 0x32, 0, 0, 0]));
+    // More values than any file has, in one frame and in tags of their own.
+    let list = [&b"\0"[..], &b"a/".repeat(70_000)].concat();
+    too_large(read_bytes(
+        "mp3",
+        id3(3, &frame(b"TPE1", list.len() as u32, [0, 0], &list)),
+    ));
+    too_large(read_bytes("mp3", id3(4, b"").repeat(70_000)));
+    // A title of 70,000 characters.
+    let title = [&b"\0"[..], &b"a".repeat(70_000)].concat();
+    let mut mp3 = id3(3, &frame(b"TIT2", title.len() as u32, [0, 0], &title));
+    let clip = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/music/untagged/track01.mp3");
+    mp3.extend(std::fs::read(clip).unwrap());
+    too_large(read_bytes("mp3", mp3));
+    // The same in the other containers.
+    let flac = [&b"fLaC\0\0\0\x22"[..], &[0; 34], &[1, 0, 0, 0].repeat(70_000)].concat();
+    too_large(read_bytes("flac", flac));
+    let boxes = [&8u32.to_be_bytes()[..], b"free"].concat().repeat(70_000);
+    too_large(read_bytes("m4a", boxes));
+    // An APE tag of ten items, with room for five values.
+    let items = [&1u32.to_le_bytes()[..], &[0; 4], b"Key\0v"].concat().repeat(10);
+    let size = (items.len() + ape::FOOTER_SIZE) as u32;
+    let footer = [
+        &ape::IDENTIFIER[..],
+        &2000u32.to_le_bytes(),
+        &size.to_le_bytes(),
+        &10u32.to_le_bytes(),
+        &[0; 12],
+    ]
+    .concat();
+    let ape_tag = [items.clone(), footer].concat();
+    let mut small = Room {
+        values: 5,
+        ..Room::default()
+    };
+    too_large(ape::Tag::parse_at_footer(&ape_tag, items.len(), &mut small));
+    let tag = ape::Tag::parse_at_footer(&ape_tag, items.len(), &mut Room::default()).unwrap();
+    assert_eq!(tag.string("key").as_deref(), Some("v"));
+}
+
+#[test]
+fn the_tags_at_the_end_are_in_the_order_of_the_file() {
+    let v1 = |title: &str| {
+        let mut tag = [0u8; id3v1::SIZE];
+        tag[..3].copy_from_slice(b"TAG");
+        tag[3..3 + title.len()].copy_from_slice(title.as_bytes());
+        tag
+    };
+    let data = [&[1u8; 300][..], &v1("First"), &v1("Second"), &v1("Third")].concat();
+    let outer = mpeg::read_outer(&mut source::Source::Memory(data), &mut Room::default()).unwrap();
+    let titles: Vec<_> = outer.tags.iter().filter_map(|t| t.fields().title).collect();
+    assert_eq!(titles, ["First", "Second", "Third"]);
+    assert_eq!(outer.end, 300);
+}

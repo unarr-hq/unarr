@@ -1,7 +1,7 @@
 //! TagLib's `Ogg.XiphComment`: the Vorbis comments FLAC files carry.
 
 use super::genres;
-use super::{try_parse_date, Extras, TagFields};
+use super::{try_parse_date, Extras, Room, TagFields, TagResult};
 
 /// `XiphComment`: the fields by upper-case key, in their first order.
 #[derive(Debug, Clone, Default)]
@@ -13,25 +13,27 @@ pub struct Comment {
 
 impl Comment {
     /// `XiphComment.Parse`: the vendor, then `KEY=value` entries.
-    pub fn parse(data: &[u8]) -> Comment {
+    pub(crate) fn parse(data: &[u8], room: &mut Room) -> TagResult<Comment> {
         let mut c = Comment::default();
         let le = |i: usize| -> Option<usize> {
-            data.get(i..i + 4)
+            data.get(i..)?
+                .get(..4)
                 .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
         };
-        let Some(vendor_len) = le(0) else { return c };
-        let mut pos = 4 + vendor_len;
-        let Some(count) = le(pos) else { return c };
+        let Some(vendor_len) = le(0) else { return Ok(c) };
+        let mut pos = vendor_len.saturating_add(4);
+        let Some(count) = le(pos) else { return Ok(c) };
         pos += 4;
         for _ in 0..count {
             let Some(len) = le(pos) else { break };
             pos += 4;
-            let Some(entry) = data.get(pos..pos + len) else {
+            let Some(entry) = data.get(pos..).and_then(|d| d.get(..len)) else {
                 break;
             };
             pos += len;
             let entry = String::from_utf8_lossy(entry);
             let Some(eq) = entry.find('=') else { continue };
+            room.values(1)?;
             let key = entry[..eq].to_uppercase();
             let value = entry[eq + 1..].to_string();
             match c.index.get(&key) {
@@ -42,7 +44,7 @@ impl Comment {
                 }
             }
         }
-        c
+        Ok(c)
     }
 
     /// `GetField`.
@@ -70,8 +72,7 @@ impl Comment {
 
     fn number(&self, key: &str, index: usize) -> Option<u32> {
         let text = self.first(key)?;
-        let values: Vec<&str> = text.split('/').collect();
-        values.get(index).and_then(|v| genres::parse_uint(v))
+        text.split('/').nth(index).and_then(genres::parse_uint)
     }
 
     pub fn fields(&self) -> TagFields {

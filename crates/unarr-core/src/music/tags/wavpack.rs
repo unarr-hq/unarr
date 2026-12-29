@@ -2,14 +2,14 @@
 //! non-container ones, APEv2 at the end as a rule.
 
 use super::mpeg::{read_outer, OuterTag};
-use super::{corrupt, ticks_from_seconds, total_seconds, Codec, ReadFile, TagResult};
+use super::{corrupt, ticks_from_seconds, total_seconds, Codec, ReadFile, Room, TagResult};
 
 const SAMPLE_RATES: [u32; 15] = [
     6000, 8000, 9600, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000, 192000,
 ];
 
 pub fn read(src: &mut super::source::Source) -> TagResult<ReadFile> {
-    let outer = read_outer(src)?;
+    let outer = read_outer(src, &mut Room::default())?;
     let h = src.read(outer.start, 32)?;
     if h.len() < 32 {
         return corrupt("Insufficient data in stream header");
