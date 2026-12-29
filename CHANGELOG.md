@@ -35,6 +35,9 @@ an original (issue #9) is an entry of its own. How a version is cut:
 - Lidarr: an edit of many artists is refused when the new root folder is not
   one of the library's, as in the original, and when it would give two artists
   the same folder. *Differs*: the original lets them share it.
+- Lidarr: an edit of many artists that does not move the files keeps the names
+  of their folders, as in the original. *Differs*: the files' entries follow the
+  new folder also when its name is not the one of the naming settings.
 - Lidarr: an old entry for a file that is gone no longer makes an import fail
   after its files were moved. When the import cannot be recorded, the new files
   go back where they were. *Differs*: the original fails and leaves them moved.

@@ -396,5 +396,29 @@ async fn an_import_whose_rows_cannot_be_written_moves_nothing() {
     let moved = track_file_of(&state, TRACKS[0].0).await.unwrap();
     assert!(Path::new(&moved).starts_with(&other), "{moved}");
     assert!(Path::new(&moved).is_file(), "{moved}");
+
+    // Files that stay: the artist keeps the name of its folder, which is
+    // not the naming's, and the rows follow.
+    std::fs::rename(other.join("Franz Ferdinand"), other.join("FF")).unwrap();
+    sql(
+        &state,
+        "UPDATE artists SET path = replace(path, 'other/Franz Ferdinand', 'other/FF');
+         UPDATE track_files SET path = replace(path, 'other/Franz Ferdinand/', 'other/FF/');",
+    )
+    .await;
+    let (status, answer) = call(
+        &app,
+        "PUT",
+        "/api/v1/artist/editor",
+        Some(json!({"artistIds": [ARTIST], "rootFolderPath": music.to_string_lossy(), "moveFiles": false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    settle(&state).await;
+    let kept = music.join("FF");
+    assert_eq!(artist(&state, ARTIST).await.0, kept.to_string_lossy());
+    let row = track_file_of(&state, TRACKS[0].0).await.unwrap();
+    assert!(Path::new(&row).starts_with(&kept), "{row}");
+    assert!(other.join("FF").is_dir() && !kept.exists());
     let _ = std::fs::remove_dir_all(&root);
 }

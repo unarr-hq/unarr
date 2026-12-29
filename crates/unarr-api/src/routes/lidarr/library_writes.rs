@@ -1112,6 +1112,11 @@ pub async fn artist_editor(State(state): State<AppState>, Json(body): Json<Value
             let root = b["rootFolderPath"].as_str().filter(|r| !r.trim().is_empty());
             let naming = store::naming(conn)?;
             let mut paths = store::all_artist_paths(conn)?;
+            let move_files = b["moveFiles"].as_bool().unwrap_or(false);
+            let roots: Vec<String> = unarr_core::store::catalog::list_root_folders(conn)?
+                .into_iter()
+                .map(|r| r.path)
+                .collect();
             for id in &ids {
                 let Some(a) = store::get_artist(conn, *id)? else {
                     continue;
@@ -1141,13 +1146,20 @@ pub async fn artist_editor(State(state): State<AppState>, Json(body): Json<Value
                     )?;
                 }
                 if let Some(root) = root {
-                    let folder = unarr_core::music::naming::artist_folder(
-                        &a.metadata.name,
-                        a.metadata.genres.get(0).and_then(Value::as_str),
-                        &a.metadata.foreign_artist_id,
-                        a.metadata.disambiguation.as_deref(),
-                        &naming,
-                    );
+                    // `ArtistPathBuilder.BuildPath`: files that stay keep
+                    // the folder they have below their root folder.
+                    let folder = if move_files || a.path.trim().is_empty() {
+                        unarr_core::music::naming::artist_folder(
+                            &a.metadata.name,
+                            a.metadata.genres.get(0).and_then(Value::as_str),
+                            &a.metadata.foreign_artist_id,
+                            a.metadata.disambiguation.as_deref(),
+                            &naming,
+                        )
+                    } else {
+                        let own = unarr_core::mediafiles::best_root_folder_path(&a.path, &roots);
+                        unarr_core::mediafiles::relative_path(&own, &a.path).to_string()
+                    };
                     let path = format!("{}/{folder}", root.trim_end_matches('/'));
                     // Not in the original, which gives two artists one
                     // folder: the paths as the artists before this one left
