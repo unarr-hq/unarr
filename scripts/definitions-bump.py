@@ -335,7 +335,7 @@ def step_fetch(ctx) -> None:
 
 def recordable(ctx) -> list:
     """The lists the record step records: not the native indexers' and the
-    custom scripts', which read no definition."""
+    custom scripts', whose replay gives every indexer a definition."""
     return [g for g in bump.golden_lists(APP, ctx.lists)
             if not g.key.startswith((f"{UNTIED}-", bump.SCRIPT_LISTS))]
 
