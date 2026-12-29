@@ -79,10 +79,15 @@ download() {
         tar -xzf "$tarball" -C "$CACHE" Sonarr/UI
         return
     fi
-    if [ ! -x "$CACHE/Sonarr/Sonarr" ]; then
+    # The stamp says which version was extracted: after a new pin the binary
+    # in the cache is another one's.
+    local stamp="$CACHE/Sonarr/.unarr-version"
+    if [ ! -x "$CACHE/Sonarr/Sonarr" ] || [ "$(cat "$stamp" 2>/dev/null)" != "$SONARR_VERSION" ]; then
         fetch_tarball "$tarball"
         log "extracting"
+        rm -rf "$CACHE/Sonarr"
         tar -xzf "$tarball" -C "$CACHE"
+        echo "$SONARR_VERSION" >"$stamp"
     fi
 }
 
