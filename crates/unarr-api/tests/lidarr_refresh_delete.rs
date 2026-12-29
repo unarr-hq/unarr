@@ -228,6 +228,40 @@ async fn an_album_the_server_does_not_know_sends_on_album_delete() {
     assert!(!has_album(&state, ALBUM).await);
 }
 
+/// A server of the user's (`MetadataSource`) that answers 404 to
+/// everything, as a wrong address does: nothing is deleted, the artist is
+/// only marked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_custom_server_that_knows_nothing_deletes_nothing() {
+    let custom = "INSERT OR REPLACE INTO config (key, value)
+                  VALUES ('metadatasource', 'http://mirror.example/wrong');";
+    let album = CommandBody::RefreshAlbum {
+        album_id: Some(ALBUM),
+        is_new_album: false,
+    };
+    let (sent, state) = album_deletes("custom-album", unarr_mock::fixtures_dir(), custom.into(), album).await;
+    assert!(sent.is_empty(), "{sent:#?}");
+    assert!(has_album(&state, ALBUM).await);
+
+    let artist = CommandBody::RefreshArtist {
+        artist_ids: vec![ALBUM_ARTIST],
+        is_new_artist: false,
+    };
+    let (sent, state) =
+        album_deletes("custom-artist", unarr_mock::fixtures_dir(), custom.into(), artist).await;
+    assert!(sent.is_empty(), "{sent:#?}");
+    assert!(has_album(&state, ALBUM).await);
+    let status = state.db().call(|conn| {
+        Ok(conn.query_row(
+            "SELECT m.status FROM artists a JOIN artist_metadata m ON m.id = a.artist_metadata_id
+              WHERE a.id = ?1",
+            [ALBUM_ARTIST],
+            |r| r.get::<_, i64>(0),
+        )?)
+    });
+    assert_eq!(status.await.unwrap(), -1, "the artist is there, marked deleted");
+}
+
 /// The same for one the artist's list does not name.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_album_its_artist_no_longer_has_sends_on_album_delete() {

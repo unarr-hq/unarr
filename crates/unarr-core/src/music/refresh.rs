@@ -801,7 +801,7 @@ pub async fn refresh_album(
         Err(e) => return Err(e.into()),
     };
     let Some(info) = info else {
-        if should_delete(env.db).await? {
+        if !env.metadata.is_custom() && should_delete(env.db).await? {
             tracing::warn!("Album {} not found in metadata and is being deleted", local.title);
             events.push(delete_album(env.db, album_id).await?);
         } else {
@@ -998,7 +998,7 @@ pub async fn refresh_artist(
     .await?;
     let Some((metadata, albums)) = info else {
         // `ArtistNotFoundException`: marked deleted, then deleted when it
-        // has no file.
+        // has no file and the official server said so.
         let local2 = local.clone();
         let files = env
             .db
@@ -1025,7 +1025,7 @@ pub async fn refresh_artist(
             local.name,
             local.foreign_artist_id
         );
-        if files == 0 {
+        if files == 0 && !env.metadata.is_custom() {
             tracing::warn!("Artist {} not found in metadata and is being deleted", local.name);
             let artist = env
                 .db

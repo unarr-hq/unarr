@@ -361,6 +361,12 @@ impl LidarrMetadata {
         }
     }
 
+    /// Whether `MetadataSource` names another server than the official one.
+    /// Its 404 deletes nothing: a wrong address answers it for everything.
+    pub fn is_custom(&self) -> bool {
+        self.base != DEFAULT_METADATA_URL
+    }
+
     async fn send(
         &self,
         request: reqwest::RequestBuilder,
