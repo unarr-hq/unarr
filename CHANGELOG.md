@@ -31,6 +31,19 @@ an original (issue #9) is an entry of its own. How a version is cut:
   imported.
 - Lidarr: the keys in the answers of the indexers are hidden in the log, as in
   the original.
+- Sonarr, Radarr and Lidarr: when a request to an indexer fails during a search
+  or an RSS sync, the releases that the indexer already gave are kept.
+  *Differs* from the originals for the pages of one query: they drop the
+  earlier pages when a later one fails.
+- Sonarr, Radarr, Lidarr and Prowlarr: when two requests to an indexer, a
+  download client or a connection end together, both count for its pause.
+- Prowlarr: the sync of the applications stops with an error in the log when
+  the applications, or the indexers already added to them, cannot be read. No
+  indexer is added twice.
+- Prowlarr: a pause that an indexer or an application asks for as a date is
+  respected, as in the original.
+- Prowlarr: an indexer's credentials go to its own site only. *Differs* from
+  the original.
 
 ## 0.5.3 — 2026-12-29
 

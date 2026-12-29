@@ -13,7 +13,7 @@ use super::net::{answer_of, is_cloudflare_protected, ProxyContext};
 use super::{valid, Answer, AnswerError, DownloadError, FetchError, Fetched, NabIndexer, Query, Service};
 use crate::prowlarr::caps::Capabilities;
 use crate::prowlarr::cardigann::budget;
-use crate::prowlarr::cardigann::http::{Request, Response};
+use crate::prowlarr::cardigann::http::{hosts_of, Request, Response};
 use crate::prowlarr::natives::{self, Login, LoginState, ParseError, Side, Site};
 use crate::prowlarr::release::{FeedError, Release};
 use crate::prowlarr::search::Criteria;
@@ -70,16 +70,28 @@ fn bare_error(e: ParseError) -> FetchError {
     }
 }
 
-/// The site's cookies go only to the host of its link and that host's
-/// subdomains, a redirect elsewhere included (DESIGN.md section 25, as
-/// for the Cardigann indexers).
+/// The site's cookies and credentials stay on the host of its link, those
+/// of the class's other links and their subdomains, a redirect elsewhere
+/// included (DESIGN.md section 25, as for the Cardigann indexers).
 pub(crate) fn scoped(site: &dyn Site, mut request: Request) -> Request {
-    if request.cookie_scope.is_none() {
-        request.cookie_scope = reqwest::Url::parse(site.base_url())
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_string));
-    }
+    let links = std::iter::once(site.base_url()).chain(site.spec().urls.iter().copied());
+    request.site = hosts_of(links);
     request
+}
+
+/// The request of a download: the link is the site's answer's, and one on
+/// another host is asked without the site's credentials.
+fn download_of(
+    site: &dyn Site,
+    link: &str,
+    cookies: Option<&[(String, String)]>,
+) -> Result<Request, DownloadError> {
+    let request = site
+        .download_request(link, cookies)
+        .map_err(|e| DownloadError::Failed(e.message()))?;
+    let mut request = scoped(site, request);
+    request.keep_to_site();
+    Ok(request)
 }
 
 /// Whether an error leaves its answer in the history
@@ -449,27 +461,16 @@ impl Service {
                 .map_err(|e| DownloadError::Failed(e.message()))?;
         }
         let link = link.as_str();
-        let request = scoped(
-            site.as_ref(),
-            site.download_request(link, cookies.as_deref())
-                .map_err(|e| DownloadError::Failed(e.message()))?,
-        );
+        let mut request = download_of(site.as_ref(), link, cookies.as_deref())?;
         let rate = site.spec().rate_limit;
-        match self
-            .download_attempt(indexer, &mut request.clone(), rate, now)
-            .await
-        {
+        match self.download_attempt(indexer, &mut request, rate, now).await {
             Ok(done) => Ok(done),
             Err((_, Some(401))) if site.relogin_on_unauthorized_download() => {
                 self.native_login(&site, indexer, now)
                     .await
                     .map_err(|_| DownloadError::Failed("Download failed".into()))?;
                 let cookies = site.cookies(self.stored_cookies(indexer.id, now).await);
-                let mut again = scoped(
-                    site.as_ref(),
-                    site.download_request(link, cookies.as_deref())
-                        .map_err(|e| DownloadError::Failed(e.message()))?,
-                );
+                let mut again = download_of(site.as_ref(), link, cookies.as_deref())?;
                 self.download_request(indexer, &mut again, rate, now).await
             }
             Err((e, _)) => Err(e),
@@ -537,6 +538,27 @@ mod tests {
         let mut sub = own.clone();
         sub.url = format!("https://dl.{host}/file.torrent");
         assert_eq!(sub.cookie_header().as_deref(), Some("uid=1"));
+    }
+
+    /// The link of a download comes from the site's answer: a credential
+    /// goes with it only when it is on the site.
+    #[test]
+    fn a_download_takes_the_credentials_to_the_site_only() {
+        let settings = serde_json::json!({"username": "u", "password": "p"});
+        for class in ["AnimeZ", "Headphones"] {
+            let site = natives::site(class, &settings).expect("the class");
+            let host = &hosts_of([site.base_url()])[0];
+            for (link, sent) in [
+                (format!("https://{host}/get/1"), true),
+                ("https://files.example/get/1".to_string(), false),
+            ] {
+                let Ok(request) = download_of(site.as_ref(), &link, None) else {
+                    panic!("{class}: no request");
+                };
+                assert_eq!(request.url, link);
+                assert_eq!(request.header("Authorization").is_some(), sent, "{class} {link}");
+            }
+        }
     }
 
     /// A native class reads its pages in a bounded step too.
