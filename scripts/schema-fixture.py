@@ -52,6 +52,8 @@ def main(path: str) -> None:
     for table in tables:
         db.execute(f'DELETE FROM "{table}" WHERE rowid NOT IN ({",".join(map(str, keep[table]))})')
     db.commit()
+    # Tables come in the order of their names, not of what they refer to.
+    print("PRAGMA foreign_keys = OFF;")
     print(f"PRAGMA user_version = {level};")
     for line in db.iterdump():
         print(line)

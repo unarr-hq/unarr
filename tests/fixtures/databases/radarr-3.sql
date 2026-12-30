@@ -1,3 +1,4 @@
+PRAGMA foreign_keys = OFF;
 PRAGMA user_version = 3;
 BEGIN TRANSACTION;
 CREATE TABLE alternative_titles (

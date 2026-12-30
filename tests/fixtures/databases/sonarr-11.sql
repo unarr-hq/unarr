@@ -1,3 +1,4 @@
+PRAGMA foreign_keys = OFF;
 PRAGMA user_version = 11;
 BEGIN TRANSACTION;
 CREATE TABLE auto_tagging (
