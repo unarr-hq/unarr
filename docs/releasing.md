@@ -1,9 +1,7 @@
 # Releasing Unarr
 
 How a version of Unarr is cut, what CI does with it, and what each image
-tag means. Issue #11 holds what is still to settle before the first public
-release (the user agent towards the Servarr servers, the repository made
-public, the documentation for a user).
+tag means.
 
 ## Versions
 
@@ -17,9 +15,9 @@ Unarr's.
 
 0.x versions are released and meant for daily use. They stay below 1.0
 because Unarr's own API (its options, the `UNARR_*` variables) may still
-change between minors. 1.0 comes once issue #11 is closed and Lidarr has had
-its own four weeks in daily use: in the container since 10 December 2026, so
-not before 7 January 2027.
+change between minors. 1.0 comes once Lidarr has had its own four weeks in
+daily use: in the container since 10 December 2026, so not before 7 January
+2027.
 
 ## Cutting a version
 
