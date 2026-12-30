@@ -28,7 +28,8 @@ container ([#10](https://github.com/unarr-hq/unarr/issues/10),
 Emby and Jellyfin) on 25 December, 0.5.0 (behaviour closer to the
 originals) on 26 December, 0.5.1 (searches from Cleanuparr) on 27 December,
 0.5.2 (auto tagging in Radarr and Lidarr) on 28 December, 0.5.3 (nothing
-removed after a failed read) on 29 December
+removed after a failed read) on 29 December, 0.5.4 (a backup before the
+database changes) on 30 December
 ([#11](https://github.com/unarr-hq/unarr/issues/11)).
 
 | Phase | What | Status | Work order |
@@ -43,12 +44,6 @@ removed after a failed read) on 29 December
 
 ## Next
 
-- **The daily driver** ([#10](https://github.com/unarr-hq/unarr/issues/10)):
-  the soak on the home server, the targets missed and deferred, the open
-  audit rows.
-- **The first release** ([#11](https://github.com/unarr-hq/unarr/issues/11)):
-  versions, upgrades and the way back, the release workflow, licences,
-  the repository made public, the documentation for a user.
 - **Following the originals** ([#9](https://github.com/unarr-hq/unarr/issues/9)):
   the versions Unarr answers as are pinned in `upstream/` and followed
   release by release, one assessed pull request per personality.
