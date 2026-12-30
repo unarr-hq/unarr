@@ -11,14 +11,19 @@
     ]
   },
   {
-    "after": "engine-post-rss",
+    "after": "engine-xml-rss",
     "messages": [
       {
         "body": {
           "action": "sync"
         },
         "name": "health"
-      },
+      }
+    ]
+  },
+  {
+    "after": "engine-post-rss",
+    "messages": [
       {
         "body": {
           "action": "sync"

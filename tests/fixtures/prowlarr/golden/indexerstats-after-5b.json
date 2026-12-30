@@ -62,7 +62,7 @@
       },
       {
         "averageGrabResponseTime": 0,
-        "averageResponseTime": 915,
+        "averageResponseTime": 938,
         "indexerId": 1,
         "indexerName": "NZBgeek",
         "numberOfAuthQueries": 0,
@@ -216,7 +216,7 @@
       },
       {
         "averageGrabResponseTime": 1,
-        "averageResponseTime": 202,
+        "averageResponseTime": 205,
         "indexerId": 23,
         "indexerName": "TheRarBg",
         "numberOfAuthQueries": 0,
@@ -230,7 +230,7 @@
       },
       {
         "averageGrabResponseTime": 0,
-        "averageResponseTime": 419,
+        "averageResponseTime": 427,
         "indexerId": 29,
         "indexerName": "NzbNoob",
         "numberOfAuthQueries": 0,
@@ -299,7 +299,7 @@
       }
     ]
   },
-  "recordedAt": "2026-12-29T11:02:48Z",
+  "recordedAt": "2026-12-30T18:44:27Z",
   "request": {
     "method": "GET",
     "path": "/api/v1/indexerstats?startDate=2026-12-01T00:00:00Z"
