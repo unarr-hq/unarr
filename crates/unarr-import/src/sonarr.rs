@@ -834,6 +834,26 @@ mod tests {
         "/../../tests/fixtures/sonarr/sonarr.db"
     );
 
+    /// A preferred protocol that is none comes over as the number it is.
+    #[test]
+    fn a_protocol_of_no_name_keeps_its_number() {
+        let dir = std::env::temp_dir().join(format!("unarr-protocol-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("sonarr.db");
+        std::fs::copy(FIXTURE, &copy).unwrap();
+        rusqlite::Connection::open(&copy)
+            .unwrap()
+            .execute("UPDATE DelayProfiles SET PreferredProtocol = 99 WHERE Id = 1", [])
+            .unwrap();
+        let db = Db::open_in_memory().unwrap();
+        import(&copy, &db).unwrap();
+        let profiles = db
+            .call_blocking(|conn| unarr_core::store::providers::list_delay_profiles(conn))
+            .unwrap();
+        assert_eq!(profiles[0].preferred_protocol, "99");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Episodes and files left behind by a removed series must not stop the
     /// import: the originals have no foreign keys, Unarr does.
     #[test]

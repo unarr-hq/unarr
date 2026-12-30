@@ -1983,10 +1983,9 @@ fn delay_profile(body: &Value, id: i64, order: i64) -> unarr_core::model::DelayP
             .get("enableTorrent")
             .and_then(Value::as_bool)
             .unwrap_or(false),
-        preferred_protocol: match text(body, "preferredProtocol").to_ascii_lowercase().as_str() {
-            "torrent" => unarr_core::model::Protocol::Torrent,
-            "usenet" => unarr_core::model::Protocol::Usenet,
-            _ => unarr_core::model::Protocol::Unknown,
+        preferred_protocol: match &body["preferredProtocol"] {
+            Value::Number(number) => number.to_string(),
+            name => name.as_str().unwrap_or("unknown").to_ascii_lowercase(),
         },
         usenet_delay: int(body, "usenetDelay"),
         torrent_delay: int(body, "torrentDelay"),
@@ -2047,22 +2046,6 @@ async fn delay_profile_failures(
         ));
     }
     Ok(failures)
-}
-
-fn delay_profile_json(p: &unarr_core::model::DelayProfile) -> Value {
-    json!({
-        "id": p.id,
-        "enableUsenet": p.enable_usenet,
-        "enableTorrent": p.enable_torrent,
-        "preferredProtocol": p.preferred_protocol.as_str(),
-        "usenetDelay": p.usenet_delay,
-        "torrentDelay": p.torrent_delay,
-        "bypassIfHighestQuality": p.bypass_if_highest_quality,
-        "bypassIfAboveCustomFormatScore": p.bypass_if_above_custom_format_score,
-        "minimumCustomFormatScore": p.minimum_custom_format_score,
-        "order": p.order,
-        "tags": p.tags,
-    })
 }
 
 /// `DelayProfileService.Add`: the new profile's order is the count.
@@ -2194,7 +2177,11 @@ pub async fn delay_profile_reorder(
             store::providers::list_delay_profiles(conn)
         })
         .await?;
-    Ok(Json(all.iter().map(delay_profile_json).collect()))
+    Ok(Json(
+        all.iter()
+            .map(crate::routes::providers::delay_profile_resource)
+            .collect(),
+    ))
 }
 
 // release profiles

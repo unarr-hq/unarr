@@ -812,7 +812,7 @@ pub fn delay(ctx: &Context<'_>, s: &Subject<'_>) -> Option<MovieRejection> {
         Protocol::Usenet => delay_profile.usenet_delay,
         _ => delay_profile.torrent_delay,
     };
-    let preferred = protocol == delay_profile.preferred_protocol;
+    let preferred = protocol.as_str() == delay_profile.preferred_protocol;
     if delay == 0 {
         return None;
     }

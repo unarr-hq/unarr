@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use super::{from_json, parse_enum, parse_ts_precise, to_json, ts_precise};
 use crate::model::{
-    AutoTagging, CustomFilter, DelayProfile, ImportListExclusion, Protocol, Provider, ProviderKind,
-    ReleaseProfile, RemotePathMapping, ScheduledTask, User,
+    AutoTagging, CustomFilter, DelayProfile, ImportListExclusion, Provider, ProviderKind, ReleaseProfile,
+    RemotePathMapping, ScheduledTask, User,
 };
 
 pub fn insert_provider(conn: &Connection, p: &Provider) -> anyhow::Result<()> {
@@ -142,7 +142,7 @@ pub fn insert_delay_profile(conn: &Connection, d: &DelayProfile) -> anyhow::Resu
             d.id,
             d.enable_usenet,
             d.enable_torrent,
-            d.preferred_protocol.as_str(),
+            d.preferred_protocol,
             d.usenet_delay,
             d.torrent_delay,
             d.order,
@@ -164,7 +164,7 @@ pub fn list_delay_profiles(conn: &Connection) -> anyhow::Result<Vec<DelayProfile
             id: row.get("id")?,
             enable_usenet: row.get("enable_usenet")?,
             enable_torrent: row.get("enable_torrent")?,
-            preferred_protocol: parse_enum!(Protocol, row.get("preferred_protocol")?)?,
+            preferred_protocol: row.get("preferred_protocol")?,
             usenet_delay: row.get("usenet_delay")?,
             torrent_delay: row.get("torrent_delay")?,
             order: row.get("sort_order")?,
@@ -488,7 +488,7 @@ mod tests {
                 id: 1,
                 enable_usenet: true,
                 enable_torrent: true,
-                preferred_protocol: Protocol::Usenet,
+                preferred_protocol: "usenet".into(),
                 usenet_delay: 30,
                 torrent_delay: 0,
                 order: i32::MAX as i64,

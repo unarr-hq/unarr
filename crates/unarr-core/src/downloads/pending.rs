@@ -427,14 +427,20 @@ pub fn pending_queue(conn: &Connection, now: DateTime<Utc>) -> anyhow::Result<Ve
         let preferred = series
             .as_ref()
             .and_then(|s| catalog.delay_profile_for(&s.tags))
-            .map(|d| d.preferred_protocol);
+            .map(|d| d.preferred_protocol.as_str());
         group.sort_by(|a, b| {
             let by_quality = match profile {
                 Some(p) => crate::decision::upgradable::compare_model(p, &b.quality, &a.quality),
                 None => std::cmp::Ordering::Equal,
             };
             by_quality.then_with(|| {
-                let rank = |q: &QueueItem| if Some(q.protocol) == preferred { 0 } else { 1 };
+                let rank = |q: &QueueItem| {
+                    if Some(q.protocol.as_str()) == preferred {
+                        0
+                    } else {
+                        1
+                    }
+                };
                 rank(a).cmp(&rank(b))
             })
         });

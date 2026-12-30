@@ -508,7 +508,7 @@ fn compare_protocol(catalog: &MovieCatalog, x: &MovieDecision, y: &MovieDecision
         catalog
             .base
             .delay_profile_for(&movie_of(d).tags)
-            .is_some_and(|p| p.preferred_protocol == d.remote.release.protocol)
+            .is_some_and(|p| p.preferred_protocol == d.remote.release.protocol.as_str())
     };
     preferred(x).cmp(&preferred(y))
 }

@@ -77,7 +77,10 @@ impl SharedTables {
                     id: r.req("Id")?,
                     enable_usenet: r.flag("EnableUsenet", true)?,
                     enable_torrent: r.flag("EnableTorrent", true)?,
-                    preferred_protocol: protocol(r.or("PreferredProtocol", 1)?),
+                    preferred_protocol: match r.or("PreferredProtocol", 1)? {
+                        known @ 0..=2 => protocol(known).as_str().into(),
+                        other => other.to_string(),
+                    },
                     usenet_delay: r.or("UsenetDelay", 0)?,
                     torrent_delay: r.or("TorrentDelay", 0)?,
                     order: r.or("Order", i32::MAX as i64)?,

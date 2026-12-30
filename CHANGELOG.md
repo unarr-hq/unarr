@@ -11,6 +11,21 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+**Fixed**
+
+- Sonarr and Radarr: *Manual Import* of a series or a movie whose path has a
+  step up (`/tv/x/../Show`) lists its files with their size, also when `x` is
+  not there.
+- Sonarr and Radarr: a delay profile saved with a number that is no protocol
+  keeps it, as in the originals.
+- Radarr: the credits and the alternative titles of a movie that does not exist
+  are a 404, as in the original.
+- Lidarr: an artist cannot be moved into a folder above its own, as in the
+  original.
+- Lidarr: deleting an artist also deletes its rows in the blocklist, the
+  download history, the pending releases and the extra files, as in the
+  original.
+
 ## 0.5.4 — 2026-12-30
 
 **Before you upgrade**

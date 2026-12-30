@@ -125,7 +125,7 @@ pub enum ManualImportError {
 }
 
 fn file_size(path: &str) -> i64 {
-    super::transfer::file_size(path).unwrap_or(0)
+    super::transfer::file_size(&super::resolve_dots(path)).unwrap_or(0)
 }
 
 /// `SceneSource(series, folder)`: anything outside the series folder.
@@ -247,11 +247,18 @@ pub fn get_media_files_for_series(
         .map(|f| map_file(env, f, &series, &folder_name, &episodes))
         .collect();
     if season.is_none() {
-        if !Path::new(&*super::resolve_dots(&series.path)).is_dir() {
+        // `x/../Show` is there without `x`, as .NET resolves it; the files
+        // are named below the path as it is stored.
+        let folder = super::resolve_dots(&series.path);
+        if !Path::new(&*folder).is_dir() {
             let path = &series.path;
             return Err(anyhow::anyhow!("Could not find a part of the path '{path}'.").into());
         }
-        let mut on_disk = scan::video_files(&series.path, true).map_err(anyhow::Error::from)?;
+        let mut on_disk: Vec<String> = scan::video_files(&folder, true)
+            .map_err(anyhow::Error::from)?
+            .iter()
+            .map(|f| super::join(&series.path, super::relative_path(&folder, f)))
+            .collect();
         on_disk.sort();
         let media = scan::filter_paths(&series.path, &on_disk, true);
         for file in decide::filter_existing(&media, &files, &series) {
@@ -964,6 +971,41 @@ mod tests {
                 other => panic!("not an untracked download: {other:?}"),
             })
             .collect()
+    }
+
+    /// .NET resolves `x/../Show` by name: `x` need not be there.
+    #[test]
+    fn the_files_of_a_series_whose_path_has_a_step_up_have_their_size() {
+        let root = std::env::temp_dir().join(format!("unarr-manual-step-up-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Show/Season 01")).unwrap();
+        std::fs::write(root.join("Show/Season 01/1.mkv"), b"library").unwrap();
+        std::fs::write(root.join("Show/stray.mkv"), b"stray!").unwrap();
+        let db = Db::open_in_memory().unwrap();
+        let mut series = store::series::tests::sample(1);
+        series.path = format!("{}/x/../Show", root.display());
+        let path = series.path.clone();
+        db.call_blocking(move |conn| {
+            conn.execute_batch(
+                "INSERT INTO quality_profiles (id, name, cutoff, items) VALUES (1, 'Any', 1, '[]');
+                 INSERT INTO tags (id, label) VALUES (1, 'drama');",
+            )?;
+            store::series::insert(conn, &series)?;
+            store::episodes::insert_file(conn, &file(1, 1))
+        })
+        .unwrap();
+        let env = db
+            .call_blocking(|conn| Environment::load(conn, chrono::Utc::now()))
+            .unwrap();
+        let shown: Vec<_> = get_media_files_for_series(&db, &env, 1, None)
+            .unwrap()
+            .into_iter()
+            .map(|i| (i.path, i.relative_path, i.size))
+            .collect();
+        let expected = [("Season 01/1.mkv", 7), ("stray.mkv", 6)]
+            .map(|(file, size)| (format!("{path}/{file}"), file.to_string(), size));
+        assert_eq!(shown, expected);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// `UntrackedDownloadCompletedEvent` after a manual import: one per

@@ -389,7 +389,8 @@ pub struct DelayProfile {
     pub id: i64,
     pub enable_usenet: bool,
     pub enable_torrent: bool,
-    pub preferred_protocol: Protocol,
+    /// A [`Protocol`]'s name; or a number that is none, kept as it was sent.
+    pub preferred_protocol: String,
     pub usenet_delay: i64,
     pub torrent_delay: i64,
     pub order: i64,

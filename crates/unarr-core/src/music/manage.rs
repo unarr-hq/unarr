@@ -380,7 +380,19 @@ pub fn delete_artist(
         .query_map([metadata_id], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
     super::refresh::delete_artist_rows(conn, artist_id)?;
-    conn.execute("DELETE FROM history WHERE artist_id = ?1", [artist_id])?;
+    // Each service's handler of the event deletes its rows by the artist,
+    // whether the files go or not (`ExtraFileService` for the last three).
+    for table in [
+        "history",
+        "download_history",
+        "blocklist",
+        "pending_releases",
+        "lyric_files",
+        "extra_files",
+        "metadata_files",
+    ] {
+        conn.execute(&format!("DELETE FROM {table} WHERE artist_id = ?1"), [artist_id])?;
+    }
     if add_exclusion_too {
         add_exclusion(conn, &foreign_id, &name)?;
     }
@@ -670,6 +682,65 @@ mod tests {
         assert!(unreadable.is_dir());
         assert!(!empty.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The rows about an artist go with it, those about another stay.
+    #[test]
+    fn an_artist_takes_its_rows_with_it() {
+        let db = crate::Db::open_in_memory_for(crate::Personality::Lidarr).unwrap();
+        db.call_blocking(|conn| {
+            conn.execute_batch(
+                "INSERT INTO artist_metadata (id, foreign_artist_id, name) VALUES (1, 'a', 'A'), (2, 'b', 'B');
+                 INSERT INTO artists (id, artist_metadata_id, clean_name, path, quality_profile_id, metadata_profile_id)
+                 VALUES (1, 1, 'a', '/music/A', 1, 1), (2, 2, 'b', '/music/B', 1, 1);",
+            )?;
+            let tables = [
+                ("history", "album_id, source_title, date, quality", "1, 't', '2026-01-01', '{}'"),
+                (
+                    "download_history",
+                    "event_type, download_id, source_title, date",
+                    "1, 'd', 't', '2026-01-01'",
+                ),
+                ("blocklist", "source_title, quality, date", "'t', '{}', '2026-01-01'"),
+                (
+                    "pending_releases",
+                    "title, added, release, parsed_album_info",
+                    "'t', '2026-01-01', '{}', '{}'",
+                ),
+                (
+                    "lyric_files",
+                    "album_id, track_file_id, relative_path, extension, last_updated",
+                    "1, 1, 'a.lrc', '.lrc', '2026-01-01'",
+                ),
+                (
+                    "extra_files",
+                    "album_id, track_file_id, relative_path, extension, added, last_updated",
+                    "1, 1, 'a.cue', '.cue', '2026-01-01', '2026-01-01'",
+                ),
+                (
+                    "metadata_files",
+                    "consumer, type, relative_path, extension, last_updated",
+                    "'c', 1, 'a.nfo', '.nfo', '2026-01-01'",
+                ),
+            ];
+            for (table, columns, values) in tables {
+                for artist in [1, 2] {
+                    conn.execute_batch(&format!(
+                        "INSERT INTO {table} (artist_id, {columns}) VALUES ({artist}, {values})"
+                    ))?;
+                }
+            }
+            assert!(delete_artist(conn, 1, false, false, &mut Deleted::default())?);
+            for (table, ..) in tables {
+                let left: Vec<i64> = conn
+                    .prepare(&format!("SELECT artist_id FROM {table}"))?
+                    .query_map([], |r| r.get(0))?
+                    .collect::<Result<_, _>>()?;
+                assert_eq!(left, [2], "{table}");
+            }
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]
