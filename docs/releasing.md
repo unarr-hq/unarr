@@ -87,7 +87,8 @@ The workflow is `.github/workflows/ci.yml`, the same as for `main`:
 5. `release`, for a tag only: the three static binaries are copied out of the
    default images just published (`unarrd-linux-amd64`, `unarrd-linux-arm64`,
    `unarrd-linux-armv7`, the
-   same bytes as in the image), with a `SHA256SUMS` file, and a GitHub
+   same bytes as in the image), with a `SHA256SUMS` file and the licences of
+   the libraries in them (`THIRD-PARTY-LICENSES.txt`), and a GitHub
    Release named after the tag is created with them and the
    `CHANGELOG.md` entry as its notes. Each binary is checked to be of
    its architecture before it is published.
@@ -129,6 +130,10 @@ of those listed there, all of which can be combined with GPL-3.0; crates come
 from crates.io only. An advisory that does not apply goes in `ignore` with its
 reason, in the same commit as the reason. CI runs it on every push and pull
 request, beside `check`.
+
+Their licences are published with the binary: `scripts/licenses.sh`
+(`make licenses`) collects them in `THIRD-PARTY-LICENSES.txt`, which the image
+has in `/usr/share/licenses/unarr`, beside Unarr's own.
 
 `rust-version` in `Cargo.toml` is the oldest Rust that builds Unarr: the
 highest of the dependencies' own floors (rusqlite 0.41 needs 1.89). Raising
