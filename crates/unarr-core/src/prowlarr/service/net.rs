@@ -2088,8 +2088,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_queued_call_past_its_timeout_fails_and_leaves_the_queue() {
-        // Request Timeout 0: each call to the solver waits 5 s in all.
-        let (service, queue) = queue_stand(StdDuration::from_secs(3), 0).await;
+        // Request Timeout 1: each call to the solver waits 6 s in all.
+        let (service, queue) = queue_stand(StdDuration::from_secs(3), 1).await;
         let held = service
             .solver_queue("http://solver.invalid:8191")
             .acquire_owned()
@@ -2098,17 +2098,17 @@ mod tests {
         let started = Instant::now();
         let late = fetch(&service, 1, "guarded");
         let release = async {
-            tokio::time::sleep(StdDuration::from_secs(3)).await;
+            tokio::time::sleep(StdDuration::from_secs(4)).await;
             drop(held);
         };
         let (late, ()) = tokio::join!(late, release);
         let elapsed = started.elapsed();
-        // Its turn came after 3 s, the solver takes 3 more: the wait
-        // counted, it failed at 5 s as a time-out.
+        // Its turn came after 4 s, the solver takes 3 more: the wait
+        // counted, it failed at 6 s as a time-out.
         assert!(matches!(late, Err(FetchError::Timeout(_))), "{late:?}");
-        assert!(elapsed < StdDuration::from_millis(5800), "{elapsed:?}");
+        assert!(elapsed < StdDuration::from_millis(6800), "{elapsed:?}");
 
-        // A call whose turn never comes fails at 5 s without a call, and
+        // A call whose turn never comes fails at 6 s without a call, and
         // the next one is not held by it.
         let held = service
             .solver_queue("http://solver.invalid:8191")
@@ -2120,7 +2120,7 @@ mod tests {
         let started = Instant::now();
         let never = fetch(&service, 2, "guarded").await;
         assert!(matches!(never, Err(FetchError::Timeout(_))), "{never:?}");
-        assert!(started.elapsed() >= StdDuration::from_secs(5));
+        assert!(started.elapsed() >= StdDuration::from_secs(6));
         assert_eq!(*queue.calls.lock().unwrap(), calls, "no call without a turn");
         drop(held);
         let started = Instant::now();
@@ -2129,7 +2129,7 @@ mod tests {
     }
 
     /// The solver's turn held for `hold`, then the call of indexer 1 to a
-    /// solver that takes 2 s: with Request Timeout 0 (5 s in all), the
+    /// solver that takes 2 s: with Request Timeout 1 (6 s in all), the
     /// search gives up 1 s into the solve, as in #165.
     async fn cut_solve(service: &Service) -> Result<Response, FetchError> {
         let held = service
@@ -2138,7 +2138,7 @@ mod tests {
             .await
             .unwrap();
         let release = async {
-            tokio::time::sleep(StdDuration::from_secs(4)).await;
+            tokio::time::sleep(StdDuration::from_secs(5)).await;
             drop(held);
         };
         let (cut, ()) = tokio::join!(fetch(service, 1, "guarded"), release);
@@ -2147,7 +2147,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_solve_the_search_gave_up_on_is_kept_for_the_indexer() {
-        let (service, queue) = queue_stand(StdDuration::from_secs(2), 0).await;
+        let (service, queue) = queue_stand(StdDuration::from_secs(2), 1).await;
         let started = Instant::now();
         let cut = cut_solve(&service).await;
         // The search fails at its timeout, with the error it had.
@@ -2156,7 +2156,7 @@ mod tests {
             "{cut:?}"
         );
         assert!(
-            started.elapsed() < StdDuration::from_millis(5800),
+            started.elapsed() < StdDuration::from_millis(6800),
             "{:?}",
             started.elapsed()
         );
@@ -2206,7 +2206,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_next_request_goes_to_the_site_with_the_kept_solution() {
-        let (service, queue) = queue_stand(StdDuration::from_secs(2), 0).await;
+        let (service, queue) = queue_stand(StdDuration::from_secs(2), 1).await;
         assert!(cut_solve(&service).await.is_err());
         let deadline = Instant::now() + StdDuration::from_secs(5);
         let cookies = loop {
