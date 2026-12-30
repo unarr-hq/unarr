@@ -545,7 +545,7 @@ async fn download_completed(
     now: DateTime<Utc>,
     remove: bool,
 ) {
-    let Ok(Some(definition)) = downloads.clients().find(t.download_client).await else {
+    let Ok(Some(definition)) = downloads.clients().available(t.download_client).await else {
         return;
     };
     let Ok(context) = downloads.clients().context(now).await else {

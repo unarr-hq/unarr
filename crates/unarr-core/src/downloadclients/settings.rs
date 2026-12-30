@@ -5,6 +5,7 @@
 use serde_json::{json, Value};
 
 use super::{flag, int, text, App, ClientKind};
+use crate::notifications::valid_host;
 use crate::validation::ValidationFailure;
 
 /// The decoded settings of a client.
@@ -202,14 +203,20 @@ pub struct NzbgetSettings {
 impl NzbgetSettings {
     /// The schema's defaults for an application.
     pub fn defaults(app: App) -> Self {
+        // NZBGet's own, but in Sonarr.
+        let (username, password) = if app == super::SONARR {
+            ("", "")
+        } else {
+            ("nzbget", "tegbzn6789")
+        };
         NzbgetSettings {
             app,
             host: "localhost".into(),
             port: 6789,
             use_ssl: false,
             url_base: String::new(),
-            username: String::new(),
-            password: String::new(),
+            username: username.into(),
+            password: password.into(),
             category: app.nzbget_category.into(),
             recent_priority: 0,
             older_priority: 0,
@@ -227,8 +234,8 @@ impl NzbgetSettings {
             port: int(v, "port", d.port),
             use_ssl: flag(v, "useSsl", d.use_ssl),
             url_base: text(v, "urlBase"),
-            username: text(v, "username"),
-            password: text(v, "password"),
+            username: text_or(v, "username", &d.username),
+            password: text_or(v, "password", &d.password),
             category: text_or(v, app.category_key, &d.category),
             recent_priority: int(v, app.recent_priority_key, d.recent_priority),
             older_priority: int(v, app.older_priority_key, d.older_priority),
@@ -473,7 +480,9 @@ impl TransmissionSettings {
             url_base: text_or(v, "urlBase", &d.url_base),
             username: text(v, "username"),
             password: text(v, "password"),
-            category: text_or(v, app.category_key, &d.category),
+            // `[JsonConstructor]`: a stored client without one has none,
+            // not the default of a new client.
+            category: text(v, app.category_key),
             imported_category: text(v, app.imported_category_key),
             directory: text(v, app.directory_key),
             recent_priority: int(v, app.recent_priority_key, d.recent_priority),
@@ -508,7 +517,7 @@ impl TransmissionSettings {
             ));
         }
         // Radarr 7 leaves this to the client's test, where labels decide.
-        if !self.app.transmission_full_labels && !blank(&self.directory) && !blank(&self.category) {
+        if self.app != super::RADARR && !blank(&self.directory) && !blank(&self.category) {
             f.push(ValidationFailure::setting(
                 self.app.category_property,
                 "Cannot use Category and Directory",
@@ -549,27 +558,6 @@ fn nullable(s: &str) -> Value {
     } else {
         json!(s)
     }
-}
-
-/// `ValidHost`: not empty, then a host name or IP address without a scheme.
-fn valid_host(host: &str) -> Vec<ValidationFailure> {
-    let mut f = Vec::new();
-    if blank(host) {
-        f.push(ValidationFailure::setting_not_empty("Host", json!(host)));
-    }
-    let name_ok = !host.is_empty()
-        && host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
-    let ip_ok = host.parse::<std::net::IpAddr>().is_ok();
-    if !name_ok && !ip_ok {
-        f.push(ValidationFailure::setting(
-            "Host",
-            "must be valid Host without http://",
-            json!(host),
-        ));
-    }
-    f
 }
 
 /// `InclusiveBetween(1, 65535)`.
@@ -620,7 +608,7 @@ fn category_recommended(app: App, value: &str) -> ValidationFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::downloadclients::{RADARR, SONARR};
+    use crate::downloadclients::{LIDARR, PROWLARR, RADARR, SONARR};
 
     #[test]
     fn sabnzbd_requires_a_key_or_credentials() {
@@ -657,9 +645,18 @@ mod tests {
         let empty = NzbgetSettings::from_value(SONARR, &json!({"host": "", "username": "u"}));
         let codes: Vec<_> = empty.validate().iter().map(|f| f.property_name.clone()).collect();
         assert_eq!(codes, ["Host", "Host", "Password"]);
-        assert!(NzbgetSettings::from_value(SONARR, &json!({"host": "::1"}))
-            .validate()
-            .is_empty());
+        for host in ["::1", "[::1]", "fe80::1%eth0"] {
+            assert!(NzbgetSettings::from_value(SONARR, &json!({"host": host}))
+                .validate()
+                .is_empty());
+        }
+        // Without a password it has NZBGet's own, but in Sonarr.
+        let user = json!({"host": "n", "username": "u"});
+        assert_eq!(NzbgetSettings::from_value(SONARR, &user).validate().len(), 1);
+        for app in [RADARR, LIDARR, PROWLARR] {
+            let s = NzbgetSettings::from_value(app, &user);
+            assert_eq!((s.password.as_str(), s.validate()), ("tegbzn6789", Vec::new()));
+        }
     }
 
     #[test]
@@ -687,6 +684,16 @@ mod tests {
                 "Cannot use Category and Directory"
             ]
         );
+        // One stored without a category has none.
+        for (app, key) in [(SONARR, "tvDirectory"), (LIDARR, "musicDirectory")] {
+            let t = TransmissionSettings::from_value(app, &json!({"host": "t", key: "/x"}));
+            assert_eq!((t.category.as_str(), t.validate()), ("", Vec::new()));
+        }
+        let t = TransmissionSettings::from_value(
+            LIDARR,
+            &json!({"host": "t", "musicCategory": "lidarr", "musicDirectory": "/x"}),
+        );
+        assert_eq!(t.validate().len(), 1);
         // Radarr 7 leaves a category with a directory to the client's test.
         let t = TransmissionSettings::from_value(
             RADARR,

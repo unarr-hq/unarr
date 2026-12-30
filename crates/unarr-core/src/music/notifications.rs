@@ -127,7 +127,8 @@ impl MusicNotificationDefinition {
     /// `ProviderFactory.Active()` and `NotificationFactory`'s: on, with
     /// valid settings.
     fn active(&self) -> bool {
-        self.enabled() && crate::notifications::is_active(&self.name, &self.validate_settings())
+        self.enabled()
+            && crate::notifications::is_active("Lidarr", self.id, &self.name, &self.validate_settings())
     }
 
     /// `ShouldHandleArtist`.

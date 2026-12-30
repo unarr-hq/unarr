@@ -5,8 +5,13 @@
 //! `isWarning` and optional details). Both share `propertyName`,
 //! `errorMessage` and `severity`.
 
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
 use serde_json::{json, Map, Value};
 
+use crate::model::ProviderKind;
+use crate::sync::Recover;
 use crate::Personality;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -291,6 +296,38 @@ pub fn display_name(property: &str) -> String {
 /// Whether a list of failures has errors (warnings do not count).
 pub fn has_errors(failures: &[ValidationFailure]) -> bool {
     failures.iter().any(|f| !f.is_warning)
+}
+
+/// `ProviderFactory.Active()`: an enabled provider whose settings have
+/// errors (`failures`, from its validator) is not used. The originals say
+/// nothing of it; here the log does, once until the settings change.
+pub(crate) fn is_active(
+    app: &str,
+    kind: ProviderKind,
+    id: i64,
+    name: &str,
+    failures: &[ValidationFailure],
+) -> bool {
+    /// What was logged of each provider left out.
+    static LOGGED: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::default);
+    let mut logged = LOGGED.lock().recover();
+    let key = format!("{app} {kind:?} {id}");
+    let Some(error) = failures.iter().find(|f| !f.is_warning) else {
+        logged.remove(&key);
+        return true;
+    };
+    // The setting's name alone: a message can hold a webhook's secret URL.
+    // A rule on several settings has only its message.
+    let reason = if error.property_name.is_empty() {
+        &error.error_message
+    } else {
+        &error.property_name
+    };
+    if logged.get(&key) != Some(reason) {
+        tracing::warn!("{app}: {kind:?} '{name}' is not used, its settings are not valid: {reason}");
+        logged.insert(key, reason.clone());
+    }
+    false
 }
 
 /// The failures to report: everything when warnings are included,

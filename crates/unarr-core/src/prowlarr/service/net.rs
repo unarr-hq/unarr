@@ -350,22 +350,27 @@ impl Service {
             .await
             .map_err(|e| FetchError::Transport(e.to_string()))?;
         let tagged = |p: &&crate::model::Provider| p.tags.iter().any(|t| ctx.tags.contains(t));
-        // A proxy of the indexer's tags with no address fails the request,
-        // as the original's `Uri` would: it never goes out directly.
-        let address = match proxies
+        let used = crate::prowlarr::proxies::is_active;
+        let of_tags: Vec<_> = proxies
             .iter()
             .filter(tagged)
-            .find(|p| p.implementation != "FlareSolverr")
-        {
-            Some(p) => Some(
-                crate::prowlarr::proxies::address(p)
-                    .ok_or_else(|| FetchError::Transport(format!("Invalid proxy: {} has no host", p.name)))?,
-            ),
-            None => None,
-        };
+            .filter(|p| p.implementation != "FlareSolverr")
+            .collect();
+        let address = of_tags
+            .iter()
+            .find(|p| used(p))
+            .and_then(|p| crate::prowlarr::proxies::address(p));
+        // *Differs*: the original leaves an invalid proxy out and asks the
+        // site directly, which shows it the address the proxy was to hide.
+        if let (None, Some(p)) = (&address, of_tags.first()) {
+            return Err(FetchError::Transport(format!(
+                "Invalid proxy: {} has no host or no port",
+                p.name
+            )));
+        }
         let solvers: Vec<_> = proxies
             .iter()
-            .filter(|p| p.implementation == "FlareSolverr")
+            .filter(|p| p.implementation == "FlareSolverr" && used(p))
             .collect();
         let mut chosen = solvers.iter().find(|p| tagged(p));
         if chosen.is_none() && address.is_none() && ctx.indexer_id == 0 {
@@ -374,7 +379,7 @@ impl Service {
         Ok((
             address,
             chosen.map(|chosen| Solver {
-                host: chosen.settings["host"].as_str().unwrap_or("").to_string(),
+                host: crate::prowlarr::proxies::solver_host(&chosen.settings).to_string(),
                 request_timeout: chosen.settings["requestTimeout"].as_i64().unwrap_or(60),
             }),
         ))
@@ -632,7 +637,7 @@ impl Service {
         let outcome = match kind {
             ProxyKind::FlareSolverr => {
                 let solver = Solver {
-                    host: p.settings["host"].as_str().unwrap_or("").to_string(),
+                    host: proxies::solver_host(&p.settings).to_string(),
                     request_timeout: p.settings["requestTimeout"].as_i64().unwrap_or(60),
                 };
                 let mut ping = Request::new(Method::Get, proxies::PING_URL);
@@ -1351,6 +1356,12 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, FetchError::Transport(_)), "{err:?}");
+        // With a valid one of the same tag, that one carries it.
+        let (address, seen) = stand_in_proxy("http").await;
+        add_hop_proxy(&service, 10, "Http", &address, "", vec![60]).await;
+        let request = Request::new(Method::Get, format!("{base}/echo"));
+        service.execute_proxied(request, &ctx(vec![60])).await.unwrap();
+        assert_eq!(seen.connections.load(Ordering::SeqCst), 1);
         // A proxy that is not there: the request fails, it does not leave
         // from the machine's own address.
         add_hop_proxy(&service, 9, "Http", "127.0.0.1:9", "", vec![50]).await;
@@ -1360,6 +1371,19 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, FetchError::Transport(_)), "{err:?}");
+    }
+
+    /// `IndexerProxyFactory.Active()`: a FlareSolverr whose settings are
+    /// not valid is left out, the valid one of the same tag is not.
+    #[tokio::test]
+    async fn a_solver_with_invalid_settings_is_not_used() {
+        let (service, _stand, base) = setup().await;
+        add_proxy(&service, 1, "FlareSolverr", " ", vec![3]).await;
+        let (_, solver) = service.proxies_for(&ctx(vec![3])).await.unwrap();
+        assert!(solver.is_none());
+        add_proxy(&service, 2, "FlareSolverr", &base, vec![3]).await;
+        let (_, solver) = service.proxies_for(&ctx(vec![3])).await.unwrap();
+        assert_eq!(solver.map(|s| s.host), Some(base));
     }
 
     /// Behind FlareSolverr, an interactive search's request to the site

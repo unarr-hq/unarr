@@ -65,8 +65,8 @@ pub struct App {
     pub transmission_labels: bool,
     /// Transmission 4's labels stand for the category everywhere: no
     /// category subfolder, a label-less torrent matched by its folder, and
-    /// a category with a directory refused by the client's test only, not
-    /// by its settings. Radarr 7 does; Sonarr's pin does not.
+    /// a category with a directory refused by the client's test (Lidarr's
+    /// settings refuse it before). Radarr 7 does; Sonarr's pin does not.
     pub transmission_full_labels: bool,
     /// A completed qBittorrent torrent is imported from its `root_path`
     /// when qBittorrent 5 reports one (Radarr 7; not Sonarr's pin).

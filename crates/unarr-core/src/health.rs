@@ -593,20 +593,32 @@ fn names<'a>(it: impl Iterator<Item = &'a str>) -> String {
 
 async fn indexer_definitions(ctx: &Context<'_>) -> anyhow::Result<Vec<IndexerDefinition>> {
     if ctx.personality == crate::Personality::Prowlarr {
-        return prowlarr_indexers(ctx).await;
+        return prowlarr_indexers(ctx, |_| true).await;
     }
     ctx.indexers.definitions().await
 }
 
-/// Prowlarr's indexers, every implementation, as the checks read them:
-/// one `enable` flag stands for the three of the other applications.
-async fn prowlarr_indexers(ctx: &Context<'_>) -> anyhow::Result<Vec<IndexerDefinition>> {
+/// `GetAvailableProviders`: the indexers that are on, with valid settings.
+async fn available_indexers(ctx: &Context<'_>) -> anyhow::Result<Vec<IndexerDefinition>> {
+    if ctx.personality != crate::Personality::Prowlarr {
+        return ctx.indexers.available().await;
+    }
+    prowlarr_indexers(ctx, crate::prowlarr::validators::is_active).await
+}
+
+/// Prowlarr's indexers `wanted`, every implementation, as the checks read
+/// them: one `enable` flag stands for the three of the other applications.
+async fn prowlarr_indexers(
+    ctx: &Context<'_>,
+    wanted: fn(&crate::model::Provider) -> bool,
+) -> anyhow::Result<Vec<IndexerDefinition>> {
     let all = ctx
         .db
         .call(|conn| store::providers::list_providers(conn, ProviderKind::Indexer))
         .await?;
     Ok(all
         .iter()
+        .filter(|p| wanted(p))
         .map(|p| {
             let enable = p.attributes["enable"].as_bool().unwrap_or(false);
             IndexerDefinition {
@@ -640,7 +652,7 @@ fn enabled(d: &IndexerDefinition) -> bool {
 async fn indexer_rss(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> {
     let app = ctx.clients.app().name;
     const SOURCE: &str = "IndexerRssCheck";
-    let all = indexer_definitions(ctx).await?;
+    let all = available_indexers(ctx).await?;
     let rss: Vec<&IndexerDefinition> = all.iter().filter(|d| d.enable_rss).collect();
     if rss.is_empty() {
         return Ok(HealthCheck::new(
@@ -673,7 +685,7 @@ async fn indexer_rss(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> {
 async fn indexer_search(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> {
     let app = ctx.clients.app().name;
     const SOURCE: &str = "IndexerSearchCheck";
-    let all = indexer_definitions(ctx).await?;
+    let all = available_indexers(ctx).await?;
     if !all.iter().any(|d| d.enable_automatic_search) {
         return Ok(HealthCheck::new(
             SOURCE,
@@ -714,13 +726,11 @@ async fn indexer_back_off(
     source: &'static str,
     recent: bool,
 ) -> anyhow::Result<HealthCheck> {
-    let all = indexer_definitions(ctx).await?;
-    let enabled: Vec<&IndexerDefinition> = all.iter().filter(|d| enabled(d)).collect();
+    let enabled = available_indexers(ctx).await?;
     let statuses = indexer_statuses(ctx).await?;
     let six_hours_ago = ctx.now - Duration::hours(6);
     let backed_off: Vec<&IndexerDefinition> = enabled
         .iter()
-        .copied()
         .filter(|d| {
             statuses.iter().any(|(id, s)| {
                 *id == d.id
@@ -775,7 +785,8 @@ async fn indexer_long_term_status(ctx: &Context<'_>) -> anyhow::Result<HealthChe
 
 /// Prowlarr's `ApplicationStatusCheck` (failures of the last six hours)
 /// and `ApplicationLongTermStatusCheck` (older ones): the applications
-/// with a sync level (`ApplicationFactory.Active`) in back-off.
+/// with a sync level and valid settings (`ApplicationFactory.Active`) in
+/// back-off.
 async fn application_back_off(
     ctx: &Context<'_>,
     source: &'static str,
@@ -792,7 +803,12 @@ async fn application_back_off(
         .await?;
     let enabled: Vec<(i64, String)> = apps
         .iter()
-        .filter(|p| crate::prowlarr::applications::SyncLevel::parse(&p.attributes["syncLevel"]).enabled())
+        .filter(
+            |p| match crate::prowlarr::applications::Application::from_provider(p) {
+                Some(app) => app.is_active(),
+                None => crate::prowlarr::applications::SyncLevel::parse(&p.attributes["syncLevel"]).enabled(),
+            },
+        )
         .map(|p| (p.id, p.name.clone()))
         .collect();
     let six_hours_ago = ctx.now - Duration::hours(6);
@@ -841,7 +857,7 @@ async fn application_long_term_status(ctx: &Context<'_>) -> anyhow::Result<Healt
 /// Prowlarr's `IndexerCheck`: no indexer enabled at all.
 async fn indexer_enabled(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> {
     const SOURCE: &str = "IndexerCheck";
-    if indexer_definitions(ctx).await?.iter().any(enabled) {
+    if !available_indexers(ctx).await?.is_empty() {
         return Ok(HealthCheck::ok(SOURCE));
     }
     let message = "No indexers enabled, Prowlarr will not return search results".to_string();
@@ -861,9 +877,7 @@ async fn indexer_proxy_status(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> 
         .call(|conn| store::providers::list_providers(conn, ProviderKind::IndexerProxy))
         .await?
         .into_iter()
-        .filter(|p| {
-            !p.tags.is_empty() && !crate::validation::has_errors(&crate::prowlarr::proxies::validate(p))
-        })
+        .filter(|p| !p.tags.is_empty() && crate::prowlarr::proxies::is_active(p))
         .collect();
     let mut bad = Vec::new();
     for p in &proxies {
@@ -908,9 +922,8 @@ async fn vip_indexers(
         .await?;
     let mut out = Vec::new();
     for p in &all {
-        if !p.attributes["enable"].as_bool().unwrap_or(false)
-            || !matches!(p.implementation.as_str(), "Newznab" | "Torznab")
-            || !crate::prowlarr::validators::settings_valid(p)
+        if !matches!(p.implementation.as_str(), "Newznab" | "Torznab")
+            || !crate::prowlarr::validators::is_active(p)
         {
             continue;
         }
@@ -1118,7 +1131,10 @@ async fn outdated_definition(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> {
 /// disabled.
 async fn indexer_download_client(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> {
     const SOURCE: &str = "IndexerDownloadClientCheck";
-    let clients: Vec<i64> = ctx.clients.enabled().await?.iter().map(|c| c.id).collect();
+    // `All().Where(v => v.Enable)`: whatever their settings.
+    let mut clients = ctx.clients.definitions().await?;
+    clients.retain(|c| c.enable);
+    let clients: Vec<i64> = clients.iter().map(|c| c.id).collect();
     let invalid: Vec<String> = indexer_definitions(ctx)
         .await?
         .into_iter()
@@ -1648,6 +1664,8 @@ fn notification_active(personality: crate::Personality, p: &crate::model::Provid
     };
     enabled
         && is_active(
+            personality.app_name(),
+            p.id,
             &p.name,
             &validate_settings(personality, &p.implementation, &p.settings),
         )
@@ -2042,8 +2060,8 @@ async fn remote_path_mapping_after_failure(ctx: &Context<'_>) -> anyhow::Result<
     Ok(HealthCheck::new(SOURCE, HealthType::Error, message, fragment))
 }
 
-/// `ImportListStatusCheck`: the enabled lists whose fetches failed and
-/// are in back-off, whichever list they are. Sonarr's `Enable` is
+/// `ImportListStatusCheck`: the enabled lists with valid settings whose
+/// fetches failed and are in back-off, whichever list they are. Sonarr's `Enable` is
 /// `EnableAutomaticAdd`, Radarr's its own `Enabled`.
 async fn import_list_status(ctx: &Context<'_>) -> anyhow::Result<HealthCheck> {
     let (personality, now) = (ctx.personality, ctx.now);
@@ -2062,9 +2080,9 @@ fn import_list_status_verdict(
         .filter_map(|p| {
             let enabled = match personality {
                 crate::Personality::Radarr => {
-                    crate::movies::importlists::Definition::from_provider(p).enabled
+                    crate::movies::importlists::Definition::from_provider(p).is_active()
                 }
-                _ => crate::importlists::Definition::from_provider(p).enable_automatic_add,
+                _ => crate::importlists::Definition::from_provider(p).is_active(),
             };
             enabled.then(|| (p.id, p.name.clone()))
         })
@@ -2340,6 +2358,93 @@ mod tests {
         };
         assert_eq!(verdict("http://hook.test/x").kind, HealthType::Error);
         assert!(verdict("http://hook.test/{x}").is_ok());
+    }
+
+    /// Nor an import list.
+    #[test]
+    fn a_list_with_invalid_settings_is_not_checked() {
+        use crate::Personality::{Radarr, Sonarr};
+        let now = Utc::now();
+        for (personality, implementation, key, on) in [
+            (Sonarr, "SimklUserImport", "accessToken", "enableAutomaticAdd"),
+            (Radarr, "IMDbListImport", "listId", "enabled"),
+        ] {
+            for (value, kind) in [("", HealthType::Ok), ("popular", HealthType::Error)] {
+                let p = crate::model::Provider {
+                    implementation: implementation.into(),
+                    settings: serde_json::json!({key: value}),
+                    ..provider(ProviderKind::ImportList, 1, "List", serde_json::json!({on: true}))
+                };
+                let verdict = crate::Db::open_in_memory_for(personality)
+                    .unwrap()
+                    .call_blocking(move |conn| {
+                        store::providers::insert_provider(conn, &p)?;
+                        backed_off(conn, p.kind, 1, now, 5);
+                        import_list_status_verdict(conn, personality, now)
+                    })
+                    .unwrap();
+                assert_eq!(verdict.kind, kind, "{personality:?} {value:?}");
+            }
+        }
+    }
+
+    /// Nor an indexer or a download client; only the check of the clients
+    /// that the indexers name takes every enabled client.
+    #[tokio::test]
+    async fn an_indexer_and_a_client_with_invalid_settings_are_not_checked() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        db.call(|conn| {
+            let on = serde_json::json!({
+                "enable": true, "enableRss": true, "enableAutomaticSearch": true,
+                "enableInteractiveSearch": true, "downloadClientId": 1,
+            });
+            for (kind, implementation) in [
+                (ProviderKind::Indexer, "Newznab"),
+                (ProviderKind::DownloadClient, "Sabnzbd"),
+            ] {
+                let p = crate::model::Provider {
+                    implementation: implementation.into(),
+                    ..provider(kind, 1, implementation, on.clone())
+                };
+                store::providers::insert_provider(conn, &p)?;
+                backed_off(conn, kind, 1, Utc::now(), 5);
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let runtime = crate::commands::Runtime::new(
+            db.clone(),
+            std::sync::Arc::new(crate::downloads::Downloads::new(
+                db.clone(),
+                crate::downloadclients::DownloadClientService::new(db.clone()),
+            )),
+            std::sync::Arc::new(Utc::now),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        runtime.check_health(CheckSet::All).await;
+        let health = runtime.health();
+        let said = |source: &str| {
+            let found = health.iter().find(|h| h.source == source);
+            found.map(|h| h.message.as_str())
+        };
+        assert_eq!(
+            said("IndexerRssCheck"),
+            Some("No indexers available with RSS sync enabled, Sonarr will not grab new releases automatically")
+        );
+        assert_eq!(
+            said("DownloadClientCheck"),
+            Some("No download client is available")
+        );
+        for quiet in [
+            "IndexerStatusCheck",
+            "DownloadClientStatusCheck",
+            "IndexerDownloadClientCheck",
+        ] {
+            assert_eq!(said(quiet), None, "{quiet}");
+        }
     }
 
     /// A connection that is on, whose script's interpreter is not there.

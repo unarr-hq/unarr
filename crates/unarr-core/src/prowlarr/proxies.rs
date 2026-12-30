@@ -34,19 +34,32 @@ fn not_empty(property: &str, value: &Value) -> ValidationFailure {
     ValidationFailure::setting_not_empty(property, value.clone())
 }
 
+/// FlareSolverr's address: one left out is the default.
+pub fn solver_host(settings: &Value) -> &str {
+    settings
+        .get("host")
+        .map_or("http://localhost:8191/", |h| h.as_str().unwrap_or(""))
+}
+
+/// `IndexerProxyFactory.Active()`, for a proxy whose tags are in use.
+pub(crate) fn is_active(p: &Provider) -> bool {
+    crate::validation::is_active("Prowlarr", p.kind, p.id, &p.name, &validate(p))
+}
+
 /// The settings' validators: `FlareSolverrSettingsValidator`,
 /// `HttpSettingsValidator`, `Socks4SettingsValidator`,
 /// `Socks5SettingsValidator`.
 pub fn validate(p: &Provider) -> Vec<ValidationFailure> {
     let s = &p.settings;
     let mut failures = Vec::new();
-    let host_empty = s["host"].as_str().is_none_or(|h| h.trim().is_empty());
+    let host_empty = |host: Option<&str>| host.is_none_or(|h| h.trim().is_empty());
     match ProxyKind::of(&p.implementation) {
         Some(ProxyKind::FlareSolverr) => {
-            if host_empty {
+            if host_empty(Some(solver_host(s))) {
                 failures.push(not_empty("Host", &s["host"]));
             }
-            let timeout = s["requestTimeout"].as_i64().unwrap_or(0);
+            // One left out has the default.
+            let timeout = s.get("requestTimeout").map_or(60, |t| t.as_i64().unwrap_or(0));
             if !(1..=180).contains(&timeout) {
                 failures.push(ValidationFailure::setting(
                     "RequestTimeout",
@@ -56,7 +69,7 @@ pub fn validate(p: &Provider) -> Vec<ValidationFailure> {
             }
         }
         Some(_) => {
-            if host_empty {
+            if host_empty(s["host"].as_str()) {
                 failures.push(not_empty("Host", &s["host"]));
             }
             if s["port"].as_i64().unwrap_or(0) == 0 {
@@ -183,5 +196,9 @@ mod tests {
             failures[0].error_message,
             "'Request Timeout' must be between 1 and 180. You entered 181."
         );
+        // What is left out has its default; what is sent as nothing has not.
+        assert!(validate(&proxy("FlareSolverr", json!({}))).is_empty());
+        let sent = json!({"host": null, "requestTimeout": null});
+        assert_eq!(validate(&proxy("FlareSolverr", sent)).len(), 2);
     }
 }

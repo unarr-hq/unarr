@@ -452,6 +452,83 @@ async fn the_originals_other_checks_report_as_it_does() {
         .any(|h| h.source == "ApplicationLongTermStatusCheck"));
 }
 
+/// `ProviderFactory.Active()`: an indexer and an application whose settings
+/// are not valid are not in use, so their back-off is not reported; those
+/// next to them are. The log names each once, not at every check.
+#[tokio::test]
+async fn providers_with_invalid_settings_are_not_in_use() {
+    let now = Utc.with_ymd_and_hms(2026, 12, 2, 18, 0, 0).unwrap();
+    let db = Db::open_in_memory_for(Personality::Prowlarr).unwrap();
+    db.call(move |c| {
+        for (id, api_path) in [(61, "/api"), (62, "http://x.invalid/api")] {
+            let mut p = indexer(id, &format!("Indexer {id}"));
+            p.settings["apiPath"] = json!(api_path);
+            store::providers::insert_provider(c, &p)?;
+        }
+        for (id, key) in [(61, "key"), (62, "")] {
+            let p = provider(
+                ProviderKind::Application,
+                id,
+                &format!("Sonarr {id}"),
+                "Sonarr",
+                json!({"baseUrl": "http://app.invalid", "apiKey": key, "prowlarrUrl": "http://p"}),
+                json!({"syncLevel": "fullSync"}),
+            );
+            store::providers::insert_provider(c, &p)?;
+        }
+        for kind in [ProviderKind::Indexer, ProviderKind::Application] {
+            let failed = failing_since(now - Duration::hours(1), now);
+            store::provider_status::upsert_provider_status(c, kind, 62, &failed)?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let clock: Clock = Arc::new(move || now);
+    let lines = Lines::default();
+    let writer = lines.clone();
+    callsites::never_cache_interest();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let runtime = Runtime::new_prowlarr(db.clone(), None, None, clock, Default::default())
+        .await
+        .unwrap();
+    let reported = || {
+        let health = runtime.health();
+        let sources = health.iter().map(|h| h.source);
+        sources
+            .filter(|s| ["IndexerStatusCheck", "ApplicationStatusCheck"].contains(s))
+            .count()
+    };
+    runtime.check_health(CheckSet::All).await;
+    runtime.check_health(CheckSet::Statuses).await;
+    assert_eq!(reported(), 0);
+    let text = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+    for line in [
+        "Prowlarr: Indexer 'Indexer 62' is not used, its settings are not valid: ApiPath",
+        "Prowlarr: Application 'Sonarr 62' is not used, its settings are not valid: ApiKey",
+    ] {
+        assert_eq!(text.matches(line).count(), 1, "{text}");
+    }
+    assert!(!text.contains(" 61' is not used"), "{text}");
+
+    // The valid ones are: every one in use failing is an error.
+    db.call(move |c| {
+        for kind in [ProviderKind::Indexer, ProviderKind::Application] {
+            let failed = failing_since(now - Duration::hours(1), now);
+            store::provider_status::upsert_provider_status(c, kind, 61, &failed)?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    runtime.check_health(CheckSet::Statuses).await;
+    assert_eq!(reported(), 2);
+}
+
 /// `IndexerCheck`: no indexer enabled is an error, with the fragment made
 /// from the message; the Health Issue goes out on Prowlarr's own client,
 /// with its user agent, once the start's grace period is over.

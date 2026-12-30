@@ -244,8 +244,9 @@ impl AppSettings {
         }
     }
 
-    /// The settings' validator: both URLs valid, an API key.
-    pub fn validate(&self) -> Vec<ValidationFailure> {
+    /// The settings' validator: both URLs valid, an API key, and in
+    /// Radarr's a category to sync.
+    pub fn validate(&self, kind: AppKind) -> Vec<ValidationFailure> {
         let mut failures = Vec::new();
         for (property, url) in [("BaseUrl", &self.base_url), ("ProwlarrUrl", &self.prowlarr_url)] {
             failures.extend(crate::notifications::valid_url(property, url));
@@ -255,6 +256,9 @@ impl AppSettings {
                 "ApiKey",
                 json!(self.api_key),
             ));
+        }
+        if kind == AppKind::Radarr && self.sync_categories.is_empty() {
+            failures.push(ValidationFailure::setting_not_empty("SyncCategories", json!([])));
         }
         failures
     }
@@ -284,6 +288,18 @@ impl Application {
             sync_level: SyncLevel::parse(&p.attributes["syncLevel"]),
             tags: p.tags.clone(),
         })
+    }
+
+    /// `ApplicationFactory.Active`: a sync level, and valid settings.
+    pub(crate) fn is_active(&self) -> bool {
+        self.sync_level.enabled()
+            && crate::validation::is_active(
+                "Prowlarr",
+                ProviderKind::Application,
+                self.id,
+                &self.name,
+                &self.settings.validate(self.kind),
+            )
     }
 }
 
@@ -1120,7 +1136,8 @@ impl Applications {
             .collect())
     }
 
-    /// `SyncEnabled`: those with a sync level, not in their back-off.
+    /// `SyncEnabled`: those with a sync level and valid settings, not in
+    /// their back-off.
     async fn sync_enabled(&self, now: DateTime<Utc>) -> anyhow::Result<Vec<Application>> {
         let statuses: HashMap<i64, store::provider_status::ProviderStatus> = self
             .db
@@ -1133,7 +1150,7 @@ impl Applications {
             .applications()
             .await?
             .into_iter()
-            .filter(|a| a.sync_level.enabled())
+            .filter(Application::is_active)
             .filter(|a| {
                 let blocked = statuses.get(&a.id).is_some_and(|s| s.is_disabled(now));
                 if blocked {

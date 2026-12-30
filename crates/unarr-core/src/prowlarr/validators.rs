@@ -245,12 +245,7 @@ fn root_url(settings: &Value, out: &mut Vec<ValidationFailure>) {
     if url.trim().is_empty() {
         out.push(not_empty("BaseUrl", value));
     }
-    let valid = !url.is_empty()
-        && !url.starts_with(' ')
-        && !url.ends_with(' ')
-        && url.to_ascii_lowercase().starts_with("http")
-        && reqwest::Url::parse(url).is_ok_and(|u| u.host_str().is_some());
-    if !valid {
+    if !crate::indexers::settings::is_valid_root_url(url) {
         out.push(ValidationFailure::setting(
             "BaseUrl",
             "must be valid URL that starts with http(s)://",
@@ -426,6 +421,12 @@ pub fn validate_settings(
 /// [`validate_at`] now.
 pub fn validate(p: &Provider) -> Vec<ValidationFailure> {
     validate_at(p, Utc::now())
+}
+
+/// `IndexerFactory.Active()`: an indexer that is on, with valid settings.
+pub(crate) fn is_active(p: &Provider) -> bool {
+    p.attributes["enable"].as_bool().unwrap_or(false)
+        && crate::validation::is_active("Prowlarr", p.kind, p.id, &p.name, &validate(p))
 }
 
 /// `Settings.Validate().IsValid`: no error, warnings allowed.

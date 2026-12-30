@@ -215,17 +215,11 @@ pub(crate) fn validate_settings(
     }
 }
 
-/// `ProviderFactory.Active()`: a connection whose settings have errors
-/// (`failures`, from `validate_settings`) is not used, for any event. The
-/// originals say nothing of it. *Differs*: with a script's path empty or
-/// not absolute, their validator throws, and no connection at all is used.
-pub(crate) fn is_active(name: &str, failures: &[ValidationFailure]) -> bool {
-    let Some(error) = failures.iter().find(|f| !f.is_warning) else {
-        return true;
-    };
-    // The property alone: a message can hold a webhook's secret URL.
-    tracing::debug!(notification = %name, setting = %error.property_name, "ignoring a notification with invalid settings");
-    false
+/// [`crate::validation::is_active`] of a connection, for any event.
+/// *Differs*: with a script's path empty or not absolute, the originals'
+/// validator throws, and no connection at all is used.
+pub(crate) fn is_active(app: &str, id: i64, name: &str, failures: &[ValidationFailure]) -> bool {
+    crate::validation::is_active(app, KIND, id, name, failures)
 }
 
 /// The originals' `ApplicationUpdateMessage`, built by their
@@ -610,8 +604,9 @@ impl Notifier {
         } else {
             Vec::new()
         };
+        let app = self.identity().app_name;
         defs.into_iter()
-            .filter(|d| d.enabled() && is_active(&d.name, &d.validate_settings()))
+            .filter(|d| d.enabled() && is_active(&app, d.id, &d.name, &d.validate_settings()))
             .filter(|d| {
                 if blocked.contains(&d.id) {
                     tracing::debug!(notification = %d.name, "temporarily ignoring notification due to recent failures");
@@ -1764,7 +1759,7 @@ pub fn format_number(x: f64) -> String {
 /// .NET's `Uri.IsWellFormedOriginalString` takes, as measured with .NET 8:
 /// nothing left to escape (a space, `{`, `|`, a `%` alone), brackets only
 /// around an IPv6 host.
-fn is_valid_url(url: &str) -> bool {
+pub(crate) fn is_valid_url(url: &str) -> bool {
     if url.starts_with(' ') || url.ends_with(' ') {
         return false;
     }
@@ -1829,7 +1824,7 @@ fn ipv6(address: &str) -> Option<std::net::Ipv6Addr> {
 }
 
 /// `ValidHost`: a name, or an address with or without brackets and zone.
-fn valid_host(host: &str) -> Vec<ValidationFailure> {
+pub(crate) fn valid_host(host: &str) -> Vec<ValidationFailure> {
     let mut f = Vec::new();
     if host.trim().is_empty() {
         f.push(ValidationFailure::setting_not_empty(

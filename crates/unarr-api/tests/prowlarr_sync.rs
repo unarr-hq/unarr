@@ -735,6 +735,50 @@ async fn an_unreadable_mapping_adds_no_indexer_twice() {
     .await;
 }
 
+/// `ApplicationFactory.SyncEnabled()`: an application whose settings are not
+/// valid is asked nothing and keeps its indexers; the others are synced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_application_with_invalid_settings_is_not_synced() {
+    let root = std::env::temp_dir().join(format!("unarr-prowlarr-invalid-app-{}", std::process::id()));
+    let state = build_state(&root);
+    let asked = holding_apps(&state).await;
+    let mapped = || {
+        state.db().call(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM application_indexer_mapping m JOIN providers p ON p.id = m.app_id
+                 WHERE p.kind = 'application' AND p.implementation = 'Radarr'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+    };
+    let before = mapped().await.unwrap();
+    assert!(before > 0);
+    let broken = state
+        .db()
+        .call(|c| {
+            Ok(c.execute(
+                "UPDATE providers SET settings = json_set(settings, '$.syncCategories', json('[]'))
+                 WHERE kind = 'application' AND implementation = 'Radarr'",
+                [],
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(broken, 1);
+    state
+        .applications()
+        .run_sync(true, chrono::Utc::now())
+        .await
+        .expect("the sync");
+    let asked = asked.lock().unwrap().clone();
+    let of = |app: &str| asked.iter().filter(|a| a.contains(app)).count();
+    assert_eq!(of("radarr"), 0, "{asked:?}");
+    assert!(of("sonarr") > 0 && of("lidarr") > 0, "{asked:?}");
+    assert_eq!(mapped().await.unwrap(), before);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The indexer `id` alone, changed by `sql`, synced by force at full sync:
 /// it stays in its three applications. Answers with what they were asked.
 async fn stays_in_the_applications(id: i64, sql: &str) -> Vec<String> {

@@ -114,7 +114,7 @@ impl Kind {
     fn validate_settings(self, state: &AppState, p: &Provider) -> Vec<ValidationFailure> {
         match self {
             Kind::Application => Application::from_provider(p)
-                .map(|a| a.settings.validate())
+                .map(|a| a.settings.validate(a.kind))
                 .unwrap_or_default(),
             Kind::IndexerProxy => unarr_core::prowlarr::proxies::validate(p),
             Kind::DownloadClient => {

@@ -1166,7 +1166,8 @@ impl Service {
             .indexers()
             .await
             .map_err(|e| SearchError::Failed(FetchError::Unreadable(e.to_string())))?;
-        // `IndexerFactory.Enabled()`: the enabled ones not in a back-off.
+        // `IndexerFactory.Enabled()`: the enabled ones with valid settings,
+        // not in a back-off.
         let blocked: std::collections::HashSet<i64> = self
             .db
             .call(|c| store::provider_status::provider_statuses(c, ProviderKind::Indexer))
@@ -1178,7 +1179,7 @@ impl Service {
             .collect();
         let enabled: Vec<&Provider> = all
             .iter()
-            .filter(|p| p.attributes["enable"].as_bool().unwrap_or(false))
+            .filter(|p| super::validators::is_active(p))
             .filter(|p| {
                 let out = blocked.contains(&p.id);
                 if out {
@@ -1201,11 +1202,8 @@ impl Service {
                 ));
             }
         }
-        // `ProviderFactory.Active()`: an indexer whose settings do not
-        // validate is left out.
         let nab: Vec<NabIndexer> = chosen
             .iter()
-            .filter(|p| super::validators::settings_valid(p))
             .filter_map(|p| NabIndexer::from_provider(p))
             .collect();
         let mut searched = Vec::new();

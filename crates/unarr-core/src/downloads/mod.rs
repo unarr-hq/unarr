@@ -452,9 +452,8 @@ impl Downloads {
         if options.remove_from_client || options.change_category {
             let definition = self
                 .clients
-                .find(tracked.download_client)
+                .available(tracked.download_client)
                 .await?
-                .filter(|d| d.enable)
                 .ok_or(RemoveError::ClientGone)?;
             let context = self.clients.context(now).await?;
             let client = Client::new(&definition, &context);

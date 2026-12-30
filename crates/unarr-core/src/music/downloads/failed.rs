@@ -403,7 +403,7 @@ async fn publish_event(
 /// is on; a failure is logged.
 async fn remove_failed_from_client(downloads: &MusicDownloads, t: &TrackedAlbumDownload, now: DateTime<Utc>) {
     let clients = downloads.clients();
-    let definition = match clients.find(t.download_client).await {
+    let definition = match clients.available(t.download_client).await {
         Ok(Some(d)) if d.remove_failed_downloads => d,
         Ok(_) => return,
         Err(e) => {
