@@ -99,7 +99,7 @@ The workflow is `.github/workflows/ci.yml`, the same as for `main`:
 |---|---|---|
 | `latest` | the newest release | the one to use |
 | `main` | every push to `main` | whoever wants every change before it is released |
-| `0.1.0` | that release, never moved | pinning one version; the way back after a bad upgrade, with the database of the backup made before it when the schema changed (README, "Updating, and going back") |
+| `0.1.0` | that release, never moved | pinning one version; the way back after a bad upgrade, with the database of the backup made before it when the schema changed ([how](configuration.md#going-back-to-an-older-version)) |
 | `0.1` | the newest patch of 0.1 | fixes only |
 | `latest-full`, `main-full`, `0.1.0-full`, `0.1-full` | the same, for the full image | whoever wants the tools below in the image |
 

@@ -193,28 +193,11 @@ did meanwhile (grabs, imports, new series or movies, changed settings).
 variable, the originals' environment overrides, the log files and the
 health check.
 
-### Updating, and going back
+### Updating
 
-To update, pull the new image and start it. When the new version has to change
-an application's database, it first saves a backup, which you also find in
-System > Backup. If it cannot, it changes nothing, does not start that
-application, and the log says why.
-
-An older version does not open a changed database. To go back:
-
-1. Stop Unarr.
-2. In `./unarr/sonarr/Backups/update`, open the zip named after the version
-   you go back to (`unarr_sonarr_backup_v...zip`). No such zip means that the
-   database did not change: skip to step 5.
-3. In `./unarr/sonarr`, delete `unarr-sonarr.db`, and `unarr-sonarr.db-wal`
-   and `unarr-sonarr.db-shm` if they are there. Put the `unarr-sonarr.db` of
-   the zip in their place, with the same owner.
-4. Do the same for Radarr, Lidarr and Prowlarr, in their folders.
-5. Start the image of that version, for example
-   `ghcr.io/unarr-hq/unarr:0.5.3`.
-
-**What you did in Unarr since the update is lost**: what you added, the
-history, changed settings. Your media files stay as they are.
+Pull the new image and start it. If the new version has to change the
+database, it saves a backup first: you need it for
+[going back to an older version](docs/configuration.md#going-back-to-an-older-version).
 
 ## Major features
 
