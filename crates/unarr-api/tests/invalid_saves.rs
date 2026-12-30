@@ -1205,6 +1205,11 @@ async fn a_field_of_another_type_stores_nothing() {
 #[tokio::test]
 async fn an_indexer_of_prowlarr_has_its_settings_by_type() {
     let state = state(Prowlarr);
+    // A Newznab indexer that is saved asks its site for the capabilities.
+    let mock = unarr_mock::Mock::start(unarr_mock::fixtures_dir(), 0)
+        .await
+        .unwrap();
+    state.prowlarr().set_upstream(Some(mock.url()));
     let before = get(&state, "indexer").await;
     let indexer = first(&before);
     let url = format!("indexer/{}?forceSave=true", indexer["id"]);
