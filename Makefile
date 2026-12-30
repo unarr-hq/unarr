@@ -4,7 +4,7 @@ NAME  ?= unarr
 IMAGE ?= ghcr.io/unarr-hq/unarr
 TAG   ?= dev
 
-.PHONY: help build run run-both test panic-test fmt lint check deny release-notes badges clean docker docker-full golden golden-radarr golden-lidarr golden-lidarr-acquisition golden-lidarr-add-missing golden-lidarr-import golden-lidarr-rename golden-lidarr-settings golden-lidarr-library golden-lidarr-manualimport golden-lidarr-retag golden-lidarr-trackfile golden-lidarr-clients golden-lidarr-pending golden-lidarr-prowlarr-sync golden-prowlarr golden-prowlarr-engine golden-prowlarr-natives golden-prowlarr-sync golden-prowlarr-writes golden-script sonarr radarr lidarr prowlarr ui ui-sonarr ui-radarr ui-lidarr ui-prowlarr prowlarr-definitions ui-present bazarr bazarr-radarr prowlarr-sync prowlarr-sync-radarr recyclarr recyclarr-radarr http-audit compare-unusual compare-unusual-data compare-unusual-new compare-unusual-baseline compare-unusual-issue anonymize scale-fixture compare-originals compare-prowlarr memory-peak route-percentiles test-scripts upstream-sonarr upstream-radarr upstream-prowlarr upstream-lidarr bump-sonarr bump-radarr bump-prowlarr bump-lidarr ui-smoke \
+.PHONY: help build run run-both test panic-test fmt lint check deny licenses release-notes badges clean docker docker-full golden golden-radarr golden-lidarr golden-lidarr-acquisition golden-lidarr-add-missing golden-lidarr-import golden-lidarr-rename golden-lidarr-settings golden-lidarr-library golden-lidarr-manualimport golden-lidarr-retag golden-lidarr-trackfile golden-lidarr-clients golden-lidarr-pending golden-lidarr-prowlarr-sync golden-prowlarr golden-prowlarr-engine golden-prowlarr-natives golden-prowlarr-sync golden-prowlarr-writes golden-script sonarr radarr lidarr prowlarr ui ui-sonarr ui-radarr ui-lidarr ui-prowlarr prowlarr-definitions ui-present bazarr bazarr-radarr prowlarr-sync prowlarr-sync-radarr recyclarr recyclarr-radarr http-audit compare-unusual compare-unusual-data compare-unusual-new compare-unusual-baseline compare-unusual-issue anonymize scale-fixture compare-originals compare-prowlarr memory-peak route-percentiles test-scripts upstream-sonarr upstream-radarr upstream-prowlarr upstream-lidarr bump-sonarr bump-radarr bump-prowlarr bump-lidarr ui-smoke \
 	upstream-plan-sonarr upstream-plan-radarr upstream-plan-prowlarr upstream-plan-lidarr upstream-announce-sonarr upstream-announce-radarr upstream-announce-prowlarr upstream-announce-lidarr \
 	upstream-assemble-sonarr upstream-assemble-radarr upstream-assemble-prowlarr upstream-assemble-lidarr upstream-pr-sonarr upstream-pr-radarr upstream-pr-prowlarr upstream-pr-lidarr \
 	upstream-apply-sonarr upstream-apply-radarr upstream-apply-prowlarr upstream-apply-lidarr upstream-prowlarr-definitions upstream-prowlarr-definitions-issue \
@@ -125,6 +125,10 @@ badges: ## Draw the README's badges again (docs/badges) from Cargo.toml and upst
 
 deny: ## Advisories, licences and sources of the dependencies (cargo install cargo-deny; deny.toml)
 	cargo deny check
+
+licenses: ## The licences of what the binary contains, as the image and the release carry them (.cache/THIRD-PARTY-LICENSES.txt)
+	@mkdir -p .cache
+	scripts/licenses.sh > .cache/THIRD-PARTY-LICENSES.txt
 
 release-notes: ## The CHANGELOG.md entry of a version, as its GitHub Release says it (VERSION=0.1.0)
 	@test -n "$(VERSION)" || { echo "usage: make release-notes VERSION=0.1.0"; exit 2; }

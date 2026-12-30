@@ -263,7 +263,9 @@ formatting, clippy and the tests, as CI does. See
 ## License
 
 [GPL-3.0-or-later](LICENSE). Unarr reuses code from the GPL-licensed
-Sonarr, Radarr, Lidarr and Prowlarr projects where it makes sense.
+Sonarr, Radarr, Lidarr and Prowlarr projects where it makes sense. The
+licenses of the libraries it uses are attached to each release, and in the
+image under `/usr/share/licenses/unarr`.
 
 Unarr is not affiliated with Sonarr, Radarr, Lidarr, Prowlarr or the
 Servarr team. The embedded web UIs are their builds and carry their names

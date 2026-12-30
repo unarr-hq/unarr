@@ -11,6 +11,11 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+**Added**
+
+- The licenses of the libraries Unarr uses, in the image and in each release.
+- `SECURITY.md`: how to report a security problem in private.
+
 **Fixed**
 
 - Sonarr, Radarr, Lidarr and Prowlarr: a backup made by a newer version of

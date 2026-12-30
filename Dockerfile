@@ -21,7 +21,8 @@ RUN apk add --no-cache musl-dev make
 WORKDIR /src
 COPY . .
 RUN cargo build --release --locked --bin unarrd \
- && mkdir -p /out/config && cp target/release/unarrd /out/
+ && mkdir -p /out/config && cp target/release/unarrd LICENSE /out/ \
+ && scripts/licenses.sh > /out/THIRD-PARTY-LICENSES.txt
 
 # Debian, not Alpine: cargo-zigbuild has no wheel for musl hosts. The
 # binary is the same static musl build all the same.
@@ -35,7 +36,8 @@ ENV PATH=/zig/bin:$PATH
 WORKDIR /src
 COPY . .
 RUN cargo zigbuild --release --locked --bin unarrd --target armv7-unknown-linux-musleabihf \
- && mkdir -p /out/config && cp target/armv7-unknown-linux-musleabihf/release/unarrd /out/
+ && mkdir -p /out/config && cp target/armv7-unknown-linux-musleabihf/release/unarrd LICENSE /out/ \
+ && scripts/licenses.sh > /out/THIRD-PARTY-LICENSES.txt
 
 # The stage of the target's architecture; BuildKit builds no other.
 FROM build-native AS build-amd64
@@ -55,6 +57,7 @@ LABEL org.opencontainers.image.title="Unarr" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 COPY --from=build /out/unarrd /usr/local/bin/unarrd
+COPY --from=build /out/LICENSE /out/THIRD-PARTY-LICENSES.txt /usr/share/licenses/unarr/
 # The daemon runs as the nonroot user (65532) and creates /config/<personality>
 # at start, so the volume's mount point must belong to it. A host directory
 # mounted over it keeps the host's owner: run with --user to match.
@@ -98,6 +101,7 @@ LABEL org.opencontainers.image.title="Unarr" \
 # From `slim`, not `build`: CI puts the image it has just published in the
 # place of that stage, and the binary is the same bytes, not a second build.
 COPY --from=slim /usr/local/bin/unarrd /usr/local/bin/unarrd
+COPY --from=slim /usr/share/licenses/unarr /usr/share/licenses/unarr
 COPY --from=slim --chown=65532:65532 /config /config
 USER 65532
 WORKDIR /home/nonroot
