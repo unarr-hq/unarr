@@ -11,6 +11,13 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+**New**
+
+- Sonarr, Radarr, Lidarr and Prowlarr: before a new version changes the
+  database, it saves a backup, listed in System > Backup. Without the backup it
+  changes nothing and the application does not start. The README says how to go
+  back to the previous version.
+
 **Fixed**
 
 - Sonarr, Radarr, Lidarr and Prowlarr: a backup made by a newer version of

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
+use rusqlite::Connection;
 
 use crate::commands::BackupType;
 use crate::db::Db;
@@ -158,59 +159,136 @@ pub async fn create(
     kind: BackupType,
     now: DateTime<Utc>,
 ) -> anyhow::Result<PathBuf> {
-    let (folder, retention) = db
-        .call(|conn| {
-            Ok((
-                crate::store::config::config(conn, "BackupFolder")?,
-                crate::store::config::config(conn, "BackupRetention")?,
-            ))
-        })
-        .await?;
-    let retention_days = retention.and_then(|v| v.parse::<i64>().ok()).unwrap_or(28);
-    let folder = backup_root(ctx, folder.as_deref()).join(kind.as_str());
+    let settings = db.call(|conn| settings(conn)).await?;
+    let temp = scratch_dir(ctx)?;
+    let copy = temp.join(ctx.personality.db_file());
+    let target = copy.clone();
+    let written = db
+        .call(move |conn| snapshot(conn, &target))
+        .await
+        .and_then(|()| write(ctx, kind, now, &settings, &copy));
+    let _ = std::fs::remove_dir_all(&temp);
+    written
+}
+
+/// The backup the originals make before they install an update, here before
+/// the first migration of a database an older version wrote: on the
+/// connection about to migrate it, so that a write-ahead log left by a hard
+/// stop is in it. It carries the version that wrote the database, the one to
+/// go back to. As there, no backup means no update.
+pub fn before_migration(conn: &Connection, ctx: &BackupContext, now: DateTime<Utc>) -> anyhow::Result<()> {
+    let settings = settings(conn)?;
+    let folder = backup_root(ctx, settings.folder.as_deref()).join(BackupType::Update.as_str());
+    // Nothing else runs yet: what a start cut short left goes.
+    remove_leftovers(&ctx.app_data, SCRATCH_PREFIX);
+    remove_leftovers(&folder, &format!(".{}", name_prefix(ctx.personality)));
+    let made = (|| {
+        let ctx = BackupContext {
+            version: crate::store::update_history::last_installed(conn)?
+                .unwrap_or_else(|| ctx.version.clone()),
+            ..ctx.clone()
+        };
+        let temp = scratch_dir(&ctx)?;
+        let copy = temp.join(ctx.personality.db_file());
+        let written =
+            snapshot(conn, &copy).and_then(|()| write(&ctx, BackupType::Update, now, &settings, &copy));
+        let _ = std::fs::remove_dir_all(&temp);
+        written
+    })()
+    .with_context(|| {
+        format!(
+            "this version has to update the database, and the backup to make first failed, so nothing was \
+             changed. Make room on the disk, or let Unarr write in {}, and start it again; or start the \
+             previous version",
+            folder.display()
+        )
+    })?;
+    tracing::info!(backup = %made.display(), "backed up the database before updating it");
+    Ok(())
+}
+
+fn remove_leftovers(dir: &Path, prefix: &str) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(prefix) {
+            let path = entry.path();
+            let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
+        }
+    }
+}
+
+struct BackupSettings {
+    folder: Option<String>,
+    retention_days: i64,
+}
+
+fn settings(conn: &Connection) -> anyhow::Result<BackupSettings> {
+    let retention = crate::store::config::config(conn, "BackupRetention")?;
+    Ok(BackupSettings {
+        folder: crate::store::config::config(conn, "BackupFolder")?,
+        retention_days: retention.and_then(|v| v.parse().ok()).unwrap_or(28),
+    })
+}
+
+/// A consistent copy of the live database, whatever is being written.
+fn snapshot(conn: &Connection, target: &Path) -> anyhow::Result<()> {
+    conn.execute("VACUUM INTO ?1", [target.to_string_lossy()])?;
+    forget_session_key(target)
+}
+
+fn name_prefix(personality: Personality) -> String {
+    format!("unarr_{}_backup_", personality.app_name().to_ascii_lowercase())
+}
+
+/// Zip the copy of the database, and clean up after it.
+fn write(
+    ctx: &BackupContext,
+    kind: BackupType,
+    now: DateTime<Utc>,
+    settings: &BackupSettings,
+    copy: &Path,
+) -> anyhow::Result<PathBuf> {
+    let root = backup_root(ctx, settings.folder.as_deref());
+    let folder = root.join(kind.as_str());
     std::fs::create_dir_all(&folder).with_context(|| format!("creating {}", folder.display()))?;
 
     let local = now.with_timezone(&chrono::Local);
     let name = format!(
-        "unarr_{}_backup_v{}_{}.zip",
-        ctx.personality.app_name().to_ascii_lowercase(),
+        "{}v{}_{}.zip",
+        name_prefix(ctx.personality),
         ctx.version,
         local.format("%Y.%m.%d_%H.%M.%S")
     );
     let target = folder.join(&name);
     let db_file = ctx.personality.db_file();
-
-    // A consistent copy of the live database, whatever is being written.
-    let temp = scratch_dir(ctx)?;
-    let snapshot = temp.join(db_file);
-    let snapshot_arg = snapshot.to_string_lossy().into_owned();
-    let vacuumed = db
-        .call(move |conn| {
-            conn.execute("VACUUM INTO ?1", [&snapshot_arg])?;
-            Ok(())
-        })
-        .await;
     let info = format!("v{}\n{}\n", ctx.version, local.format("%Y-%m-%d %H:%M:%S"));
     let config = ctx.app_data.join("config.xml");
-    let written = vacuumed.and_then(|()| {
-        let partial = folder.join(format!(".{name}.partial"));
-        forget_session_key(&snapshot)
-            .and_then(|()| create_file(ctx, &partial))
-            .and_then(|file| write_zip(file, &snapshot, db_file, &config, &info))
-            .and_then(|()| Ok(std::fs::rename(&partial, &target)?))
-            .inspect_err(|_| {
-                let _ = std::fs::remove_file(&partial);
-            })
-    });
-    let _ = std::fs::remove_dir_all(&temp);
-    written.with_context(|| format!("writing {}", target.display()))?;
+    let partial = folder.join(format!(".{name}.partial"));
+    let same = create_file(ctx, &partial)
+        .and_then(|file| write_zip(file, copy, db_file, &config, &info))
+        .and_then(|()| {
+            // A start that fails after its backup is tried again, with the
+            // same database: the backup it has made is enough.
+            let same = (kind == BackupType::Update)
+                .then(|| same_database(ctx, &root, &partial))
+                .flatten();
+            if same.is_none() {
+                std::fs::rename(&partial, &target)?;
+            }
+            Ok(same)
+        })
+        .with_context(|| format!("writing {}", target.display()));
+    // Gone already when it became the backup.
+    let _ = std::fs::remove_file(&partial);
+    if let Some(same) = same? {
+        return Ok(same);
+    }
 
     // `CleanupOldBackups`, which leaves the ones made by hand.
     let cutoff = now
-        .checked_sub_signed(chrono::Duration::days(retention_days))
+        .checked_sub_signed(chrono::Duration::days(settings.retention_days))
         .filter(|_| kind != BackupType::Manual);
     if let Some(cutoff) = cutoff {
-        for old in list(ctx, folder.parent().unwrap_or(&folder)) {
+        for old in list(ctx, &root) {
             if old.kind == kind && old.time < cutoff && old.path != target {
                 match std::fs::remove_file(&old.path) {
                     Ok(()) => tracing::debug!(path = %old.path.display(), "removed an old backup"),
@@ -222,6 +300,21 @@ pub async fn create(
         }
     }
     Ok(target)
+}
+
+/// The backup made before an update that holds the same database as `zip`,
+/// by the size and the checksum the archives keep.
+fn same_database(ctx: &BackupContext, root: &Path, zip: &Path) -> Option<PathBuf> {
+    let database = |path: &Path| {
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+        let entry = archive.by_name(ctx.personality.db_file()).ok()?;
+        Some((entry.size(), entry.crc32()))
+    };
+    let new = database(zip)?;
+    list(ctx, root)
+        .into_iter()
+        .find(|b| b.kind == BackupType::Update && database(&b.path) == Some(new))
+        .map(|b| b.path)
 }
 
 /// Who may open what is made of the settings and the database (a backup, the
@@ -274,7 +367,7 @@ fn create_dir(ctx: &BackupContext, path: &Path) -> anyhow::Result<()> {
 /// Take the key of the session cookies out of a copy of the database: it
 /// stays with the installation, as the originals' does.
 fn forget_session_key(db: &Path) -> anyhow::Result<()> {
-    let conn = rusqlite::Connection::open(db)?;
+    let conn = Connection::open(db)?;
     // The bytes too, not the row alone.
     conn.pragma_update(None, "secure_delete", "ON")?;
     crate::store::config::delete_meta(&conn, crate::store::config::SESSION_SECRET)?;
@@ -282,12 +375,14 @@ fn forget_session_key(db: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+const SCRATCH_PREFIX: &str = ".backup-tmp-";
+
 fn scratch_dir(ctx: &BackupContext) -> anyhow::Result<PathBuf> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = ctx
         .app_data
-        .join(format!(".backup-tmp-{}-{n}", std::process::id()));
+        .join(format!("{SCRATCH_PREFIX}{}-{n}", std::process::id()));
     create_dir(ctx, &dir)?;
     Ok(dir)
 }
@@ -387,7 +482,7 @@ fn check_database(personality: Personality, path: &Path, source: RestoreSource) 
         RestoreSource::Unarr => "meta",
         RestoreSource::Original => "VersionInfo",
     };
-    let conn = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let found: i64 = conn
         .query_row(
             "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -655,6 +750,119 @@ mod tests {
         assert!(stage_restore(&ctx, &path).is_err());
         assert!(!dir.join(RESTORE_DIR).exists());
         assert!(!dir.join("evil.db").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An installation of the version that wrote Sonarr's schema 11, with
+    /// a session's key; the connection leaves its write-ahead log behind, as
+    /// a hard stop does.
+    fn behind(dir: &Path) -> (PathBuf, Connection) {
+        let path = dir.join("unarr-sonarr.db");
+        let conn = Connection::open(&path).unwrap();
+        crate::db::released::load(&conn, "sonarr-11");
+        conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+        conn.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+        crate::store::config::set_meta(&conn, crate::store::config::SESSION_SECRET, "key").unwrap();
+        crate::store::config::set_meta(&conn, "probe", "in the log").unwrap();
+        (path, conn)
+    }
+
+    fn open(path: &Path, ctx: &BackupContext) -> anyhow::Result<Db> {
+        Db::open_with(path, ctx.personality, |conn| {
+            before_migration(conn, ctx, Utc::now())
+        })
+    }
+
+    fn level(conn: &Connection) -> i64 {
+        conn.pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_database_behind_is_backed_up_before_it_is_migrated() {
+        let dir = temp("behind");
+        let (path, writer) = behind(&dir);
+        let ctx = ctx(&dir);
+        // What a start killed while it made the backup left.
+        let update = dir.join("Backups/update");
+        std::fs::create_dir_all(&update).unwrap();
+        std::fs::create_dir_all(dir.join(".backup-tmp-1-0")).unwrap();
+        std::fs::write(update.join(".unarr_sonarr_backup_v0.1.0_x.zip.partial"), "x").unwrap();
+
+        let db = open(&path, &ctx).unwrap();
+        let now = db.call_blocking(|conn| Ok(level(conn))).unwrap();
+        assert_eq!(now, crate::db::schema_version(ctx.personality));
+        assert_eq!(std::fs::read_dir(&update).unwrap().count(), 1);
+        assert!(!dir.join(".backup-tmp-1-0").exists());
+
+        let made = list(&ctx, &dir.join("Backups"));
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].kind, BackupType::Update);
+        // The version that wrote the database, not this one.
+        assert!(
+            made[0].name.starts_with("unarr_sonarr_backup_v0.1.0_"),
+            "{}",
+            made[0].name
+        );
+        let copy = dir.join("copy.db");
+        std::fs::write(&copy, &unzipped(&made[0].path)["unarr-sonarr.db"]).unwrap();
+        let copy = Connection::open(&copy).unwrap();
+        assert_eq!(level(&copy), 11);
+        let meta = |key| crate::store::config::meta(&copy, key).unwrap();
+        assert_eq!(meta("probe").as_deref(), Some("in the log"));
+        assert_eq!(meta(crate::store::config::SESSION_SECRET), None);
+        assert_eq!(stage_restore(&ctx, &made[0].path).unwrap(), RestoreSource::Unarr);
+
+        // Current by now: no other.
+        db.close();
+        drop(writer);
+        open(&path, &ctx).unwrap().close();
+        assert_eq!(list(&ctx, &dir.join("Backups")).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_database_is_not_backed_up() {
+        let dir = temp("new");
+        let ctx = ctx(&dir);
+        open(&dir.join("unarr-sonarr.db"), &ctx).unwrap().close();
+        assert!(!dir.join("Backups").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Starts that fail after the backup make no more of them, until the
+    /// database is another one.
+    #[test]
+    fn the_same_database_is_backed_up_once() {
+        let dir = temp("once");
+        let (_, conn) = behind(&dir);
+        let ctx = ctx(&dir);
+        let backups = |hours| {
+            before_migration(&conn, &ctx, Utc::now() + chrono::Duration::hours(hours)).unwrap();
+            list(&ctx, &dir.join("Backups")).len()
+        };
+        assert_eq!([backups(0), backups(1)], [1, 1]);
+        crate::store::config::set_meta(&conn, "probe", "changed").unwrap();
+        assert_eq!(backups(2), 2);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_its_backup_a_database_is_not_migrated() {
+        let dir = temp("no-backup");
+        let (path, conn) = behind(&dir);
+        // A file where the folder goes: nobody can write there.
+        std::fs::write(dir.join("Backups"), "").unwrap();
+        let error = format!("{:#}", open(&path, &ctx(&dir)).unwrap_err());
+        assert!(error.contains("nothing was changed"), "{error}");
+        assert!(error.contains("Backups"), "{error}");
+        assert_eq!(level(&conn), 11);
+        assert_eq!(
+            crate::store::config::meta(&conn, "probe").unwrap().as_deref(),
+            Some("in the log")
+        );
+        drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

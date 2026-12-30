@@ -139,13 +139,24 @@ impl Db {
     /// Open (creating if needed) the database of `personality` at `path`,
     /// enable WAL and foreign keys, and bring the schema up to date.
     pub fn open(path: &Path, personality: Personality) -> anyhow::Result<Db> {
+        Self::open_with(path, personality, |_| Ok(()))
+    }
+
+    /// `open`, with what to do first when the database holds data and its
+    /// schema is behind this build (`backup::before_migration`). If that
+    /// fails, nothing is migrated.
+    pub fn open_with(
+        path: &Path,
+        personality: Personality,
+        before_migration: impl FnOnce(&Connection) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Db> {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         // As long as the housekeeping's `VACUUM` may last (`vacuum_aside`):
         // a write that comes meanwhile waits for it instead of failing.
         conn.busy_timeout(VACUUM_WAIT)?;
-        let mut db = Self::start(conn, personality)?;
+        let mut db = Self::start(conn, personality, before_migration)?;
         db.path = Some(std::sync::Arc::new(path.to_path_buf()));
         Ok(db)
     }
@@ -180,10 +191,14 @@ impl Db {
 
     /// A private in-memory database with the schema of `personality`.
     pub fn open_in_memory_for(personality: Personality) -> anyhow::Result<Db> {
-        Self::start(Connection::open_in_memory()?, personality)
+        Self::start(Connection::open_in_memory()?, personality, |_| Ok(()))
     }
 
-    fn start(mut conn: Connection, personality: Personality) -> anyhow::Result<Db> {
+    fn start(
+        mut conn: Connection,
+        personality: Personality,
+        before_migration: impl FnOnce(&Connection) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Db> {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         // The lock is taken at `BEGIN`, where the busy timeout waits for
         // it. A deferred transaction that read before another connection's
@@ -191,6 +206,10 @@ impl Db {
         // waiting. The thread is the only writer otherwise: nothing is lost.
         conn.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
         refuse_another_personality(&conn, personality)?;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if (1..schema_version(personality)).contains(&version) {
+            before_migration(&conn)?;
+        }
         migrate(&mut conn, personality)?;
         let watchers = Watchers::default();
         let hooked = watchers.install(&mut conn);
@@ -486,16 +505,23 @@ pub fn migrate(conn: &mut Connection, personality: Personality) -> anyhow::Resul
         "database schema version {current} is newer than this build ({})",
         migrations.len()
     );
-    for (i, sql) in migrations.iter().enumerate().skip(current) {
-        let version = i + 1;
-        tracing::info!(version, "applying schema migration");
-        let tx = conn.transaction()?;
-        tx.execute_batch(sql)?;
-        tx.pragma_update(None, "user_version", version as i64)?;
-        tx.commit()?;
+    if current == migrations.len() {
+        return Ok(());
     }
+    // All or none: after one that fails, the version that wrote the
+    // database still opens it.
+    let tx = conn.transaction()?;
+    for (i, sql) in migrations.iter().enumerate().skip(current) {
+        tracing::info!(version = i + 1, "applying schema migration");
+        tx.execute_batch(sql)?;
+    }
+    tx.pragma_update(None, "user_version", migrations.len() as i64)?;
+    tx.commit()?;
     Ok(())
 }
+
+#[cfg(test)]
+pub(crate) mod released;
 
 #[cfg(test)]
 mod tests {
