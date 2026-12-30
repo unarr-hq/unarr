@@ -554,7 +554,7 @@ fn compare_protocol(catalog: &Catalog, _now: DateTime<Utc>, x: &Decision, y: &De
         let series = d.remote.series.as_ref().unwrap();
         catalog
             .delay_profile_for(&series.tags)
-            .is_some_and(|p| p.preferred_protocol == d.remote.release.protocol)
+            .is_some_and(|p| p.preferred_protocol == d.remote.release.protocol.as_str())
     };
     preferred(x).cmp(&preferred(y))
 }
@@ -980,7 +980,7 @@ mod tests {
             id: 1,
             enable_usenet: true,
             enable_torrent: true,
-            preferred_protocol: preferred,
+            preferred_protocol: preferred.as_str().into(),
             usenet_delay: 0,
             torrent_delay: 0,
             order: i64::from(i32::MAX),

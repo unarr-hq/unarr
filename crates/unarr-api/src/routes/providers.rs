@@ -134,12 +134,13 @@ provider_routes!(metadata_list, metadata, metadata_schema, ProviderKind::Metadat
 
 // --- settings lists
 
-fn delay_profile_resource(d: &unarr_core::model::DelayProfile) -> Value {
+pub(crate) fn delay_profile_resource(d: &unarr_core::model::DelayProfile) -> Value {
+    let protocol = &d.preferred_protocol;
     json!({
         "id": d.id,
         "enableUsenet": d.enable_usenet,
         "enableTorrent": d.enable_torrent,
-        "preferredProtocol": d.preferred_protocol.as_str(),
+        "preferredProtocol": protocol.parse::<i64>().map_or_else(|_| json!(protocol), |n| json!(n)),
         "usenetDelay": d.usenet_delay,
         "torrentDelay": d.torrent_delay,
         "bypassIfHighestQuality": d.bypass_if_highest_quality,

@@ -482,7 +482,7 @@ fn credit_resource(c: &Credit, proxied: Option<&str>) -> Value {
 
 /// The metadata row a request names, by `movieMetadataId` or through its
 /// movie; `None` when it names neither.
-async fn metadata_of(state: &AppState, p: &Params) -> anyhow::Result<Option<i64>> {
+async fn metadata_of(state: &AppState, p: &Params) -> ApiResult<Option<i64>> {
     if let Some(id) = p.i64("movieMetadataId") {
         return Ok(Some(id));
     }
@@ -490,8 +490,9 @@ async fn metadata_of(state: &AppState, p: &Params) -> anyhow::Result<Option<i64>
         return Ok(None);
     };
     let movie = state.db().call(move |c| movies::get_movie(c, movie_id)).await?;
-    // A movie that is not there has no credits and no titles.
-    Ok(Some(movie.map(|m| m.metadata.id).unwrap_or(0)))
+    movie.map(|m| Some(m.metadata.id)).ok_or_else(|| {
+        crate::error::ApiError::ModelNotFound(format!("Movie with ID {movie_id} does not exist"))
+    })
 }
 
 pub async fn credits(State(state): State<AppState>, uri: Uri) -> ApiResult<Json<Vec<Value>>> {

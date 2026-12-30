@@ -542,8 +542,8 @@ fn path_rule(property: &str, code: &str, message: String, path: &str) -> Validat
 
 /// The path rules of `ArtistController` and `AlbumController`, the first
 /// that fails: a valid path, not a root folder, not another artist's (which
-/// `own` leaves out when it has no id to give), not above another artist's,
-/// not the recycling bin, not a system folder.
+/// `own` leaves out when it has no id to give), not above an artist's, its
+/// own included, not the recycling bin, not a system folder.
 fn artist_path_failure(
     conn: &rusqlite::Connection,
     property: &str,
@@ -570,7 +570,7 @@ fn artist_path_failure(
     }
     if paths
         .iter()
-        .any(|(id, p)| Some(*id) != own && unarr_core::mediafiles::is_parent_path(path, p))
+        .any(|(_, p)| unarr_core::mediafiles::is_parent_path(path, p))
     {
         return Ok(Some(refused(
             "ArtistAncestorValidator",
@@ -1897,6 +1897,30 @@ mod tests {
             assert!(code("/music/A").is_some());
             assert_eq!(code("/music/B/.."), code("/music"));
             assert!(code("/music").is_some());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// `ArtistAncestorValidator` leaves no artist out, the edited one included.
+    #[test]
+    fn an_artist_does_not_move_into_a_folder_above_its_own() {
+        let db = unarr_core::Db::open_in_memory_for(unarr_core::Personality::Lidarr).unwrap();
+        db.call_blocking(|conn| {
+            conn.execute_batch(
+                "INSERT INTO root_folders (path) VALUES ('/music');
+                 INSERT INTO artist_metadata (id, foreign_artist_id, name) VALUES (1, 'a', 'A');
+                 INSERT INTO artists (id, artist_metadata_id, clean_name, path) VALUES (1, 1, 'a', '/music/Rock/A');",
+            )?;
+            let code = |path: &str| {
+                artist_path_failure(conn, "Path", path, Some(1))
+                    .unwrap()
+                    .map(|f| f.error_code)
+            };
+            let ancestor = Some(Some("ArtistAncestorValidator".to_string()));
+            assert_eq!(code("/music/Rock"), ancestor);
+            assert_eq!(code("/music/Rock/A"), None);
+            assert_eq!(code("/music/Rock/A/B"), None);
             Ok(())
         })
         .unwrap();

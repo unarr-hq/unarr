@@ -31,7 +31,7 @@ fn catalog() -> MovieCatalog {
         id: 1,
         enable_usenet: true,
         enable_torrent: true,
-        preferred_protocol: Protocol::Usenet,
+        preferred_protocol: "usenet".into(),
         usenet_delay: 0,
         torrent_delay: 0,
         order: i64::from(i32::MAX),
@@ -1164,8 +1164,8 @@ fn compare_is_a_total_order_within_a_movie() {
         match round % 4 {
             0 => catalog.base.delay_profiles.clear(),
             1 => {}
-            2 => catalog.base.delay_profiles[0].preferred_protocol = Protocol::Torrent,
-            _ => catalog.base.delay_profiles[0].preferred_protocol = Protocol::Unknown,
+            2 => catalog.base.delay_profiles[0].preferred_protocol = "torrent".into(),
+            _ => catalog.base.delay_profiles[0].preferred_protocol = "unknown".into(),
         }
         catalog.prefer_indexer_flags = rng.below(2) == 0;
         let n = 5 + rng.below(20) as usize;

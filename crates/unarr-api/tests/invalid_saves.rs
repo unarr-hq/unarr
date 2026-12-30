@@ -505,6 +505,39 @@ async fn the_largest_log_size_is_saved() {
     }
 }
 
+/// `DownloadProtocol` is read and written as a number when it has no name
+/// for it; Lidarr's protocols are texts.
+#[tokio::test]
+async fn a_protocol_of_no_name_is_kept_as_sent() {
+    for personality in [Sonarr, Radarr] {
+        let state = state(personality);
+        let mut profile = first(&get(&state, "delayprofile").await);
+        let url = format!("delayprofile/{}", profile["id"]);
+        for (sent, kept) in [(json!(99), json!(99)), (json!(2), json!("torrent"))] {
+            profile["preferredProtocol"] = sent;
+            let (status, answer) = send(&state, "PUT", &url, &profile).await;
+            assert_eq!(status, 202, "{} {answer}", personality.app_name());
+            assert_eq!(answer["preferredProtocol"], kept);
+            assert_eq!(get(&state, &url).await["preferredProtocol"], kept);
+        }
+    }
+}
+
+#[tokio::test]
+async fn what_belongs_to_a_movie_that_is_not_there_is_not_found() {
+    let state = state(Radarr);
+    for path in ["credit", "alttitle"] {
+        let (status, answer) = send(&state, "GET", &format!("{path}?movieId=9999"), &Value::Null).await;
+        assert_eq!(status, 404, "{path}: {answer}");
+        assert_eq!(answer["message"], "Movie with ID 9999 does not exist");
+        // By the metadata's id nothing is looked up.
+        let none = get(&state, &format!("{path}?movieMetadataId=9999")).await;
+        assert_eq!(none, json!([]), "{path}");
+        let movie = first(&get(&state, "movie").await);
+        get(&state, &format!("{path}?movieId={}", movie["id"])).await;
+    }
+}
+
 #[tokio::test]
 async fn a_repeated_tag_is_kept_once_and_an_unknown_one_too() {
     for personality in ALL {

@@ -151,7 +151,8 @@ pub enum ManualImportError {
 }
 
 fn file_size(path: &str) -> i64 {
-    crate::mediafiles::transfer::file_size(path).unwrap_or(0)
+    use crate::mediafiles::{resolve_dots, transfer};
+    transfer::file_size(&resolve_dots(path)).unwrap_or(0)
 }
 
 fn blank(s: Option<&str>) -> bool {
@@ -288,11 +289,18 @@ pub fn get_media_files_for_movie(
         .iter()
         .map(|f| map_file(env, f, &movie, &folder_name))
         .collect();
-    if !Path::new(&*crate::mediafiles::resolve_dots(&movie.path)).is_dir() {
+    // `x/../Movie` is there without `x`, as .NET resolves it; the files are
+    // named below the path as it is stored.
+    let folder = crate::mediafiles::resolve_dots(&movie.path);
+    if !Path::new(&*folder).is_dir() {
         let path = &movie.path;
         return Err(anyhow::anyhow!("Could not find a part of the path '{path}'.").into());
     }
-    let mut on_disk = video_files(&movie.path, true).map_err(anyhow::Error::from)?;
+    let mut on_disk: Vec<String> = video_files(&folder, true)
+        .map_err(anyhow::Error::from)?
+        .iter()
+        .map(|f| join(&movie.path, relative_path(&folder, f)))
+        .collect();
     on_disk.sort();
     let media = filter_paths(&movie.path, &on_disk, true);
     for file in decide::filter_existing(&media, &files, &movie) {
@@ -1292,6 +1300,21 @@ mod tests {
         assert_eq!(stray.name.as_deref(), Some("stray"));
         assert_eq!(stray.relative_path, "stray.mkv");
         assert_eq!(stray.size, 6);
+        // The same with a step up in the movie's path, over no folder.
+        let path = format!("{}/x/../The Movie (2018)", lib.root.join("movies").display());
+        let stored = path.clone();
+        lib.db
+            .call_blocking(move |conn| {
+                Ok(conn.execute("UPDATE movies SET path = ?1 WHERE id = ?2", (stored, movie_id))?)
+            })
+            .unwrap();
+        let shown: Vec<_> = get_media_files_for_movie(&lib.db, &lib.env, 1)
+            .unwrap()
+            .into_iter()
+            .map(|i| (i.path, i.size))
+            .collect();
+        let expected = [&held.relative_path, &stray.relative_path].map(|f| format!("{path}/{f}"));
+        assert_eq!(shown, expected.into_iter().zip([7, 6]).collect::<Vec<_>>());
         assert_eq!(stray.quality, Some(QualityModel::default()));
         assert_eq!(stray.languages, Some(vec![lang::UNKNOWN]));
         assert_eq!(stray.release_group.as_deref(), Some(""));

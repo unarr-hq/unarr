@@ -820,7 +820,7 @@ pub fn delay(ctx: &Context<'_>, s: &Subject<'_>) -> Option<Rejection> {
         Protocol::Torrent => delay_profile.torrent_delay,
         Protocol::Unknown => 0,
     };
-    let preferred = protocol == delay_profile.preferred_protocol;
+    let preferred = protocol.as_str() == delay_profile.preferred_protocol;
     if delay == 0 {
         return None;
     }
