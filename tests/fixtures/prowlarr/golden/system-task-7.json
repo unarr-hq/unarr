@@ -2,14 +2,14 @@
   "body": {
     "id": 7,
     "interval": 360,
-    "lastDuration": "27.17:48:49.1660689",
-    "lastExecution": "2026-12-29T11:02:04Z",
+    "lastDuration": "29.01:30:24.1660689",
+    "lastExecution": "2026-12-30T18:43:39Z",
     "lastStartTime": "2026-12-01T17:13:14Z",
     "name": "Application Indexer Sync",
-    "nextExecution": "2026-12-29T17:02:04Z",
+    "nextExecution": "2026-12-31T00:43:39Z",
     "taskName": "ApplicationIndexerSync"
   },
-  "recordedAt": "2026-12-29T11:02:06Z",
+  "recordedAt": "2026-12-30T18:43:42Z",
   "request": {
     "method": "GET",
     "path": "/api/v1/system/task/7"

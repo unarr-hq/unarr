@@ -1,6 +1,6 @@
 {
   "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<error code=\"200\" description=\"Missing parameter (t)\" />",
-  "recordedAt": "2026-12-29T11:02:17Z",
+  "recordedAt": "2026-12-30T18:43:55Z",
   "request": {
     "method": "GET",
     "path": "/1/api?apikey=0123456789abcdef0123456789abcdef"
