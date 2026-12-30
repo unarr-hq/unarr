@@ -35,6 +35,27 @@ not before 7 January 2027.
        git tag -a v0.1.0 -m "Unarr 0.1.0"
        git push origin main v0.1.0
 
+## When the schema changes
+
+A new version migrates the database at its start, after a backup. A change of
+the schema is a new file in `crates/unarr-core/migrations/`, at the end of the
+personality's list in `db.rs`; a released one is never edited. The tests in
+`crates/unarr-core/src/db/released.rs` fail until the same branch adds:
+
+- the new migration's checksum, at the end of its line in `LEVELS` (the
+  failed test prints it);
+- a database of the new level, `tests/fixtures/databases/<app>-<level>.sql`,
+  from what the new build writes when it imports the original's fixture:
+
+      cargo run --bin unarrd -- --data .cache/schema --personalities sonarr \
+          --import-from tests/fixtures/sonarr --bind 127.0.0.1   # then stop it
+      scripts/schema-fixture.py .cache/schema/sonarr/unarr-sonarr.db \
+          > tests/fixtures/databases/sonarr-13.sql
+
+Until it is released, a migration may still change: its checksum and its
+database are then made again. The databases there now were written by the
+released binaries: 0.5.0 for `sonarr-12`, 0.1.0 for the others.
+
 ## What CI does with a tag
 
 The workflow is `.github/workflows/ci.yml`, the same as for `main`:
@@ -78,7 +99,7 @@ The workflow is `.github/workflows/ci.yml`, the same as for `main`:
 |---|---|---|
 | `latest` | the newest release | the one to use |
 | `main` | every push to `main` | whoever wants every change before it is released |
-| `0.1.0` | that release, never moved | pinning one version; the way back after a bad upgrade |
+| `0.1.0` | that release, never moved | pinning one version; the way back after a bad upgrade, with the database of the backup made before it when the schema changed ([how](configuration.md#going-back-to-an-older-version)) |
 | `0.1` | the newest patch of 0.1 | fixes only |
 | `latest-full`, `main-full`, `0.1.0-full`, `0.1-full` | the same, for the full image | whoever wants the tools below in the image |
 

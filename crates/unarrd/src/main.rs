@@ -305,7 +305,7 @@ fn already_imported(personality: Personality, own_dir: &Path) -> anyhow::Result<
     if !path.is_file() {
         return Ok(false);
     }
-    let db = Db::open(&path, personality)?;
+    let db = open_own(personality, own_dir)?;
     Ok(db
         .call_blocking(|conn| unarr_core::store::config::meta(conn, "source.app"))?
         .is_some())
@@ -737,6 +737,19 @@ fn put_back(personality: Personality, own_dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Open the personality's database, backed up first when this version
+/// migrates it.
+fn open_own(personality: Personality, own_dir: &Path) -> anyhow::Result<Db> {
+    let ctx = unarr_core::backup::BackupContext {
+        personality,
+        app_data: own_dir.to_path_buf(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+    };
+    Db::open_with(&own_dir.join(personality.db_file()), personality, |conn| {
+        unarr_core::backup::before_migration(conn, &ctx, chrono::Utc::now())
+    })
+}
+
 /// Open the personality's database and settings, importing the original's
 /// from `legacy` when nothing was imported yet.
 fn open_database(
@@ -744,7 +757,15 @@ fn open_database(
     own_dir: &Path,
     legacy: Option<&Path>,
 ) -> anyhow::Result<(Db, HostConfig)> {
-    let db = Db::open(&own_dir.join(personality.db_file()), personality)?;
+    with_settings(personality, own_dir, legacy, open_own(personality, own_dir)?)
+}
+
+fn with_settings(
+    personality: Personality,
+    own_dir: &Path,
+    legacy: Option<&Path>,
+    db: Db,
+) -> anyhow::Result<(Db, HostConfig)> {
     match prepare_database(personality, own_dir, legacy, &db) {
         Ok(host) => Ok((db, host)),
         Err(e) => {
@@ -890,7 +911,10 @@ fn open_restoring(
     // when the backup is Unarr's own.
     let original = staged.join(personality.legacy_db_file()).is_file();
     let source = if original { Some(staged.as_path()) } else { legacy };
-    match open_database(personality, own_dir, source) {
+    // Not backed up before a migration: it comes from a backup.
+    let opened = Db::open(&own_dir.join(personality.db_file()), personality)
+        .and_then(|db| with_settings(personality, own_dir, source, db));
+    match opened {
         Ok(opened) => {
             // On disk before the backup it came from goes.
             opened.0.call_blocking(|conn| {
@@ -2202,6 +2226,30 @@ mod tests {
             kept.close();
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// A database of an older version is backed up before this one migrates
+    /// it; one that comes from a backup is not.
+    #[test]
+    fn an_older_database_is_backed_up_unless_restored() {
+        let p = Personality::Sonarr;
+        let older = |dir: &Path| {
+            let conn = rusqlite::Connection::open(dir.join(p.db_file())).unwrap();
+            conn.execute_batch(include_str!("../../../tests/fixtures/databases/sonarr-11.sql"))
+                .unwrap();
+        };
+        let (dir, own_dir, _) = killed_installation("older", older);
+        let update = own_dir.join("Backups/update");
+        open_restoring(p, &own_dir, None).unwrap().0.close();
+        assert!(!update.exists());
+
+        for suffix in DB_SUFFIXES {
+            remove_if_there(&with_suffix(&own_dir.join(p.db_file()), suffix)).unwrap();
+        }
+        older(&own_dir);
+        open_restoring(p, &own_dir, None).unwrap().0.close();
+        assert_eq!(std::fs::read_dir(&update).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A backup of Unarr's own that does not open here: the installation goes

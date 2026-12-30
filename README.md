@@ -193,6 +193,12 @@ did meanwhile (grabs, imports, new series or movies, changed settings).
 variable, the originals' environment overrides, the log files and the
 health check.
 
+### Updating
+
+Pull the new image and start it. If the new version has to change the
+database, it saves a backup first: you need it for
+[going back to an older version](docs/configuration.md#going-back-to-an-older-version).
+
 ## Major features
 
 - The official web UIs, with every settings page, and the same APIs.

@@ -202,6 +202,30 @@ directory given to the daemon as `--data` must be given to the check too.
 `GET /ping` needs no key and answers `{"status":"OK"}`, for monitors such
 as Uptime Kuma.
 
+## Going back to an older version
+
+When a new version changes an application's database, it first saves a
+backup, which is also in System > Backup. If it cannot, it changes nothing
+and does not start that application; the log says why.
+
+An older version does not open a changed database. To go back:
+
+1. Stop Unarr.
+2. In `Backups/update` in the application's folder (for example
+   `./unarr/sonarr/Backups/update`), find the zip named after the version you
+   go back to (`unarr_sonarr_backup_v...zip`), or else after the first one
+   newer than it. If there is none, the database did not change: skip the
+   next step.
+3. In the application's folder, delete `unarr-sonarr.db`, and
+   `unarr-sonarr.db-wal` and `unarr-sonarr.db-shm` if they are there. Put the
+   `unarr-sonarr.db` of the zip in their place, with the same owner.
+4. Do the same for the other applications.
+5. Start the older version, for example `ghcr.io/unarr-hq/unarr:0.5.3`.
+
+An application whose database you put back loses what you did in it since that
+backup: what you added, the history, changed settings. Your media files stay
+as they are.
+
 ## Without the image
 
 The release binaries are static (`unarrd-linux-amd64`,

@@ -1508,6 +1508,14 @@ been 20 MB since 20 November 2026 (section 21.11).
   folder say whether the files are being set aside, are aside, or are being
   put back, and the folder leaves in one rename at the end. The
   originals restore in place and ask for a restart.
+- **The backup before a migration.** A start that has to migrate a database
+  first makes the originals' `Update` backup (`BackupType.Update`, in
+  `Backups/update`, under the retention), named after the version that wrote
+  the database, as theirs is. As with their updates, no backup means no
+  update: the personality stays down. A start tried again does not back up the
+  same database twice. All the migrations are one transaction, so a failed one
+  leaves a database the previous version opens. A restored backup is migrated
+  without another: it is a copy already.
 - **Logs.** Besides the standard output and the recent lines kept for
   `GET /log`, the daemon writes log files where the originals keep theirs
   and under their names: `<data>/sonarr/logs/sonarr.txt` in the originals'

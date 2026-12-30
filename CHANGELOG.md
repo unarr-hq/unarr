@@ -11,8 +11,12 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
-**Added**
+**New**
 
+- Sonarr, Radarr, Lidarr and Prowlarr: before a new version changes the
+  database, it saves a backup, listed in System > Backup. Without the backup it
+  changes nothing and the application does not start. How to go back to an older
+  version: `docs/configuration.md`.
 - The licenses of the libraries Unarr uses, in the image and in each release.
 - `SECURITY.md`: how to report a security problem in private.
 
