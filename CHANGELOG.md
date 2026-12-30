@@ -11,6 +11,8 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+## 0.5.5 — 2026-12-30
+
 **Before you upgrade**
 
 - An indexer, a download client, an import list or, in Prowlarr, an application
@@ -23,10 +25,31 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 - Sonarr, Radarr, Lidarr and Prowlarr: a download client whose settings are not
   valid gets no releases, and its queue is not read.
+- Sonarr, Radarr, Lidarr and Prowlarr: the URL of a Newznab or Torznab indexer
+  and the host of a download client follow the originals' rules: an IPv6 host
+  can have brackets, a URL cannot have a space inside.
 - Sonarr, Radarr and Lidarr: an indexer whose settings are not valid is left
   out of the RSS sync and of the searches.
+- Sonarr, Radarr and Lidarr: a Transmission client saved without a category has
+  none, as in the originals, not the default one.
 - Sonarr and Radarr: an import list whose settings are not valid is left out of
   the scheduled sync.
+- Sonarr and Radarr: *Manual Import* of a series or a movie whose path has a
+  step up (`/tv/x/../Show`) lists its files with their size, also when `x` is
+  not there.
+- Sonarr and Radarr: a delay profile saved with a number that is no protocol
+  keeps it, as in the originals.
+- Radarr, Lidarr and Prowlarr: an NZBGet client saved without a user name or a
+  password has NZBGet's default one, as in the originals.
+- Radarr: the credits and the alternative titles of a movie that does not exist
+  are a 404, as in the original.
+- Lidarr: a Transmission client cannot have both a category and a directory, as
+  in the original.
+- Lidarr: an artist cannot be moved into a folder above its own, as in the
+  original.
+- Lidarr: deleting an artist also deletes its rows in the blocklist, the
+  download history, the pending releases and the extra files, as in the
+  original.
 - Prowlarr: an application whose settings are not valid is not synced, and
   keeps the indexers it has. For Radarr, *Sync Categories* cannot be empty.
 - Prowlarr: a FlareSolverr proxy whose settings are not valid is not used. The
@@ -35,27 +58,6 @@ an original (issue #9) is an entry of its own. How a version is cut:
   shows your address to the site.
 - Prowlarr: a search of your own that names only indexers whose settings are
   not valid says that they are unavailable.
-- Sonarr, Radarr, Lidarr and Prowlarr: the URL of a Newznab or Torznab indexer
-  and the host of a download client follow the originals' rules: an IPv6 host
-  can have brackets, a URL cannot have a space inside.
-- Sonarr, Radarr and Lidarr: a Transmission client saved without a category has
-  none, as in the originals, not the default one.
-- Radarr, Lidarr and Prowlarr: an NZBGet client saved without a user name or a
-  password has NZBGet's default one, as in the originals.
-- Lidarr: a Transmission client cannot have both a category and a directory, as
-  in the original.
-- Sonarr and Radarr: *Manual Import* of a series or a movie whose path has a
-  step up (`/tv/x/../Show`) lists its files with their size, also when `x` is
-  not there.
-- Sonarr and Radarr: a delay profile saved with a number that is no protocol
-  keeps it, as in the originals.
-- Radarr: the credits and the alternative titles of a movie that does not exist
-  are a 404, as in the original.
-- Lidarr: an artist cannot be moved into a folder above its own, as in the
-  original.
-- Lidarr: deleting an artist also deletes its rows in the blocklist, the
-  download history, the pending releases and the extra files, as in the
-  original.
 
 ## 0.5.4 — 2026-12-30
 
