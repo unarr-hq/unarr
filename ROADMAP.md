@@ -29,7 +29,8 @@ Emby and Jellyfin) on 25 December, 0.5.0 (behaviour closer to the
 originals) on 26 December, 0.5.1 (searches from Cleanuparr) on 27 December,
 0.5.2 (auto tagging in Radarr and Lidarr) on 28 December, 0.5.3 (nothing
 removed after a failed read) on 29 December, 0.5.4 (a backup before the
-database changes) on 30 December
+database changes) and 0.5.5 (invalid settings as in the originals) on
+30 December
 ([#11](https://github.com/unarr-hq/unarr/issues/11)).
 
 | Phase | What | Status | Work order |
