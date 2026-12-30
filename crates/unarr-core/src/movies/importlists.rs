@@ -28,7 +28,7 @@ use crate::movies::simkl::{self as movie_simkl, ListMovie};
 use crate::movies::store as movies;
 use crate::movies::tmdb;
 use crate::store;
-use crate::validation::ValidationFailure;
+use crate::validation::{has_errors, ValidationFailure};
 
 const KIND: ProviderKind = ProviderKind::ImportList;
 
@@ -83,6 +83,19 @@ impl Definition {
             tags: p.tags.clone(),
             settings: p.settings.clone(),
         }
+    }
+
+    /// `ImportListFactory.Enabled`, whatever the back-off: the list is on
+    /// and its settings are valid.
+    pub(crate) fn is_active(&self) -> bool {
+        self.enabled
+            && crate::validation::is_active(
+                "Radarr",
+                KIND,
+                self.id,
+                &self.name,
+                &settings_failures(&self.implementation, &self.settings),
+            )
     }
 
     /// Whether this is a list the sync knows how to fetch.
@@ -735,7 +748,7 @@ impl MovieImportLists {
                     );
                     return Ok(Outcome::default());
                 }
-                if !settings_failures(&list.implementation, &list.settings).is_empty() {
+                if has_errors(&settings_failures(&list.implementation, &list.settings)) {
                     tracing::warn!(
                         "Import List {} ({}) has invalid settings, skipping.",
                         list.implementation,
@@ -748,7 +761,7 @@ impl MovieImportLists {
                 }
             }
             None => {
-                let enabled: Vec<&Definition> = lists.iter().filter(|l| l.enabled).collect();
+                let enabled: Vec<&Definition> = lists.iter().filter(|l| l.is_active()).collect();
                 if enabled.is_empty() {
                     tracing::debug!("No enabled import lists, skipping sync and cleaning");
                     return Ok(Outcome::default());
@@ -1134,6 +1147,22 @@ mod tests {
             .await
             .unwrap();
         assert!(statuses.is_empty(), "{statuses:?}");
+
+        // Nor by the scheduled sync, which asks the valid one next to it.
+        db.call(|conn| {
+            let mut valid = store::providers::list_providers(conn, KIND)?.remove(0);
+            (valid.id, valid.settings) = (2, json!({"listId": "popular"}));
+            store::providers::insert_provider(conn, &valid)
+        })
+        .await
+        .unwrap();
+        let provider = failing(|| MovieMetadataError::Unavailable("asked".into()));
+        lists.sync(&provider, None, Utc::now(), &|_| {}).await.unwrap();
+        let statuses = db
+            .call(|conn| store::provider_status::provider_statuses(conn, KIND))
+            .await
+            .unwrap();
+        assert_eq!(statuses.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [2]);
     }
 
     /// `CleanLibrary` reads what every list named, the disabled ones too:

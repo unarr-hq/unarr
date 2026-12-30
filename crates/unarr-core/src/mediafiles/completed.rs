@@ -303,7 +303,7 @@ pub fn import(db: &Db, env: &Environment, t: &mut TrackedDownload, now: DateTime
 /// `DownloadEventHub.Handle(DownloadCompletedEvent)`: the item marked
 /// imported at the client, and removed when the client's settings say so.
 async fn download_completed(downloads: &Downloads, t: &mut TrackedDownload, now: DateTime<Utc>) {
-    let Ok(Some(definition)) = downloads.clients().find(t.download_client).await else {
+    let Ok(Some(definition)) = downloads.clients().available(t.download_client).await else {
         return;
     };
     let Ok(context) = downloads.clients().context(now).await else {
@@ -332,7 +332,7 @@ async fn download_can_be_removed(downloads: &Downloads, t: &mut TrackedDownload,
     if t.item.removed || !t.item.can_be_removed {
         return;
     }
-    let Ok(Some(definition)) = downloads.clients().find(t.download_client).await else {
+    let Ok(Some(definition)) = downloads.clients().available(t.download_client).await else {
         return;
     };
     if !definition.remove_completed_downloads {

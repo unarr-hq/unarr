@@ -76,6 +76,11 @@ const API_KEY_WHITE_LIST: &[&str] = &[
 static ADDITIONAL_PARAMETERS_RE: Lazy = net_regex!(r"(&.+?\=.+?)+", case_sensitive);
 static URL_BASE_RE: Lazy = net_regex!(r"^(?!\/?https?://[-_a-z0-9.]+)");
 
+/// `ValidRootUrl`, but for its `NotEmpty`: a URL that starts with http.
+pub(crate) fn is_valid_root_url(url: &str) -> bool {
+    crate::notifications::is_valid_url(url) && url.to_ascii_lowercase().starts_with("http")
+}
+
 impl NewznabSettings {
     /// Read the stored JSON leniently: missing keys take the defaults,
     /// numbers given as strings are accepted, as the originals' schema
@@ -112,19 +117,6 @@ impl NewznabSettings {
         serde_json::to_value(self).unwrap_or(Value::Null)
     }
 
-    /// The originals' `IsValidUrl`: absolute, well formed, no surrounding
-    /// spaces; and `ValidRootUrl` adds "starts with http".
-    fn is_valid_root_url(url: &str) -> bool {
-        if url.is_empty() || url.starts_with(' ') || url.ends_with(' ') {
-            return false;
-        }
-        let lower = url.to_ascii_lowercase();
-        if !lower.starts_with("http://") && !lower.starts_with("https://") {
-            return false;
-        }
-        reqwest::Url::parse(url).is_ok_and(|u| u.host_str().is_some())
-    }
-
     /// `NewznabSettingsValidator` / `TorznabSettingsValidator`.
     pub fn validate(&self, torznab: bool) -> Vec<ValidationFailure> {
         let mut failures = Vec::new();
@@ -140,7 +132,7 @@ impl NewznabSettings {
                 "BaseUrl",
                 json!(self.base_url),
             ));
-        } else if !Self::is_valid_root_url(&self.base_url) {
+        } else if !is_valid_root_url(&self.base_url) {
             failures.push(ValidationFailure::setting(
                 "BaseUrl",
                 "must be valid URL that starts with http(s)://",
@@ -222,6 +214,12 @@ mod tests {
             failures[1].error_message,
             "must be valid URL that starts with http(s)://"
         );
+
+        // What .NET takes as a URL is one, and what it does not is not.
+        for (url, valid) in [("http://1.2.3.400/x", true), ("http://x.invalid/a b", false)] {
+            let s = NewznabSettings::from_value(&json!({"baseUrl": url}));
+            assert_eq!(s.validate(false).is_empty(), valid, "{url}");
+        }
 
         let key = NewznabSettings::from_value(&json!({"baseUrl": "https://api.nzb.su"}));
         assert_eq!(key.validate(false)[0].property_name, "ApiKey");

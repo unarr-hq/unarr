@@ -3526,6 +3526,33 @@ mod tests {
         assert!(local_path(Sonarr, "/bin/").is_empty());
     }
 
+    /// Radarr's and Lidarr's rules on `/` and on the spaces around the
+    /// remote path; Sonarr's controller has neither.
+    #[test]
+    fn a_mapping_to_the_root_or_with_spaces_around_is_refused() {
+        use unarr_core::Personality::{Lidarr, Radarr, Sonarr};
+        let folder = std::env::temp_dir();
+        let remote = |personality, remote: &str| -> Vec<String> {
+            let body = json!({"host": "nzbget", "remotePath": remote, "localPath": folder});
+            let failures = remote_path_mapping_failures(personality, &body);
+            failures.into_iter().map(|f| f.error_message).collect()
+        };
+        for personality in [Radarr, Lidarr] {
+            assert_eq!(local_path(personality, "/"), ["Cannot be set to '/'"]);
+            assert_eq!(
+                remote(personality, " /remote/"),
+                ["Remote Path ' /remote/' must not start with a space"]
+            );
+            assert_eq!(
+                remote(personality, "/remote/ "),
+                ["Remote Path '/remote/ ' must not end with a space"]
+            );
+            assert!(remote(personality, "/my remote/").is_empty());
+        }
+        assert!(local_path(Sonarr, "/").is_empty());
+        assert!(remote(Sonarr, " /remote/ ").is_empty());
+    }
+
     #[test]
     fn should_not_be_valid_if_child_of_bin_folder() {
         use unarr_core::Personality::{Lidarr, Radarr};

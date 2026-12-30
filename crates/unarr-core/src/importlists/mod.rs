@@ -64,6 +64,19 @@ impl Definition {
         }
     }
 
+    /// `ImportListFactory.AutomaticAddEnabled`, whatever the back-off: the
+    /// list is on and its settings are valid.
+    pub(crate) fn is_active(&self) -> bool {
+        self.enable_automatic_add
+            && crate::validation::is_active(
+                "Sonarr",
+                KIND,
+                self.id,
+                &self.name,
+                &settings_failures(&self.implementation, &self.settings),
+            )
+    }
+
     /// Whether this is a list the sync knows how to fetch.
     pub fn supported(&self) -> bool {
         self.implementation == simkl::IMPLEMENTATION
@@ -108,6 +121,15 @@ pub struct ImportLists {
     upstreams: Upstreams,
 }
 
+/// The rules of a list's settings, by its implementation.
+fn settings_failures(implementation: &str, settings: &Value) -> Vec<ValidationFailure> {
+    if implementation == simkl::IMPLEMENTATION {
+        simkl::Settings::from_json(settings).validate()
+    } else {
+        Vec::new()
+    }
+}
+
 impl ImportLists {
     pub fn new(db: Db, client: reqwest::Client, upstreams: Upstreams) -> ImportLists {
         ImportLists {
@@ -119,11 +141,7 @@ impl ImportLists {
 
     /// The settings' own rules, before anything is asked of the list.
     pub fn validate_settings(provider: &Provider) -> Vec<ValidationFailure> {
-        if provider.implementation == simkl::IMPLEMENTATION {
-            simkl::Settings::from_json(&provider.settings).validate()
-        } else {
-            Vec::new()
-        }
+        settings_failures(&provider.implementation, &provider.settings)
     }
 
     /// `HttpImportListBase.TestConnection`: the list answers, with
@@ -335,7 +353,7 @@ impl ImportLists {
                     .await?;
                 let enabled: Vec<&Definition> = lists
                     .iter()
-                    .filter(|l| l.enable_automatic_add)
+                    .filter(|l| l.is_active())
                     .filter(|l| !statuses.iter().any(|(id, s)| *id == l.id && s.is_disabled(now)))
                     .collect();
                 if enabled.is_empty() {
@@ -523,11 +541,7 @@ impl ImportLists {
     /// Also what a deleted list asks for. Returns the series it changed.
     pub async fn try_clean_library(&self) -> anyhow::Result<Vec<i64>> {
         let lists = self.definitions().await?;
-        let enabled: Vec<i64> = lists
-            .iter()
-            .filter(|l| l.enable_automatic_add)
-            .map(|l| l.id)
-            .collect();
+        let enabled: Vec<i64> = lists.iter().filter(|l| l.is_active()).map(|l| l.id).collect();
         self.db
             .call(move |conn| {
                 let level = SyncLevel::parse(&store::config::config(conn, "listsynclevel")?.unwrap_or_default());
@@ -617,6 +631,57 @@ fn names(item: &ListItem, series: &crate::model::Series) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `AutomaticAddEnabled`: a list whose settings are not valid is not
+    /// synced, and does not keep the library from being cleaned; the valid
+    /// one next to it is synced.
+    #[tokio::test]
+    async fn a_list_with_invalid_settings_is_not_synced() {
+        use serde_json::json;
+        let db = Db::open_in_memory().unwrap();
+        let list = |id: i64, token: &str| Provider {
+            kind: KIND,
+            id,
+            name: format!("Simkl {id}"),
+            implementation: simkl::IMPLEMENTATION.into(),
+            config_contract: "SimklUserSettings".into(),
+            settings: json!({"accessToken": token}),
+            tags: Vec::new(),
+            attributes: json!({"enableAutomaticAdd": true}),
+        };
+        assert!(!Definition::from_provider(&list(1, "")).is_active());
+        assert!(Definition::from_provider(&list(2, "t")).is_active());
+        db.call(move |conn| {
+            store::providers::insert_provider(conn, &list(1, ""))?;
+            store::providers::insert_provider(conn, &list(2, "t"))
+        })
+        .await
+        .unwrap();
+        // Nothing answers: a list that is asked has a failure.
+        let lists = ImportLists::new(
+            db.clone(),
+            crate::http::shared().clone(),
+            Upstreams::mock("http://127.0.0.1:9"),
+        );
+        let provider = crate::metadata::skyhook::Skyhook::new(Upstreams::mock("http://127.0.0.1:9"));
+        lists.sync(&provider, None, Utc::now(), &|_| {}).await.unwrap();
+        let asked = db
+            .call(|conn| store::provider_status::provider_statuses(conn, KIND))
+            .await
+            .unwrap();
+        assert_eq!(asked.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [2]);
+
+        // The valid one has synced and lost an item: the clean goes on.
+        db.call(|conn| {
+            store::provider_status::upsert_provider_status(conn, KIND, 2, &Default::default())?;
+            store::import_lists::record_sync(conn, 2, Utc::now(), true)?;
+            store::series::insert(conn, &crate::decision::testing::series(1, "Unlisted", 1))?;
+            store::config::set_config(conn, "listsynclevel", "keepAndUnmonitor")
+        })
+        .await
+        .unwrap();
+        assert_eq!(lists.try_clean_library().await.unwrap(), [1]);
+    }
 
     #[test]
     fn a_list_item_names_a_series_by_any_id_both_have() {

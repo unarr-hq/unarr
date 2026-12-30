@@ -350,22 +350,27 @@ impl Service {
             .await
             .map_err(|e| FetchError::Transport(e.to_string()))?;
         let tagged = |p: &&crate::model::Provider| p.tags.iter().any(|t| ctx.tags.contains(t));
-        // A proxy of the indexer's tags with no address fails the request,
-        // as the original's `Uri` would: it never goes out directly.
-        let address = match proxies
+        let used = crate::prowlarr::proxies::is_active;
+        let of_tags: Vec<_> = proxies
             .iter()
             .filter(tagged)
-            .find(|p| p.implementation != "FlareSolverr")
-        {
-            Some(p) => Some(
-                crate::prowlarr::proxies::address(p)
-                    .ok_or_else(|| FetchError::Transport(format!("Invalid proxy: {} has no host", p.name)))?,
-            ),
-            None => None,
-        };
+            .filter(|p| p.implementation != "FlareSolverr")
+            .collect();
+        let address = of_tags
+            .iter()
+            .find(|p| used(p))
+            .and_then(|p| crate::prowlarr::proxies::address(p));
+        // *Differs*: the original leaves an invalid proxy out and asks the
+        // site directly, which shows it the address the proxy was to hide.
+        if let (None, Some(p)) = (&address, of_tags.first()) {
+            return Err(FetchError::Transport(format!(
+                "Invalid proxy: {} has no host or no port",
+                p.name
+            )));
+        }
         let solvers: Vec<_> = proxies
             .iter()
-            .filter(|p| p.implementation == "FlareSolverr")
+            .filter(|p| p.implementation == "FlareSolverr" && used(p))
             .collect();
         let mut chosen = solvers.iter().find(|p| tagged(p));
         if chosen.is_none() && address.is_none() && ctx.indexer_id == 0 {
@@ -374,7 +379,7 @@ impl Service {
         Ok((
             address,
             chosen.map(|chosen| Solver {
-                host: chosen.settings["host"].as_str().unwrap_or("").to_string(),
+                host: crate::prowlarr::proxies::solver_host(&chosen.settings).to_string(),
                 request_timeout: chosen.settings["requestTimeout"].as_i64().unwrap_or(60),
             }),
         ))
@@ -632,7 +637,7 @@ impl Service {
         let outcome = match kind {
             ProxyKind::FlareSolverr => {
                 let solver = Solver {
-                    host: p.settings["host"].as_str().unwrap_or("").to_string(),
+                    host: proxies::solver_host(&p.settings).to_string(),
                     request_timeout: p.settings["requestTimeout"].as_i64().unwrap_or(60),
                 };
                 let mut ping = Request::new(Method::Get, proxies::PING_URL);
@@ -1351,6 +1356,12 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, FetchError::Transport(_)), "{err:?}");
+        // With a valid one of the same tag, that one carries it.
+        let (address, seen) = stand_in_proxy("http").await;
+        add_hop_proxy(&service, 10, "Http", &address, "", vec![60]).await;
+        let request = Request::new(Method::Get, format!("{base}/echo"));
+        service.execute_proxied(request, &ctx(vec![60])).await.unwrap();
+        assert_eq!(seen.connections.load(Ordering::SeqCst), 1);
         // A proxy that is not there: the request fails, it does not leave
         // from the machine's own address.
         add_hop_proxy(&service, 9, "Http", "127.0.0.1:9", "", vec![50]).await;
@@ -1360,6 +1371,19 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, FetchError::Transport(_)), "{err:?}");
+    }
+
+    /// `IndexerProxyFactory.Active()`: a FlareSolverr whose settings are
+    /// not valid is left out, the valid one of the same tag is not.
+    #[tokio::test]
+    async fn a_solver_with_invalid_settings_is_not_used() {
+        let (service, _stand, base) = setup().await;
+        add_proxy(&service, 1, "FlareSolverr", " ", vec![3]).await;
+        let (_, solver) = service.proxies_for(&ctx(vec![3])).await.unwrap();
+        assert!(solver.is_none());
+        add_proxy(&service, 2, "FlareSolverr", &base, vec![3]).await;
+        let (_, solver) = service.proxies_for(&ctx(vec![3])).await.unwrap();
+        assert_eq!(solver.map(|s| s.host), Some(base));
     }
 
     /// Behind FlareSolverr, an interactive search's request to the site
@@ -2064,8 +2088,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_queued_call_past_its_timeout_fails_and_leaves_the_queue() {
-        // Request Timeout 0: each call to the solver waits 5 s in all.
-        let (service, queue) = queue_stand(StdDuration::from_secs(3), 0).await;
+        // Request Timeout 1: each call to the solver waits 6 s in all.
+        let (service, queue) = queue_stand(StdDuration::from_secs(3), 1).await;
         let held = service
             .solver_queue("http://solver.invalid:8191")
             .acquire_owned()
@@ -2074,17 +2098,17 @@ mod tests {
         let started = Instant::now();
         let late = fetch(&service, 1, "guarded");
         let release = async {
-            tokio::time::sleep(StdDuration::from_secs(3)).await;
+            tokio::time::sleep(StdDuration::from_secs(4)).await;
             drop(held);
         };
         let (late, ()) = tokio::join!(late, release);
         let elapsed = started.elapsed();
-        // Its turn came after 3 s, the solver takes 3 more: the wait
-        // counted, it failed at 5 s as a time-out.
+        // Its turn came after 4 s, the solver takes 3 more: the wait
+        // counted, it failed at 6 s as a time-out.
         assert!(matches!(late, Err(FetchError::Timeout(_))), "{late:?}");
-        assert!(elapsed < StdDuration::from_millis(5800), "{elapsed:?}");
+        assert!(elapsed < StdDuration::from_millis(6800), "{elapsed:?}");
 
-        // A call whose turn never comes fails at 5 s without a call, and
+        // A call whose turn never comes fails at 6 s without a call, and
         // the next one is not held by it.
         let held = service
             .solver_queue("http://solver.invalid:8191")
@@ -2096,7 +2120,7 @@ mod tests {
         let started = Instant::now();
         let never = fetch(&service, 2, "guarded").await;
         assert!(matches!(never, Err(FetchError::Timeout(_))), "{never:?}");
-        assert!(started.elapsed() >= StdDuration::from_secs(5));
+        assert!(started.elapsed() >= StdDuration::from_secs(6));
         assert_eq!(*queue.calls.lock().unwrap(), calls, "no call without a turn");
         drop(held);
         let started = Instant::now();
@@ -2105,7 +2129,7 @@ mod tests {
     }
 
     /// The solver's turn held for `hold`, then the call of indexer 1 to a
-    /// solver that takes 2 s: with Request Timeout 0 (5 s in all), the
+    /// solver that takes 2 s: with Request Timeout 1 (6 s in all), the
     /// search gives up 1 s into the solve, as in #165.
     async fn cut_solve(service: &Service) -> Result<Response, FetchError> {
         let held = service
@@ -2114,7 +2138,7 @@ mod tests {
             .await
             .unwrap();
         let release = async {
-            tokio::time::sleep(StdDuration::from_secs(4)).await;
+            tokio::time::sleep(StdDuration::from_secs(5)).await;
             drop(held);
         };
         let (cut, ()) = tokio::join!(fetch(service, 1, "guarded"), release);
@@ -2123,7 +2147,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_solve_the_search_gave_up_on_is_kept_for_the_indexer() {
-        let (service, queue) = queue_stand(StdDuration::from_secs(2), 0).await;
+        let (service, queue) = queue_stand(StdDuration::from_secs(2), 1).await;
         let started = Instant::now();
         let cut = cut_solve(&service).await;
         // The search fails at its timeout, with the error it had.
@@ -2132,7 +2156,7 @@ mod tests {
             "{cut:?}"
         );
         assert!(
-            started.elapsed() < StdDuration::from_millis(5800),
+            started.elapsed() < StdDuration::from_millis(6800),
             "{:?}",
             started.elapsed()
         );
@@ -2182,7 +2206,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_next_request_goes_to_the_site_with_the_kept_solution() {
-        let (service, queue) = queue_stand(StdDuration::from_secs(2), 0).await;
+        let (service, queue) = queue_stand(StdDuration::from_secs(2), 1).await;
         assert!(cut_solve(&service).await.is_err());
         let deadline = Instant::now() + StdDuration::from_secs(5);
         let cookies = loop {

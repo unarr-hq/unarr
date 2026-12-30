@@ -6,11 +6,9 @@ use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
-use unarr_core::downloadclients::{App, ClientContext, DownloadClientDefinition};
-use unarr_core::model::ProviderKind;
+use unarr_core::downloadclients::{ClientContext, DownloadClientDefinition};
 use unarr_core::prowlarr::search::{Criteria, NewznabRequest};
 use unarr_core::prowlarr::service::{DownloadError, GrabError, NabIndexer, SearchError};
-use unarr_core::store;
 use unarr_core::validation::ValidationFailure;
 
 use super::newznab::{protection_key, proxy_link, Caller};
@@ -157,16 +155,8 @@ struct Grabber {
 }
 
 async fn grabber(state: &AppState) -> ApiResult<Grabber> {
-    let providers = state
-        .db()
-        .call(|c| store::providers::list_providers(c, ProviderKind::DownloadClient))
-        .await?;
-    let app = App::of(state.personality());
     Ok(Grabber {
-        clients: providers
-            .iter()
-            .filter_map(|p| DownloadClientDefinition::from_provider(app, p))
-            .collect(),
+        clients: state.downloads().clients().enabled().await?,
         context: ClientContext::new(state.http().client.clone(), state.now()),
     })
 }
@@ -199,7 +189,7 @@ async fn grab_one(
         Some(id) => grabber
             .clients
             .iter()
-            .find(|c| c.id == id && c.enable)
+            .find(|c| c.id == id)
             .ok_or_else(|| ApiError::ServerMessage("Sequence contains no matching element".into()))?,
         None => service
             .pick_client(&grabber.clients, found.protocol, &indexer)

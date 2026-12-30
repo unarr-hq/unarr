@@ -286,8 +286,8 @@ log): try again later, nothing is made up in its place.
 
 `.github/workflows/upstream.yml` runs every Monday morning and on request
 (*Run workflow*: the personality, and a target `X.Y.Z.BUILD` or nothing
-for the rule of issue #9). Up to the draft PR it is the jobs below; on
-the PR it opened, `loop-<app>` then calls `upstream-loop.yml`, which runs
+for the newest stable release the original's update server lists). Up to
+the draft PR it is the jobs below; on the PR it opened, `loop-<app>` then calls `upstream-loop.yml`, which runs
 the port's agent and the checks that need the original running
 ([The loop](#the-loop-the-agent-and-the-checks)).
 

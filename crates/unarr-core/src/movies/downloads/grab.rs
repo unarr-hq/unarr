@@ -44,9 +44,8 @@ pub async fn download_report(
     let release = &remote.release;
     let definition = match download_client_id {
         Some(id) => clients
-            .find(id)
+            .available(id)
             .await?
-            .filter(|d| d.enable)
             .ok_or_else(|| GrabError::NoClient("Sequence contains no matching element".into()))?,
         None => {
             // Only a release pending for want of a client avoids blocked ones.

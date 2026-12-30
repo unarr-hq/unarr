@@ -10,7 +10,7 @@ use crate::db::Db;
 use crate::indexers::client::{Fetch, IndexerClient, LastRssRelease};
 use crate::indexers::request::SearchCriteria;
 use crate::indexers::rss::ReleaseInfo;
-use crate::indexers::{status, IndexerDefinition, IndexerError};
+use crate::indexers::{status, IndexerDefinition, IndexerError, IndexerKind};
 use crate::model::ProviderKind;
 use crate::store;
 use crate::store::provider_status::ProviderStatus;
@@ -95,9 +95,32 @@ impl IndexerService {
             .collect())
     }
 
+    /// `ProviderFactory.Active()` of an indexer that is on: its settings
+    /// are valid.
+    fn is_active(&self, d: &IndexerDefinition) -> bool {
+        let failures = d.settings.validate(d.kind == IndexerKind::Torznab);
+        crate::validation::is_active(
+            self.client.personality().app_name(),
+            KIND,
+            d.id,
+            &d.name,
+            &failures,
+        )
+    }
+
+    /// `GetAvailableProviders`: the indexers on for anything, with valid
+    /// settings.
+    pub async fn available(&self) -> anyhow::Result<Vec<IndexerDefinition>> {
+        let mut all = self.definitions().await?;
+        all.retain(|d| {
+            (d.enable_rss || d.enable_automatic_search || d.enable_interactive_search) && self.is_active(d)
+        });
+        Ok(all)
+    }
+
     /// `IndexerFactory.RssEnabled` / `AutomaticSearchEnabled` /
     /// `InteractiveSearchEnabled` with blocked indexers filtered out: the
-    /// ones to ask for `purpose` now.
+    /// ones with valid settings to ask for `purpose` now.
     pub async fn enabled_for(
         &self,
         purpose: Purpose,
@@ -115,6 +138,7 @@ impl IndexerService {
                 Purpose::AutomaticSearch => d.enable_automatic_search,
                 Purpose::InteractiveSearch => d.enable_interactive_search,
             })
+            .filter(|d| self.is_active(d))
             .filter(|d| {
                 let blocked = statuses
                     .iter()
@@ -567,6 +591,48 @@ mod tests {
 
     fn unarr_mock_key() -> String {
         "0123456789abcdef0123456789abcdef".into()
+    }
+
+    /// `ProviderFactory.Active()`: an indexer whose settings are not valid
+    /// is asked for nothing; the valid one next to it is.
+    #[tokio::test]
+    async fn an_indexer_with_invalid_settings_is_not_used() {
+        for personality in [
+            crate::Personality::Sonarr,
+            crate::Personality::Radarr,
+            crate::Personality::Lidarr,
+        ] {
+            let db = Db::open_in_memory_for(personality).unwrap();
+            db.call(|conn| {
+                for (id, name) in [(1, "Valid"), (2, "Invalid")] {
+                    let mut p = indexer(id, name, 18989, true);
+                    p.attributes["enableInteractiveSearch"] = json!(true);
+                    if id == 2 {
+                        p.settings["apiPath"] = json!("http://x.invalid/api");
+                    }
+                    store::providers::insert_provider(conn, &p)?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+            let client = IndexerClient::for_personality(
+                crate::http::build(std::time::Duration::from_secs(5)),
+                personality,
+            );
+            let service = IndexerService::with_client(db, Box::leak(Box::new(client)));
+            for purpose in [Purpose::Rss, Purpose::AutomaticSearch, Purpose::InteractiveSearch] {
+                let used = service.enabled_for(purpose, Utc::now()).await.unwrap();
+                assert_eq!(
+                    used.iter().map(|d| d.id).collect::<Vec<_>>(),
+                    [1],
+                    "{personality:?}"
+                );
+            }
+            assert_eq!(service.available().await.unwrap().len(), 1);
+            // It is still there: its page, its tags, a grab of its release.
+            assert_eq!(service.definitions().await.unwrap().len(), 2);
+        }
     }
 
     #[test]

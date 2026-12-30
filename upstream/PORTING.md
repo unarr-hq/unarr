@@ -15,9 +15,11 @@ order:
    and pull requests.
 2. `upstream/README.md`: what the triage and the bump do, and what the bump
    leaves to the port.
-3. Issue #9, "Decisions" and "Design": the rules this file turns into
-   steps. Where this file and the issue disagree, the issue wins: say so
-   in the PR.
+
+The rules come from issue #9, which is closed: this file holds them, and
+nothing is read, written or ticked there. A decision of the maintainer on
+a port is written in the port's own PR; what outlives the PR gets an
+issue of its own.
 
 Words used below: the **work directory** is `.cache/bump/<app>`
 (`$UNARR_CACHE/bump/<app>` when `UNARR_CACHE` is set); the **upstream
@@ -131,11 +133,11 @@ These hold for the whole run, whatever a step below says.
    session, in commits and in the PR title and body: remove a footer a
    tool adds to the body by itself. In a comment (a review comment, an issue's) write none
    yourself; a footer the posting tool adds there is left as it is.
-8. **What issue #9 decided is not asked.** The version the clients see
+8. **What this file decides is not asked.** The version the clients see
    (section 8, check 8) and upstream changes to code both personalities
    share (section 4, "Code both personalities share") are decided: apply
-   them. Stop and ask only for a case neither the issue nor this file
-   decides, or one this file leaves to the maintainer by name (section
+   them. Stop and ask only for a case this file does not decide, or one
+   it leaves to the maintainer by name (section
    "Stop and ask"), and then do not pick an answer, not even "for now".
 9. **Never hide a failure to get green.** No test skipped, ignored or
    deleted; no golden added to a `PENDING` list; no `MAX_KNOWN_MIGRATION`
@@ -389,7 +391,7 @@ For each migration the triage lists as added or changed:
 2. `python3 -I scripts/route-audit.py --app <app> --source .cache/src/<App>/src`
    lists the routes that differ. A route added upstream is added to Unarr;
    one gone upstream is removed (unless a client Unarr serves still calls
-   it: neither the issue nor this file decides that, so stop and ask).
+   it: this file does not decide that, so stop and ask).
 3. The failing contract tests show changed answers: new fields, statuses
    (e.g. 204 for 200), bodies gone. Make Unarr answer as the recording does.
 4. **What the contract tests do not see.** They compare the recorded
@@ -873,7 +875,7 @@ old_pin_wait: 120
   run of the workflow.
 - `next: done`: nothing more a run can do now: the cursor moved and the
   PR is ready or held as section 9 says, or what is left waits on the
-  maintainer (a question, a decision in issue #9) or on a session
+  maintainer (a question, a decision in the PR) or on a session
   (section 10, the download clients' captures). The body says what.
 
 `head` is the commit you pushed last (`git rev-parse HEAD` after
@@ -895,7 +897,7 @@ harness (section 8).
 
 ## Stop and ask
 
-Only for a case that neither issue #9 nor this file decides, and for the
+Only for a case that this file does not decide, and for the
 cases this file leaves to the maintainer by name: how a test stops
 comparing a difference of timing (section 2), and a change to the test
 harness that would compare less (section 8, "The test harness"). The
@@ -907,7 +909,7 @@ it and no commit does, the test stays red and no row reads **asked**,
 but the cursor waits for the answer all the same.
 
 1. In the PR body, under "Questions for the maintainer": the upstream
-   commits, the Unarr files, why neither the issue nor this file decides
+   commits, the Unarr files, why this file does not decide
    the case, what each option would mean here, and what waits on the
    answer. No recommendation is needed; if you give one, say it is only
    that.
@@ -965,11 +967,11 @@ are made under section 10.
    with the recordings section 2 found to record again.
 7. `docs/originals-comparison.md` is not the port's work, and the port
    does not measure it: `make compare-originals` runs the new original
-   (fixed rule 3). Issue #9 decides that a job of its own in the workflow
-   measures it and commits it on the PR's branch (section 10); that is
+   (fixed rule 3). A job of its own in the workflow measures it and
+   commits it on the PR's branch (section 10); that is
    how this PR meets the rule of `CLAUDE.md` for a new pin. This holds
-   even when the task that started your run asks you to measure it: the
-   issue wins (see the top of this file), and you say so in the PR. Until
+   even when the task that started your run asks you to measure it: this
+   file wins, and you say so in the PR. Until
    it has been measured on the branch, the PR lists it under "Left to
    check by hand" (section 7) and says that it is not to be merged until
    the comparison has been measured on its branch and committed there.
@@ -1033,7 +1035,7 @@ change it only so that it compares **as much or more**:
   mode added for a new shape the recordings show, a request added to a
   list, a replay's written expectation following the new original
   (section 2), a test of the harness itself;
-- not allowed without a decision of the maintainer written in issue #9:
+- not allowed without a decision of the maintainer written in the PR:
   anything that compares **less**: a field ignored, a golden moved to a
   looser mode or out of its list, a tolerance widened, an entry added to
   `PENDING`, `KNOWN_FLAKY` or `DELIBERATE` (fixed rule 9), a request
@@ -1069,7 +1071,7 @@ session of section 10 nor by hand. It moves when all of these hold:
   (by the workflow's job, or by the session for what the job does not
   do), and every
   difference they found is settled: ported on the branch, accepted by the
-  maintainer in issue #9 (and, for the HTTP audit, written in
+  maintainer in the PR (and, for the HTTP audit, written in
   `docs/audit/2-http.md`), or deferred to an issue; and the test that
   reads a recording made again passes.
 
@@ -1092,8 +1094,8 @@ Then:
    now all green.
 3. Push, update the PR body, and mark the PR ready for review, unless a
    row is **asked**, it is a `major` whose clients' check (section 8,
-   check 8) does not hold, or the maintainer wrote in issue #9 that this
-   PR stays a draft until something else: then leave it a draft and say
+   check 8) does not hold, or the maintainer wrote in the PR that it
+   stays a draft until something else: then leave it a draft and say
    why in the body. A patch or minor is not held by its note on the
    clients' version.
 4. Write `next: done` in the block (section 7, "What comes next"), and

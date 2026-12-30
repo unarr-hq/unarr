@@ -15,7 +15,7 @@ use crate::db::Db;
 use crate::indexers::{status, IndexerDefinition};
 use crate::model::{Protocol, ProviderKind};
 use crate::store;
-use crate::validation::ValidationFailure;
+use crate::validation::{is_active, ValidationFailure};
 
 const KIND: ProviderKind = ProviderKind::DownloadClient;
 
@@ -86,14 +86,20 @@ impl DownloadClientService {
             .collect())
     }
 
-    /// `GetAvailableProviders`: the enabled ones.
+    /// `GetAvailableProviders`: the enabled ones with valid settings.
     pub async fn enabled(&self) -> anyhow::Result<Vec<DownloadClientDefinition>> {
         Ok(self
             .definitions()
             .await?
             .into_iter()
-            .filter(|d| d.enable)
+            .filter(|d| d.enable && is_active(self.app.name, KIND, d.id, &d.name, &d.settings.validate()))
             .collect())
+    }
+
+    /// `DownloadClientProvider.Get`: the client, when it is among the
+    /// [`enabled`](Self::enabled) ones.
+    pub async fn available(&self, id: i64) -> anyhow::Result<Option<DownloadClientDefinition>> {
+        Ok(self.enabled().await?.into_iter().find(|d| d.id == id))
     }
 
     pub async fn find(&self, id: i64) -> anyhow::Result<Option<DownloadClientDefinition>> {
@@ -314,5 +320,58 @@ fn protocol_name(protocol: Protocol) -> &'static str {
         Protocol::Usenet => "Usenet",
         Protocol::Torrent => "Torrent",
         Protocol::Unknown => "Unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Provider;
+    use serde_json::json;
+
+    /// `ProviderFactory.Active()`, in every application: a client whose
+    /// settings are not valid takes no release and is not asked for its
+    /// queue; the valid one next to it is.
+    #[tokio::test]
+    async fn a_client_with_invalid_settings_is_not_used() {
+        use crate::Personality::*;
+        for personality in [Sonarr, Radarr, Lidarr, Prowlarr] {
+            let db = Db::open_in_memory_for(personality).unwrap();
+            db.call(|conn| {
+                // The invalid one comes first by priority.
+                for (id, key) in [(1, ""), (2, "k")] {
+                    store::providers::insert_provider(
+                        conn,
+                        &Provider {
+                            kind: KIND,
+                            id,
+                            name: format!("Client {id}"),
+                            implementation: "Sabnzbd".into(),
+                            config_contract: "SabnzbdSettings".into(),
+                            settings: json!({"host": "sab", "apiKey": key}),
+                            tags: Vec::new(),
+                            attributes: json!({"enable": true, "priority": id}),
+                        },
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+            let service =
+                DownloadClientService::with_client(db, crate::http::shared().clone(), App::of(personality));
+            let now = Utc::now();
+            let handled = service.download_handling_enabled(true, now).await.unwrap();
+            assert_eq!(handled.iter().map(|d| d.id).collect::<Vec<_>>(), [2]);
+            for _ in 0..2 {
+                let picked = service
+                    .get_download_client(Protocol::Usenet, 0, true, &[], now)
+                    .await;
+                assert_eq!(picked.unwrap().unwrap().map(|d| d.id), Some(2), "{personality:?}");
+            }
+            assert!(service.available(1).await.unwrap().is_none());
+            assert!(service.available(2).await.unwrap().is_some());
+            assert_eq!(service.definitions().await.unwrap().len(), 2);
+        }
     }
 }

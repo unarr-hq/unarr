@@ -482,7 +482,10 @@ impl MovieNotifier {
             Vec::new()
         };
         defs.into_iter()
-            .filter(|d| d.enabled() && crate::notifications::is_active(&d.name, &d.validate_settings()))
+            .filter(|d| {
+                d.enabled()
+                    && crate::notifications::is_active("Radarr", d.id, &d.name, &d.validate_settings())
+            })
             .filter(|d| {
                 if blocked.contains(&d.id) {
                     tracing::debug!(notification = %d.name, "temporarily ignoring notification due to recent failures");

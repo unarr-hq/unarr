@@ -33,7 +33,7 @@ on:
         options: [radarr, sonarr, prowlarr, lidarr]
         required: true
       target:
-        description: "The release to go to, X.Y.Z.BUILD (empty: the rule of issue #9)"
+        description: "The release to go to, X.Y.Z.BUILD (empty: the newest stable one the original's update server lists)"
         type: string
         required: false
 

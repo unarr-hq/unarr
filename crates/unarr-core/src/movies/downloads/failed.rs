@@ -346,7 +346,7 @@ async fn publish_failed(
     // `DownloadEventHub.Handle(DownloadFailedEvent)`.
     if let Some(t) = t {
         if t.item.can_be_removed {
-            if let Some(definition) = downloads.clients().find(t.download_client).await? {
+            if let Some(definition) = downloads.clients().available(t.download_client).await? {
                 if definition.remove_failed_downloads {
                     let context = downloads.clients().context(now).await?;
                     let client = Client::new(&definition, &context);

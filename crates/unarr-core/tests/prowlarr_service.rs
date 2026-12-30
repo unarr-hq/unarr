@@ -243,6 +243,31 @@ async fn a_search_leaves_out_an_indexer_in_its_back_off() {
     assert_eq!(site.feeds.load(Ordering::SeqCst), 2);
 }
 
+/// `IndexerFactory.Enabled()`: an indexer whose settings are not valid is
+/// not searched, the valid one is; a search of your own for that one alone
+/// says that it is unavailable.
+#[tokio::test]
+async fn a_search_leaves_out_an_indexer_with_invalid_settings() {
+    let (service, db, site, base) = setup().await;
+    let valid = provider(1, "Newznab", &base, json!({}));
+    let mut invalid = provider(2, "Newznab", &base, json!({}));
+    invalid.settings["apiPath"] = json!("http://x.invalid/api");
+    db.call(move |c| {
+        store::providers::insert_provider(c, &valid)?;
+        store::providers::insert_provider(c, &invalid)
+    })
+    .await
+    .unwrap();
+    assert_eq!(service.search(&criteria(), Utc::now()).await.unwrap().len(), 1);
+    assert_eq!(site.feeds.load(Ordering::SeqCst), 1);
+    let own = Criteria {
+        interactive: true,
+        indexer_ids: vec![2],
+        ..criteria()
+    };
+    assert!(service.search(&own, Utc::now()).await.is_err());
+}
+
 #[tokio::test]
 async fn ages_past_what_a_date_holds_do_not_panic() {
     let (service, db, _site, base) = setup().await;
