@@ -44,7 +44,7 @@ database changes) on 30 December
 
 ## Next
 
-- **Following the originals** ([#9](https://github.com/unarr-hq/unarr/issues/9)):
+- **Following the originals** ([upstream/README.md](upstream/README.md)):
   the versions Unarr answers as are pinned in `upstream/` and followed
   release by release, one assessed pull request per personality.
 - **Lidarr's deferred work**, assessed with each new pin:
