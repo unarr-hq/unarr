@@ -480,6 +480,24 @@ async fn a_lone_archive_in_a_shared_folder_is_imported_and_the_rest_is_untouched
     }
 }
 
+/// Mularr's list does not say where a file is: it is asked for.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lone_archive_whose_client_gives_no_path_is_imported() {
+    let stage = Stage::new("no-path").await;
+    stage.mock.clients().qbittorrent_gives_no_path = true;
+    stage.grabbed(TORRENT, REMIXES_ID).await;
+    let archive = stage.lone(&remixes(|_| ""));
+
+    stage.go.store(false, Ordering::SeqCst);
+    stage.tick().await;
+    let tracked = stage.downloads.tracked(TORRENT).unwrap();
+    assert_eq!(tracked.item.output_path, None);
+    assert_eq!(tracked.output_path(), archive.to_str().unwrap());
+    stage.go.store(true, Ordering::SeqCst);
+
+    stage.imported(TORRENT, 4).await;
+}
+
 /// Each disc in an archive of its own, with a cover of the same name.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_usenet_download_with_an_archive_for_each_disc_is_imported() {

@@ -141,7 +141,7 @@ pub fn media_files(
         let Some(t) = downloads.tracked(id) else {
             return Vec::new();
         };
-        path = t.item.output_path.clone().unwrap_or_default();
+        path = t.output_path().to_string();
         tracked = Some(t);
     }
     // Not in the original: what was in the download's archives.
@@ -510,7 +510,10 @@ pub fn execute(
             decisions,
             replace_existing,
             tracked.as_ref().map(|t| &t.item),
-            tracked.as_ref().and_then(|t| t.item.output_path.as_deref()),
+            tracked
+                .as_ref()
+                .map(|t| t.output_path())
+                .filter(|p| !p.is_empty()),
             mode,
         );
         events.extend(ev);
@@ -527,7 +530,7 @@ pub fn execute(
         let Some(mut t) = downloads.tracked(&download_id) else {
             continue;
         };
-        let output = t.item.output_path.clone().unwrap_or_default();
+        let output = t.output_path().to_string();
         // With its archives still in it, the folder leaves with the client.
         if t.item.can_move_files && extracted(&download_id).is_none() {
             events.push(MusicImportEvent::FolderImported { folder: output });

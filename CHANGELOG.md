@@ -27,6 +27,9 @@ an original (issue #9) is an entry of its own. How a version is cut:
 - Sonarr, Radarr and Lidarr: *Manual Import* takes again a file that is hard
   linked in the library, for example to correct its quality, as in the
   originals.
+- Lidarr: a finished download is imported also when qBittorrent's list does not
+  say where its files are, as with Mularr. It stayed in the queue with *Download
+  doesn't contain intermediate path*.
 - Lidarr: when a scan fails at one folder, the files it had already found
   missing disappear from the interface too.
 
