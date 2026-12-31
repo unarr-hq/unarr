@@ -16,6 +16,7 @@ and every decision, [releasing.md](releasing.md) how a version is cut,
     make run-both      # Sonarr on 8989, Radarr on 7878 and Prowlarr on 9696, on the fixtures
     make compare-unusual  # the same unusual requests to the originals and to Unarr, what differs (APP=sonarr|radarr|lidarr|prowlarr)
     make compare-unusual-data  # the same with usual requests on unusual data: feeds, files on disk, rows of the database
+    make compare-unpackerr  # the same packed downloads through Unpackerr and through Unarr, what reaches the library (its workflow runs it, on request)
     make golden        # re-record the Sonarr contract-test goldens (golden-radarr, golden-prowlarr for the others)
     make bazarr        # replay Bazarr's requests against a running unarrd (bazarr-radarr for movies)
     make anonymize     # anonymised copy of a backup zip or config dir (FROM=..., APP=sonarr|radarr|prowlarr, OUT=...)

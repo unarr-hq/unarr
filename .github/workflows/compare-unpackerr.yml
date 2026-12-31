@@ -1,0 +1,75 @@
+# The same packed downloads through Unpackerr and through Unarr (issue #216):
+# `make compare-unpackerr`, on request and on a pull request that changes the
+# comparison. The table is in the job's summary. It fails when Unarr misses a
+# file that Unpackerr brings to the library.
+name: compare-unpackerr
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/compare-unpackerr.py
+      - .github/workflows/compare-unpackerr.yml
+
+permissions: {}
+
+concurrency:
+  group: compare-unpackerr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Unpackerr and rar are binaries nobody vetted: they run as a user of their
+  # own that cannot become root, with no network, as compare-unusual.yml does.
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions: {}
+    env:
+      UNPACKERR_URL: https://github.com/Unpackerr/unpackerr/releases/download/v1.1.1/unpackerr_1.1.1_linux_amd64.tar.gz
+      UNPACKERR_SHA256: 19f924e08641ba84b6f386771ca0e90fbc22823f0565fa932f2bfade4fcf9806
+      # The last rar that still writes RAR4 (7 does not), from Debian.
+      RAR_URL: https://deb.debian.org/debian/pool/non-free/r/rar/rar_6.23.orig-amd64.tar.gz
+      RAR_SHA256: a17002df0d47f65486a93fdbd84b5a50a16302f76873f88bccad0c8c126169dc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with: { toolchain: stable }
+      - name: Unpackerr, rar and the system's tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends 7zip ffmpeg
+          mkdir "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
+          curl -fsSL --retry 3 -o unpackerr.tar.gz "$UNPACKERR_URL"
+          curl -fsSL --retry 3 -o rar.tar.gz "$RAR_URL"
+          printf '%s  %s\n' "$UNPACKERR_SHA256" unpackerr.tar.gz "$RAR_SHA256" rar.tar.gz | sha256sum --check --strict
+          mkdir unpackerr rar
+          tar -xzf unpackerr.tar.gz -C unpackerr
+          tar -xzf rar.tar.gz -C rar --strip-components=1
+      - run: make build
+      # Everything that needs root, before that user runs anything.
+      - name: A user of its own, and its folders
+        run: |
+          sudo useradd --system --create-home --user-group --shell /usr/sbin/nologin unarr-checks
+          sudo install -d /srv/checks/work
+          sudo cp -a scripts tests Makefile /srv/checks/work/
+          sudo install -D -m 755 target/release/unarrd /srv/checks/work/target/release/unarrd
+          sudo install -D -m 755 -t /srv/checks/tools "$(find "$RUNNER_TEMP/tools/unpackerr" -type f -name unpackerr)" "$RUNNER_TEMP/tools/rar/rar"
+          sudo chown -R unarr-checks: /srv/checks
+          sudo chmod 700 "$HOME"
+      - name: The comparison, with no network
+        run: |
+          sudo scripts/run-unprivileged.sh unarr-checks \
+            make -s -C /srv/checks/work compare-unpackerr UNARRD=target/release/unarrd UNPACKERR=/srv/checks/tools/unpackerr RAR=/srv/checks/tools/rar
+      # The report and the logs alone, and of those what is a plain file.
+      - name: The results
+        if: ${{ !cancelled() }}
+        run: |
+          sudo scripts/copy-plain-files.sh /srv/checks/work/.cache/compare-unpackerr "$RUNNER_TEMP/results" \
+            -path ./report.md -o -path ./seen.json -o -path './logs/*.log'
+          if [ -f "$RUNNER_TEMP/results/report.md" ]; then cat "$RUNNER_TEMP/results/report.md" >>"$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: compare-unpackerr
+          path: ${{ runner.temp }}/results
+          retention-days: 30

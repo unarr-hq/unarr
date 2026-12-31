@@ -4,7 +4,7 @@ NAME  ?= unarr
 IMAGE ?= ghcr.io/unarr-hq/unarr
 TAG   ?= dev
 
-.PHONY: help build run run-both test panic-test fmt lint check deny licenses release-notes badges clean docker docker-full golden golden-radarr golden-lidarr golden-lidarr-acquisition golden-lidarr-add-missing golden-lidarr-import golden-lidarr-rename golden-lidarr-settings golden-lidarr-library golden-lidarr-manualimport golden-lidarr-retag golden-lidarr-trackfile golden-lidarr-clients golden-lidarr-pending golden-lidarr-prowlarr-sync golden-prowlarr golden-prowlarr-engine golden-prowlarr-natives golden-prowlarr-sync golden-prowlarr-writes golden-script sonarr radarr lidarr prowlarr ui ui-sonarr ui-radarr ui-lidarr ui-prowlarr prowlarr-definitions ui-present bazarr bazarr-radarr prowlarr-sync prowlarr-sync-radarr recyclarr recyclarr-radarr http-audit compare-unusual compare-unusual-data compare-unusual-new compare-unusual-baseline compare-unusual-issue anonymize scale-fixture compare-originals compare-prowlarr memory-peak route-percentiles test-scripts upstream-sonarr upstream-radarr upstream-prowlarr upstream-lidarr bump-sonarr bump-radarr bump-prowlarr bump-lidarr ui-smoke \
+.PHONY: help build run run-both test panic-test fmt lint check deny licenses release-notes badges clean docker docker-full golden golden-radarr golden-lidarr golden-lidarr-acquisition golden-lidarr-add-missing golden-lidarr-import golden-lidarr-rename golden-lidarr-settings golden-lidarr-library golden-lidarr-manualimport golden-lidarr-retag golden-lidarr-trackfile golden-lidarr-clients golden-lidarr-pending golden-lidarr-prowlarr-sync golden-prowlarr golden-prowlarr-engine golden-prowlarr-natives golden-prowlarr-sync golden-prowlarr-writes golden-script sonarr radarr lidarr prowlarr ui ui-sonarr ui-radarr ui-lidarr ui-prowlarr prowlarr-definitions ui-present bazarr bazarr-radarr prowlarr-sync prowlarr-sync-radarr recyclarr recyclarr-radarr http-audit compare-unusual compare-unusual-data compare-unusual-new compare-unusual-baseline compare-unusual-issue compare-unpackerr anonymize scale-fixture compare-originals compare-prowlarr memory-peak route-percentiles test-scripts upstream-sonarr upstream-radarr upstream-prowlarr upstream-lidarr bump-sonarr bump-radarr bump-prowlarr bump-lidarr ui-smoke \
 	upstream-plan-sonarr upstream-plan-radarr upstream-plan-prowlarr upstream-plan-lidarr upstream-announce-sonarr upstream-announce-radarr upstream-announce-prowlarr upstream-announce-lidarr \
 	upstream-assemble-sonarr upstream-assemble-radarr upstream-assemble-prowlarr upstream-assemble-lidarr upstream-pr-sonarr upstream-pr-radarr upstream-pr-prowlarr upstream-pr-lidarr \
 	upstream-apply-sonarr upstream-apply-radarr upstream-apply-prowlarr upstream-apply-lidarr upstream-prowlarr-definitions upstream-prowlarr-definitions-issue \
@@ -449,6 +449,11 @@ compare-unusual-baseline: ## Write scripts/compare-unusual-baseline.json, the di
 
 compare-unusual-issue: ## Open the issues of what compare-unusual-new found new, unless they are open (the workflow, GITHUB_TOKEN)
 	@python3 -I scripts/compare-unusual-new.py issue --reports .cache/compare-unusual-reports
+
+compare-unpackerr: ## Give the same packed downloads to unarrd with Unpackerr beside it and to unarrd that extracts, and compare what reaches the library; the table in .cache/compare-unpackerr/report.md, status 1 when Unarr misses a file that Unpackerr brings (UNPACKERR, its binary; RAR, rar 6.x; UNARRD, a binary already built; needs 7z and ffprobe)
+	@test -n "$(UNPACKERR)" -a -n "$(RAR)" || { echo "usage: make compare-unpackerr UNPACKERR=/path/to/unpackerr RAR=/path/to/rar [UNARRD=...]"; exit 2; }
+	@test -n "$(UNARRD)" || cargo build --bin unarrd
+	@python3 -I scripts/compare-unpackerr.py --unarrd $(or $(UNARRD),target/debug/unarrd) --unpackerr $(UNPACKERR) --rar $(RAR)
 
 anonymize: ## Anonymised copy of a Sonarr, Radarr, Prowlarr or Lidarr backup zip or config dir (FROM=..., APP=sonarr, OUT=.cache/anonymized)
 	@test -n "$(FROM)" || { echo "usage: make anonymize FROM=backup.zip [APP=radarr|prowlarr|lidarr] [OUT=dir]"; exit 2; }
