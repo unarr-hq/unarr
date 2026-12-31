@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rars::{ArchiveReadOptions, ArchiveReader as RarReader, ErrorKind};
+use rars::{ArchiveReadOptions, ArchiveReader as RarReader, ErrorKind, LimitKind};
 
 use super::Disk;
 use crate::sync::Recover;
@@ -326,15 +326,7 @@ impl Extraction<'_> {
     }
 
     fn rar(&self) -> Result<(), Stop> {
-        let stop = |e: rars::Error| match e.kind() {
-            ErrorKind::PasswordRequired => failed(PASSWORD_NEEDED),
-            ErrorKind::BadPassword => failed(PASSWORD_WRONG),
-            ErrorKind::ResourceLimit => match e.limit_detail() {
-                Some(limit) => Stop::Memory(limit.required),
-                None => failed(e),
-            },
-            _ => failed(e),
-        };
+        let stop = |e| rar_stop(e, self.memory);
         let options = ArchiveReadOptions::with_optional_password(self.password.map(str::as_bytes))
             .with_max_rar50_dictionary_bytes(self.memory)
             .with_max_reader_workspace_bytes(self.memory)
@@ -472,6 +464,24 @@ impl Extraction<'_> {
         self.guard.room_for(0)?;
         let mut contents = self.unpacked(packing)?;
         Ok(self.write(name.as_bytes(), &mut contents, None)?)
+    }
+}
+
+/// A RAR that asks for more than the `memory` it was given can wait for it.
+/// The library has limits of its own, which more memory does not move.
+pub(super) fn rar_stop(e: rars::Error, memory: u64) -> Stop {
+    match e.kind() {
+        ErrorKind::PasswordRequired => failed(PASSWORD_NEEDED),
+        ErrorKind::BadPassword => failed(PASSWORD_WRONG),
+        _ => match e.limit_detail() {
+            Some(limit)
+                if matches!(limit.kind, LimitKind::Rar50Dictionary | LimitKind::CodecWorkspace)
+                    && limit.required > memory =>
+            {
+                Stop::Memory(limit.required)
+            }
+            _ => failed(e),
+        },
     }
 }
 

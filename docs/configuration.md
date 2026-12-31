@@ -35,10 +35,10 @@ such as Unpackerr is not needed: stop it before you turn this on.
 - The files are extracted into a hidden folder beside the download, moved
   from there into the library, and the hidden folder is deleted. The download
   is not changed, so a torrent goes on seeding.
-- While it is extracted, the download stays in the queue with a message that
-  says so. A failed extraction is tried again three times, five minutes
-  apart. Then the queue shows the reason, and it is tried again only after a
-  restart of Unarr.
+- While it is extracted, the queue shows the download as waiting to import.
+  The log says what is being extracted. A failed extraction is tried again
+  three times, five minutes apart. Then the queue shows the reason, and it is
+  tried again only after a restart of Unarr.
 - One archive is extracted at a time. An archive that needs more memory or
   more disk space than there is waits, and the queue says how much it needs.
 - When an archive has a password, put it in the name of the download:

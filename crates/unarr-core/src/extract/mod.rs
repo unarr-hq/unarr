@@ -397,6 +397,7 @@ impl Extractor {
             let cancelled = job.cancelled.clone();
             drop(jobs);
             tracing::dispatcher::with_default(&log, || {
+                tracing::info!("Extracting the archives of {}", file_name(&download));
                 let run = Run {
                     extractor: self,
                     key: &key,

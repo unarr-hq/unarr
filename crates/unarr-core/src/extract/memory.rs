@@ -50,14 +50,14 @@ fn group_available(root: &Path, line: &str) -> Option<u64> {
             root.to_path_buf(),
             "memory.max",
             "memory.current",
-            "inactive_file",
+            ["inactive_file", "active_file"],
         )
     } else if controllers.split(',').any(|c| c == "memory") {
         (
             root.join("memory"),
             "memory.limit_in_bytes",
             "memory.usage_in_bytes",
-            "total_inactive_file",
+            ["total_inactive_file", "total_active_file"],
         )
     } else {
         return None;
@@ -71,9 +71,10 @@ fn group_available(root: &Path, line: &str) -> Option<u64> {
             let limit = number(&group.join(limit))?;
             let used = number(&group.join(used))?;
             // Files kept in memory count as used, and are let go when it
-            // is needed.
+            // is needed, those read more than once too.
             let stat = std::fs::read_to_string(group.join("memory.stat")).unwrap_or_default();
-            let used = used.saturating_sub(field(&stat, reclaimable).unwrap_or(0));
+            let files: u64 = reclaimable.iter().filter_map(|name| field(&stat, name)).sum();
+            let used = used.saturating_sub(files);
             Some(limit.saturating_sub(used))
         })
         .min()
@@ -115,7 +116,10 @@ mod tests {
             ("cgroup/app/inner/memory.current", "1\n"),
             ("cgroup/app/memory.max", "536870912\n"),
             ("cgroup/app/memory.current", "314572800\n"),
-            ("cgroup/app/memory.stat", "anon 1\ninactive_file 104857600\n"),
+            (
+                "cgroup/app/memory.stat",
+                "anon 1\ninactive_file 73400320\nactive_file 31457280\n",
+            ),
         ];
         assert_eq!(system("v2", &v2), 312 * MB - MARGIN);
         let v1 = [
@@ -124,8 +128,11 @@ mod tests {
             // The path is the host's: here the container's group is the top.
             ("cgroup/memory/memory.limit_in_bytes", "268435456\n"),
             ("cgroup/memory/memory.usage_in_bytes", "104857600\n"),
-            ("cgroup/memory/memory.stat", "total_inactive_file 0\n"),
+            (
+                "cgroup/memory/memory.stat",
+                "active_file 1\ntotal_inactive_file 10485760\ntotal_active_file 20971520\n",
+            ),
         ];
-        assert_eq!(system("v1", &v1), 156 * MB - MARGIN);
+        assert_eq!(system("v1", &v1), 186 * MB - MARGIN);
     }
 }

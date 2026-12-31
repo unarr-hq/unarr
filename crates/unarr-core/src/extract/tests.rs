@@ -650,6 +650,18 @@ fn an_archive_that_needs_more_memory_waits_for_it() {
     }
 }
 
+/// It would wait for memory that is there already, or that is of no use.
+#[test]
+fn a_limit_that_is_not_the_memory_is_a_failure() {
+    let limit = 64 * 1024 * 1024;
+    for required in [2 * limit, 5 * GB] {
+        let e = rars::Error::Rar50BufferedDecodeLimitExceeded { limit, required };
+        assert!(matches!(archive::rar_stop(e, GB), Stop::Failed(_)));
+    }
+    let dictionary = |required| rars::Error::Rar50DictionaryLimitExceeded { limit: GB, required };
+    assert!(matches!(archive::rar_stop(dictionary(2 * GB), GB), Stop::Memory(n) if n == 2 * GB));
+}
+
 #[test]
 fn an_archive_that_needs_more_disk_waits_for_it() {
     let place = Place::new("disk");
