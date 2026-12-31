@@ -81,17 +81,6 @@ pub fn check(conn: &rusqlite::Connection, t: &mut TrackedAlbumDownload) -> anyho
     Ok(())
 }
 
-/// `ArtistService.ArtistPathExists`.
-fn artist_path_exists(db: &Db, path: &str) -> bool {
-    let path = path.to_string();
-    db.call_blocking(move |conn| {
-        Ok(store::list_artists(conn)?
-            .iter()
-            .any(|a| crate::mediafiles::path_equals(&a.path, &path)))
-    })
-    .unwrap_or(false)
-}
-
 /// `CheckEmptyResultForIssue`.
 fn empty_result_issue(folder: &str) -> Option<TrackImportResult> {
     let files = crate::mediafiles::transfer::files_under(Path::new(folder))
@@ -184,7 +173,11 @@ pub fn process_path(
         ..Default::default()
     };
     if Path::new(path).is_dir() {
-        if artist_path_exists(&env.db, path) {
+        let folder = path.to_string();
+        let of_artist = env
+            .db
+            .call_blocking(move |conn| crate::music::manage::artist_path_exists(conn, &folder));
+        if of_artist.unwrap_or(false) {
             tracing::warn!("Unable to process folder that is mapped to an existing artist");
             return (
                 vec![TrackImportResult::rejected(
