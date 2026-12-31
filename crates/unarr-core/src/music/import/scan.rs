@@ -174,10 +174,13 @@ fn clean(
     unlinked
 }
 
-/// `Scan(folders, filter, addNewArtists, artistIds)`. Returns the events
-/// and the command's last message.
-pub fn scan(env: &DecisionEnv, options: &ScanOptions) -> anyhow::Result<(Vec<MusicImportEvent>, String)> {
-    let mut events = Vec::new();
+/// `Scan(folders, filter, addNewArtists, artistIds)`. Returns the command's
+/// last message; what a scan that fails had done is in `events` too.
+pub fn scan(
+    env: &DecisionEnv,
+    options: &ScanOptions,
+    events: &mut Vec<MusicImportEvent>,
+) -> anyhow::Result<String> {
     let folders: Vec<String> = match &options.folders {
         Some(f) => f.clone(),
         None => env
@@ -211,7 +214,7 @@ pub fn scan(env: &DecisionEnv, options: &ScanOptions) -> anyhow::Result<(Vec<Mus
         };
         let Some(root) = root else {
             tracing::error!("Not scanning {folder}, it's not a subdirectory of a defined root folder");
-            return Ok((events, message));
+            return Ok(message);
         };
         let unreadable = || format!("The folder {folder} cannot be read");
         let exists =
@@ -219,16 +222,16 @@ pub fn scan(env: &DecisionEnv, options: &ScanOptions) -> anyhow::Result<(Vec<Mus
         if !exists {
             if !Path::new(&root).is_dir() {
                 tracing::warn!("Artists' root folder ({root}) doesn't exist.");
-                return Ok((events, message));
+                return Ok(message);
             }
             if crate::mediafiles::transfer::folder_empty(Path::new(&root))
                 .with_context(|| format!("Artists' root folder ({root}) cannot be read"))?
             {
                 tracing::warn!("Artists' root folder ({root}) is empty.");
-                return Ok((events, message));
+                return Ok(message);
             }
             tracing::debug!("Specified scan folder ({folder}) doesn't exist.");
-            unlinked |= clean(env, folder, &[], keep_empty, &mut events);
+            unlinked |= clean(env, folder, &[], keep_empty, events);
             continue;
         }
         message = format!("Scanning {folder}");
@@ -238,7 +241,7 @@ pub fn scan(env: &DecisionEnv, options: &ScanOptions) -> anyhow::Result<(Vec<Mus
             tracing::warn!("Scan folder {folder} is empty.");
             continue;
         }
-        unlinked |= clean(env, folder, &files, keep_empty, &mut events);
+        unlinked |= clean(env, folder, &files, keep_empty, events);
         // One that cannot be looked at would be read as empty, of no quality.
         media_files.extend(files.into_iter().filter(|f| std::fs::metadata(f).is_ok()));
     }
@@ -352,5 +355,5 @@ pub fn scan(env: &DecisionEnv, options: &ScanOptions) -> anyhow::Result<(Vec<Mus
             artist_id: *artist_id,
         });
     }
-    Ok((events, message))
+    Ok(message)
 }
