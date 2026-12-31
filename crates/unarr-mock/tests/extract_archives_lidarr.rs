@@ -598,6 +598,33 @@ async fn an_album_that_was_not_grabbed_is_left_to_the_user() {
     }
 }
 
+/// In the archive, or beside one with nothing to import.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_executable_in_place_of_the_album_is_told() {
+    let stage = Stage::new("executable").await;
+    let program = ("remixes.exe".to_string(), b"x".to_vec());
+    let archive = stage.lone(std::slice::from_ref(&program));
+    let folder = stage.completed(USENET, REMIXES);
+    write(
+        &folder.join("a.rar"),
+        &rar(&[("cover.jpg".into(), b"x".to_vec())]),
+    );
+    write(&folder.join(&program.0), &program.1);
+    for id in [TORRENT, USENET] {
+        let warned = |_: &Stage, t: Option<&TrackedAlbumDownload>| {
+            t.is_some_and(|t| t.status == TrackedDownloadStatus::Warning)
+        };
+        stage.until(id, warned).await;
+        let t = stage.downloads.tracked(id).unwrap();
+        assert_eq!(t.state, TrackedDownloadState::ImportPending);
+        assert_eq!(t.status_messages.len(), 1);
+        assert_eq!(t.status_messages[0].title, "Caution: Found executable file");
+    }
+    assert!(stage.library().is_empty());
+    assert_eq!(stage.notified(), Vec::<String>::new());
+    assert!(archive.is_file() && folder.is_dir());
+}
+
 /// The original records the failure of an archive it cannot read, and does
 /// not try again.
 #[tokio::test(flavor = "multi_thread")]

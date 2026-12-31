@@ -93,12 +93,17 @@ fn artist_path_exists(db: &Db, path: &str) -> bool {
     .unwrap_or(false)
 }
 
-/// `CheckEmptyResultForIssue`.
-fn empty_result_issue(folder: &str) -> Option<TrackImportResult> {
-    let files = crate::mediafiles::transfer::files_under(Path::new(folder))
-        .inspect_err(|e| tracing::error!(error = %e, "Unable to read {folder}"))
-        .ok()?;
-    let has = |exts: &[&str]| {
+/// `CheckEmptyResultForIssue`. `loose`: a folder whose archives are extracted
+/// into the first, so that only an executable in it is an issue.
+fn empty_result_issue(folder: &str, loose: Option<&str>) -> Option<TrackImportResult> {
+    let list = |folder: &str| {
+        crate::mediafiles::transfer::files_under(Path::new(folder))
+            .inspect_err(|e| tracing::error!(error = %e, "Unable to read {folder}"))
+            .ok()
+    };
+    let files = list(folder)?;
+    let loose = loose.and_then(list).unwrap_or_default();
+    let has = |files: &[std::path::PathBuf], exts: &[&str]| {
         files.iter().any(|f| {
             let ext = f
                 .extension()
@@ -107,15 +112,17 @@ fn empty_result_issue(folder: &str) -> Option<TrackImportResult> {
             exts.contains(&ext.as_str())
         })
     };
-    if has(&[
+    let executables = &[
         ".exe", ".bat", ".cmd", ".com", ".scr", ".msi", ".ps1", ".vbs", ".jar", ".sh",
-    ]) {
+    ];
+    if has(&files, executables) || has(&loose, executables) {
         return Some(TrackImportResult::rejected("Caution: Found executable file"));
     }
-    if has(&[
+    let archives = &[
         ".7z", ".bz2", ".gz", ".r00", ".rar", ".tar.bz2", ".tar.gz", ".tar", ".tb2", ".tbz2", ".tgz", ".zip",
         ".zipx",
-    ]) {
+    ];
+    if has(&files, archives) {
         return Some(TrackImportResult::rejected(
             "Found archive file, might need to be extracted",
         ));
@@ -214,7 +221,7 @@ pub fn process_path(
                 folder: path.to_string(),
             });
         } else if results.is_empty() {
-            results.extend(empty_result_issue(path));
+            results.extend(empty_result_issue(path, None));
         }
         return (results, events);
     }
@@ -290,7 +297,8 @@ fn process_extracted(
         ImportMode::Auto,
     );
     if results.is_empty() {
-        results.extend(empty_result_issue(&trees.extracted));
+        let loose = Some(trees.download.as_str()).filter(|path| Path::new(path).is_dir());
+        results.extend(empty_result_issue(&trees.extracted, loose));
     }
     // The archives are still in the folder, which leaves with the client.
     (results, events)
