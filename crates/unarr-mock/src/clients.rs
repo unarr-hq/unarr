@@ -112,6 +112,9 @@ pub struct ClientState {
     pub qbittorrent_without_dht: bool,
     /// qBittorrent set to remove a torrent at its share limit.
     pub qbittorrent_removes_at_the_limit: bool,
+    /// qBittorrent on API 2.0, as Mularr answers: its list does not say where
+    /// the files are.
+    pub qbittorrent_gives_no_path: bool,
     pub transmission: Vec<Item>,
     /// What the notification targets received, oldest first.
     pub notifications: Vec<Value>,
@@ -148,6 +151,7 @@ impl Default for ClientState {
             qbittorrent_categories: BTreeMap::new(),
             qbittorrent_without_dht: false,
             qbittorrent_removes_at_the_limit: false,
+            qbittorrent_gives_no_path: false,
             transmission: Vec::new(),
             notifications: Vec::new(),
             downloads: "/downloads".into(),
@@ -1303,6 +1307,7 @@ fn qbittorrent(
         }
     };
     match rest {
+        "app/webapiVersion" if state.qbittorrent_gives_no_path => text("2.0", "webapiVersion"),
         "app/webapiVersion" => text("2.11.4", "webapiVersion"),
         "app/version" => text("v5.1.2", "version"),
         "app/preferences" => json_ok(
@@ -1338,7 +1343,11 @@ fn qbittorrent(
                         ItemState::Failed => "error",
                     };
                     let save = save_path(t);
-                    json!({"hash": t.id.to_ascii_lowercase(), "name": t.title, "size": t.size, "progress": progress, "eta": if progress >= 1.0 { 8640000 } else { 600 }, "state": state_name, "category": t.category, "save_path": save, "content_path": format!("{save}{}", t.title), "ratio": if progress < 1.0 { 0.0 } else { 1.0 }, "ratio_limit": -2, "seeding_time_limit": -2, "inactive_seeding_time_limit": -2, "last_activity": 1736478720, "added_on": 1736478720})
+                    let mut row = json!({"hash": t.id.to_ascii_lowercase(), "name": t.title, "size": t.size, "progress": progress, "eta": if progress >= 1.0 { 8640000 } else { 600 }, "state": state_name, "category": t.category, "save_path": save, "content_path": format!("{save}{}", t.title), "ratio": if progress < 1.0 { 0.0 } else { 1.0 }, "ratio_limit": -2, "seeding_time_limit": -2, "inactive_seeding_time_limit": -2, "last_activity": 1736478720, "added_on": 1736478720});
+                    if state.qbittorrent_gives_no_path {
+                        row.as_object_mut().unwrap().remove("content_path");
+                    }
+                    row
                 })
                 .collect();
             json_ok(Value::Array(out), "info")
