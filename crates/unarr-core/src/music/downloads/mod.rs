@@ -148,7 +148,12 @@ impl MusicDownloads {
         let clients = self.clients();
         let definitions = clients.download_handling_enabled(true, now).await?;
         let context = clients.context(now).await?;
-        let mut fetched: Vec<(DownloadClientDefinition, DownloadClientItem)> = Vec::new();
+        // What each client holds, with the import path of completed items.
+        let mut fetched: Vec<(
+            DownloadClientDefinition,
+            DownloadClientItem,
+            Option<DownloadClientItem>,
+        )> = Vec::new();
         let mut answered: Vec<i64> = Vec::new();
         for definition in definitions {
             let client = Client::new(&definition, &context);
@@ -156,7 +161,14 @@ impl MusicDownloads {
                 Ok(items) => {
                     clients.record_success(definition.id).await;
                     answered.push(definition.id);
-                    fetched.extend(items.into_iter().map(|i| (definition.clone(), i)));
+                    for item in items {
+                        let import_item = if item.status == DownloadItemStatus::Completed {
+                            client.import_item(&item).await.ok()
+                        } else {
+                            None
+                        };
+                        fetched.push((definition.clone(), item, import_item));
+                    }
                 }
                 Err(e) => {
                     clients.record_failure(definition.id, now).await;
@@ -171,7 +183,7 @@ impl MusicDownloads {
                 let config = crate::store::config::MediaManagementConfig::load(conn)?;
                 let lookup = StoreMusicLookup::new(conn);
                 let mut out = Vec::new();
-                for (definition, item) in fetched {
+                for (definition, item, import_item) in fetched {
                     let previous = existing
                         .iter()
                         .find(|t| t.item.download_id == item.download_id)
@@ -179,6 +191,9 @@ impl MusicDownloads {
                     let title = item.title.clone();
                     match tracked::track(conn, &lookup, &definition, item, previous) {
                         Ok(mut t) => {
+                            if import_item.is_some() {
+                                t.import_item = import_item.map(Box::new);
+                            }
                             if t.state == TrackedDownloadState::Downloading {
                                 failed::check(conn, &mut t)?;
                             }

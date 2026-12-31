@@ -30,7 +30,7 @@ use crate::music::store::{self, Artist};
 
 /// `ValidatePath`.
 fn validate_path(t: &mut TrackedAlbumDownload) -> bool {
-    let output = t.item.output_path.clone().unwrap_or_default();
+    let output = t.output_path().to_string();
     if output.is_empty() {
         t.warn("Download doesn't contain intermediate path, Skipping.");
         return false;
@@ -518,10 +518,10 @@ pub(super) const APP: &str = "lidarr";
 /// Where the archives of a download are, their extraction started if it was
 /// not.
 fn extraction(extractor: &Arc<Extractor>, t: &TrackedAlbumDownload, now: DateTime<Utc>) -> Extraction {
-    let path = t.item.output_path.as_deref().filter(|p| !p.is_empty());
-    path.map_or(Extraction::Nothing, |path| {
-        extractor.check(APP, t.download_id(), Path::new(path), now)
-    })
+    match t.output_path() {
+        "" => Extraction::Nothing,
+        path => extractor.check(APP, t.download_id(), Path::new(path), now),
+    }
 }
 
 /// Whether the import of a download failed because it is a lone archive: the
@@ -585,7 +585,7 @@ fn tidy_extracted(extractor: &Extractor, tracked: &[TrackedAlbumDownload]) {
         .iter()
         .map(|t| Tracked {
             id: t.download_id().to_string(),
-            path: t.item.output_path.clone().filter(|p| !p.is_empty()),
+            path: Some(t.output_path().to_string()).filter(|p| !p.is_empty()),
             standing: match t.state {
                 TrackedDownloadState::Imported => Standing::Imported {
                     may_delete: t.item.can_move_files,
@@ -619,10 +619,10 @@ pub fn import(
         return events;
     };
     t.state = TrackedDownloadState::Importing;
-    let output = t.item.output_path.clone().unwrap_or_default();
+    let output = t.output_path().to_string();
     let (results, ev) = match trees {
-        Some(trees) => process_extracted(env, trees, &artist, &t.item),
-        None => process_path(env, &output, ImportMode::Auto, &artist, Some(&t.item)),
+        Some(trees) => process_extracted(env, trees, &artist, t.import_item()),
+        None => process_path(env, &output, ImportMode::Auto, &artist, Some(t.import_item())),
     };
     events.extend(ev);
     // The original takes one track of the album for the whole of it, and the

@@ -31,6 +31,9 @@ pub mod download_event {
 pub struct TrackedAlbumDownload {
     pub download_client: i64,
     pub item: DownloadClientItem,
+    /// `ImportItem`: the item with the path of its files, once the client was
+    /// asked for it ([`Self::import_item`]).
+    pub import_item: Option<Box<DownloadClientItem>>,
     pub state: TrackedDownloadState,
     pub status: TrackedDownloadStatus,
     /// Shared with the queue items made of it.
@@ -53,6 +56,7 @@ impl TrackedAlbumDownload {
             download_client: definition.id,
             protocol: definition.protocol(),
             item,
+            import_item: None,
             state: TrackedDownloadState::Downloading,
             status: TrackedDownloadStatus::Ok,
             remote: None,
@@ -76,6 +80,17 @@ impl TrackedAlbumDownload {
 
     pub fn download_id(&self) -> &str {
         &self.item.download_id
+    }
+
+    /// The item to import from. A client may not say in its list where the
+    /// files are (qBittorrent before 2.6.1 of its API, Mularr).
+    pub fn import_item(&self) -> &DownloadClientItem {
+        self.import_item.as_deref().unwrap_or(&self.item)
+    }
+
+    /// The folder or the file to import, empty when the client does not say.
+    pub fn output_path(&self) -> &str {
+        self.import_item().output_path.as_deref().unwrap_or_default()
     }
 }
 
