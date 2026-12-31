@@ -103,7 +103,8 @@ pub enum Extraction {
     Working(String),
     /// Wait: there is no room for it now. It starts when there is.
     NoRoom(String),
-    /// Go on without: it failed, and is not tried again before a restart.
+    /// Go on without: it failed, and is not tried again before a restart, or
+    /// before the volumes of a lone archive change.
     Failed(String),
     /// Import both.
     Done(Trees),
@@ -163,8 +164,11 @@ struct Job {
     state: State,
     failures: u32,
     cancelled: Arc<AtomicBool>,
-    /// The files of the download's archives, once extracted.
+    /// The files of the download's archives, once extracted: not the volumes
+    /// beside a lone archive, which are downloads of their own.
     archives: Vec<PathBuf>,
+    /// The volumes of a lone archive at the last try, with their sizes.
+    tried: Vec<(PathBuf, u64)>,
     /// Imported, but not every file: the folder stays with the download.
     kept: bool,
     /// The log of the application that asked.
@@ -262,6 +266,7 @@ impl Extractor {
                 failures: 0,
                 cancelled: Arc::default(),
                 archives: Vec::new(),
+                tried: Vec::new(),
                 kept: false,
                 log: tracing::dispatcher::get_default(Clone::clone),
             };
@@ -274,6 +279,14 @@ impl Extractor {
                 reason: "the extracted files are gone".into(),
                 again_at: Some(now),
             };
+        }
+        if let State::Failed { again_at, .. } = &mut job.state {
+            // A volume that was missing can come later: one more try, not at
+            // once, for it may still be growing.
+            if job.failures > RETRIES && lone_volumes(download) != job.tried {
+                job.failures = RETRIES;
+                *again_at = None;
+            }
         }
         let told = match &mut job.state {
             State::Waiting => Extraction::Working("Waiting for its turn to be extracted".into()),
@@ -392,6 +405,7 @@ impl Extractor {
                 return;
             };
             job.state = State::Running("Extracting".into());
+            job.tried = lone_volumes(&job.download);
             let (key, number, log) = (key.clone(), job.number, job.log.clone());
             let (download, outer, root) = (job.download.clone(), job.outer.clone(), job.root.clone());
             let cancelled = job.cancelled.clone();
@@ -431,6 +445,7 @@ impl Extractor {
             Ok(archives) => {
                 tracing::info!("Extracted the archives of {}", job.download.display());
                 job.archives = archives;
+                job.archives.retain(|file| file.starts_with(&job.download));
                 State::Done
             }
             Err(Trouble { archive, stop }) => {
@@ -612,6 +627,21 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
+}
+
+/// The volumes of a download that is an archive with no folder, with their
+/// sizes: the ones beside it come and go on their own. None for a folder.
+fn lone_volumes(download: &Path) -> Vec<(PathBuf, u64)> {
+    if !download.is_file() {
+        return Vec::new();
+    }
+    archive::volumes(download)
+        .into_iter()
+        .map(|file| {
+            let size = std::fs::metadata(&file).map_or(0, |m| m.len());
+            (file, size)
+        })
+        .collect()
 }
 
 /// `{{password}}` in the path of a download.

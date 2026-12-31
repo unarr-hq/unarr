@@ -368,6 +368,11 @@ fn upgrade(
 /// The file's path relative to the download's folder, when the download
 /// holds it; `None` otherwise, the local movie's own path standing.
 fn path_in_download(item: Option<&DownloadClientItem>, local: &LocalMovie) -> Option<String> {
+    if let Some(trees) = local.trees.as_ref().filter(|_| local.is_extracted()) {
+        // As if it had been extracted into the download.
+        let folder = parent_path(&trees.extracted)?;
+        return Some(relative_path(folder, &local.path).to_string());
+    }
     let output = item
         .and_then(|i| i.output_path.as_deref())
         .filter(|o| !o.is_empty())?;
@@ -409,11 +414,13 @@ fn import_one(
             file.indexer_flags = flags;
         }
     }
-    let copy_only = match mode {
+    let read_only = match mode {
         ImportMode::Auto => item.is_some_and(|i| !i.can_move_files),
         ImportMode::Move => false,
         ImportMode::Copy => true,
-    } || transfer::is_linked_from_outside(folder, &local.path);
+    };
+    let copy_only =
+        !local.is_extracted() && (read_only || transfer::is_linked_from_outside(folder, &local.path));
     let metadata_id = movie.metadata.id;
     let translations = db.call_blocking(move |conn| store::translation_titles(conn, metadata_id))?;
     let mut old_files = Vec::new();
@@ -471,7 +478,8 @@ fn import_one(
         m.movie_file_id = added.id;
     }
     if new_download && (!local.script_imported || local.should_import_extras) {
-        if let Err(e) = super::extras::import_movie(db, &env.config, local, &added, copy_only, now) {
+        let read_only = read_only || copy_only;
+        if let Err(e) = super::extras::import_movie(db, &env.config, local, &added, read_only, now) {
             tracing::warn!(error = %format!("{e:#}"), "Failed to import the extra files of {}", local.path);
         }
     }

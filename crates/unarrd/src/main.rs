@@ -109,7 +109,7 @@ struct Args {
     lidarr_backlog_count: u32,
 
     /// Extract the archives of completed downloads and import what is in
-    /// them. Sonarr only, for now.
+    /// them. Sonarr and Radarr only, for now.
     #[arg(long, env = "UNARR_EXTRACT_ARCHIVES", value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set, default_value = "false", num_args = 0..=1, default_missing_value = "true")]
     extract_archives: bool,
     /// After everything in a download is imported, delete its archives too.

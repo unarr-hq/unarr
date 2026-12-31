@@ -488,6 +488,34 @@ fn an_archive_that_is_whole_at_a_later_try_is_extracted() {
     assert!(matches!(place.settle("Show", later), Extraction::Done(_)));
 }
 
+/// In a folder all downloads share, the other volumes are downloads of their
+/// own: they can come days later, and are not ours to delete.
+#[test]
+fn a_lone_volume_is_tried_again_when_the_others_come_and_they_stay() {
+    let place = Place::deleting("lone-volume", true);
+    let volume = |n: usize| format!("multivol.part{n}.rar");
+    place.write(&volume(1), &fixture(&volume(1)));
+    let mut at = now();
+    while !matches!(place.settle(&volume(1), at), Extraction::Failed(_)) {
+        assert!(at < now() + TimeDelta::hours(1));
+        at += RETRY_AFTER;
+        place.check(&volume(1), at);
+    }
+    at += TimeDelta::days(1);
+    assert!(matches!(place.settle(&volume(1), at), Extraction::Failed(_)));
+    for n in 2..=3 {
+        place.write(&volume(n), &fixture(&volume(n)));
+    }
+    // Not at once.
+    assert!(matches!(place.settle(&volume(1), at), Extraction::Working(_)));
+    at += RETRY_AFTER;
+    place.check(&volume(1), at);
+    assert!(matches!(place.settle(&volume(1), at), Extraction::Done(_)));
+    place.tidy(Standing::Imported { may_delete: true }, true);
+    let left = files(&place.root).into_keys().collect::<Vec<_>>();
+    assert_eq!(left, [volume(2), volume(3)]);
+}
+
 #[test]
 fn damaged_and_cut_archives_leave_nothing() {
     let (one, two) = (noise(1, 50_000), noise(2, 50_000));

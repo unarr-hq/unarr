@@ -4343,8 +4343,8 @@ What the comparison on unusual data found, and Unarr keeps as it is:
 ## 34. The archives of completed downloads (issue #216)
 
 The originals do not extract archives; users run Unpackerr beside them. With
-`UNARR_EXTRACT_ARCHIVES`, off by default, Unarr does it (`unarr-core`,
-`extract`). *Differs*, only when it is on.
+`UNARR_EXTRACT_ARCHIVES`, off by default, Unarr does it for Sonarr and Radarr
+(`unarr-core`, `extract`). *Differs*, only when it is on.
 
 - **One extractor for the process**, on a thread of its own, one archive at a
   time whatever the application. The import asks where a download is
@@ -4370,3 +4370,17 @@ The originals do not extract archives; users run Unpackerr beside them. With
   first among the warnings.
 - **No room is a warning, not a failure**: it costs no try, and the extraction
   starts by itself when there is enough.
+- **A lone archive owns only itself.** In a folder shared by all the downloads
+  the other volumes of a set are other downloads: they are read, never deleted,
+  and a set that failed is tried again when they change.
+- **Lidarr: complete means every track.** The original takes a download for
+  imported when one track of its album is, and the client then deletes the
+  rest. With extracted files, one that is not imported leaves the download in
+  the queue as *Import Failed*. An album that is not the one grabbed is
+  rejected.
+- **Lidarr: one album in several folders.** Files are matched folder by folder,
+  as in the original. When that leaves some out, they are tried as one release:
+  some can be packed and some not, or each disc can have its own archive.
+- **Lidarr: an old failure is tried again.** The original records that it cannot
+  read a lone archive and stops there. With the extraction on, such a download
+  is imported.

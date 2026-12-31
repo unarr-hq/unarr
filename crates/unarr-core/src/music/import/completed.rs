@@ -21,6 +21,7 @@ use crate::downloadclients::download::may_delete_imported_folder;
 use crate::downloadclients::{Client, DownloadClientItem, DownloadItemStatus};
 use crate::downloads::grab::file_flag_names;
 use crate::downloads::{StatusMessage, TrackedDownloadState, TrackedDownloadStatus};
+use crate::extract::{Extraction, Extractor, Standing, Tracked, Trees};
 use crate::mediafiles::local::{ImportMode, ImportResultType};
 use crate::music::decision::{history_event, protocol_name};
 use crate::music::downloads::tracked::{download_event, history_by_download_id, TrackedAlbumDownload};
@@ -81,12 +82,24 @@ pub fn check(conn: &rusqlite::Connection, t: &mut TrackedAlbumDownload) -> anyho
     Ok(())
 }
 
-/// `CheckEmptyResultForIssue`.
-fn empty_result_issue(folder: &str) -> Option<TrackImportResult> {
-    let files = crate::mediafiles::transfer::files_under(Path::new(folder))
-        .inspect_err(|e| tracing::error!(error = %e, "Unable to read {folder}"))
-        .ok()?;
-    let has = |exts: &[&str]| {
+/// `ArtistService.ArtistPathExists`.
+fn artist_path_exists(db: &Db, path: &str) -> bool {
+    let path = path.to_string();
+    db.call_blocking(move |conn| crate::music::manage::artist_path_exists(conn, &path))
+        .unwrap_or(false)
+}
+
+/// `CheckEmptyResultForIssue`. `loose`: a folder whose archives are extracted
+/// into the first, so that only an executable in it is an issue.
+fn empty_result_issue(folder: &str, loose: Option<&str>) -> Option<TrackImportResult> {
+    let list = |folder: &str| {
+        crate::mediafiles::transfer::files_under(Path::new(folder))
+            .inspect_err(|e| tracing::error!(error = %e, "Unable to read {folder}"))
+            .ok()
+    };
+    let files = list(folder)?;
+    let loose = loose.and_then(list).unwrap_or_default();
+    let has = |files: &[std::path::PathBuf], exts: &[&str]| {
         files.iter().any(|f| {
             let ext = f
                 .extension()
@@ -95,15 +108,17 @@ fn empty_result_issue(folder: &str) -> Option<TrackImportResult> {
             exts.contains(&ext.as_str())
         })
     };
-    if has(&[
+    let executables = &[
         ".exe", ".bat", ".cmd", ".com", ".scr", ".msi", ".ps1", ".vbs", ".jar", ".sh",
-    ]) {
+    ];
+    if has(&files, executables) || has(&loose, executables) {
         return Some(TrackImportResult::rejected("Caution: Found executable file"));
     }
-    if has(&[
+    let archives = &[
         ".7z", ".bz2", ".gz", ".r00", ".rar", ".tar.bz2", ".tar.gz", ".tar", ".tb2", ".tbz2", ".tgz", ".zip",
         ".zipx",
-    ]) {
+    ];
+    if has(&files, archives) {
         return Some(TrackImportResult::rejected(
             "Found archive file, might need to be extracted",
         ));
@@ -173,11 +188,7 @@ pub fn process_path(
         ..Default::default()
     };
     if Path::new(path).is_dir() {
-        let folder = path.to_string();
-        let of_artist = env
-            .db
-            .call_blocking(move |conn| crate::music::manage::artist_path_exists(conn, &folder));
-        if of_artist.unwrap_or(false) {
+        if artist_path_exists(&env.db, path) {
             tracing::warn!("Unable to process folder that is mapped to an existing artist");
             return (
                 vec![TrackImportResult::rejected(
@@ -206,7 +217,7 @@ pub fn process_path(
                 folder: path.to_string(),
             });
         } else if results.is_empty() {
-            results.extend(empty_result_issue(path));
+            results.extend(empty_result_issue(path, None));
         }
         return (results, events);
     }
@@ -231,6 +242,62 @@ pub fn process_path(
         "Import failed, path does not exist or is not accessible by Lidarr: {path}. Ensure the path exists and the user running Lidarr has the correct permissions to access this file/folder"
     );
     (Vec::new(), Vec::new())
+}
+
+/// [`process_path`] for a download whose archives were extracted: the
+/// extracted files and the loose ones together, as if they had been extracted
+/// into it.
+fn process_extracted(
+    env: &DecisionEnv,
+    trees: &Trees,
+    artist: &Artist,
+    item: &DownloadClientItem,
+) -> (Vec<TrackImportResult>, Vec<MusicImportEvent>) {
+    tracing::debug!("Processing path: {} and {}", trees.download, trees.extracted);
+    if artist_path_exists(&env.db, &trees.download) {
+        tracing::warn!("Unable to process folder that is mapped to an existing artist");
+        let mapped = TrackImportResult::rejected("Import path is mapped to an artist folder");
+        return (vec![mapped], Vec::new());
+    }
+    let mut files = Vec::new();
+    for folder in [&trees.extracted, &trees.download] {
+        // The download can be the archive itself.
+        if Path::new(folder).is_file() {
+            continue;
+        }
+        match decide::audio_files(Path::new(folder), true) {
+            Ok(found) => files.extend(decide::filter_files(folder, found)),
+            Err(e) => {
+                tracing::error!(error = %e, "Import failed, unable to read {folder}");
+                return (Vec::new(), Vec::new());
+            }
+        }
+    }
+    let overrides = DecisionOverrides {
+        artist_id: Some(artist.id),
+        ..Default::default()
+    };
+    let config = DecisionConfig {
+        new_download: true,
+        ..Default::default()
+    };
+    let folder_info = crate::music::parser::parse_album_title(crate::mediafiles::file_name(&trees.extracted));
+    let decisions =
+        decide::extracted_decisions(env, trees, files, &overrides, item, folder_info.as_ref(), &config);
+    let (mut results, events) = approve::import(
+        env,
+        decisions,
+        true,
+        Some(item),
+        Some(&trees.download),
+        ImportMode::Auto,
+    );
+    if results.is_empty() {
+        let loose = Some(trees.download.as_str()).filter(|path| Path::new(path).is_dir());
+        results.extend(empty_result_issue(&trees.extracted, loose));
+    }
+    // The archives are still in the folder, which leaves with the client.
+    (results, events)
 }
 
 /// The track count the download stands for: the monitored releases of its
@@ -445,8 +512,98 @@ pub fn status_messages_json(messages: &[StatusMessage]) -> String {
     format!("[\n{}\n]", items.join(",\n"))
 }
 
-/// `Import(trackedDownload)`.
-pub fn import(env: &DecisionEnv, t: &mut TrackedAlbumDownload) -> Vec<MusicImportEvent> {
+/// The application, to the extractor.
+pub(super) const APP: &str = "lidarr";
+
+/// Where the archives of a download are, their extraction started if it was
+/// not.
+fn extraction(extractor: &Arc<Extractor>, t: &TrackedAlbumDownload, now: DateTime<Utc>) -> Extraction {
+    let path = t.item.output_path.as_deref().filter(|p| !p.is_empty());
+    path.map_or(Extraction::Nothing, |path| {
+        extractor.check(APP, t.download_id(), Path::new(path), now)
+    })
+}
+
+/// Whether the import of a download failed because it is a lone archive: the
+/// original records that, and does not try again.
+fn failed_as_archive(t: &TrackedAlbumDownload) -> bool {
+    t.state == TrackedDownloadState::ImportFailed
+        && t.status_messages
+            .iter()
+            .flat_map(|m| &m.messages)
+            .any(|m| m.starts_with("Invalid audio file, unsupported extension"))
+}
+
+/// [`import`], once the archives of the download are extracted. Not in the
+/// original: until then the download waits, and the queue says why.
+fn import_extracted(
+    extractor: &Arc<Extractor>,
+    env: &DecisionEnv,
+    t: &mut TrackedAlbumDownload,
+) -> Vec<MusicImportEvent> {
+    let told = extraction(extractor, t, env.now);
+    if told == Extraction::Nothing {
+        // One that failed before stays so.
+        return match t.state {
+            TrackedDownloadState::ImportPending => import(env, t, None),
+            _ => Vec::new(),
+        };
+    }
+    t.state = TrackedDownloadState::ImportPending;
+    match told {
+        Extraction::Nothing => Vec::new(),
+        Extraction::Working(what) => {
+            t.warn(what);
+            t.status = TrackedDownloadStatus::Ok;
+            Vec::new()
+        }
+        Extraction::NoRoom(why) => {
+            t.warn(why);
+            Vec::new()
+        }
+        Extraction::Done(trees) => {
+            t.status = TrackedDownloadStatus::Ok;
+            t.status_messages.clear();
+            import(env, t, Some(&trees))
+        }
+        // What is not in the archives is imported all the same.
+        Extraction::Failed(why) => {
+            let events = import(env, t, None);
+            if t.state != TrackedDownloadState::Imported {
+                let others = std::mem::take(&mut t.status_messages);
+                t.warn(why);
+                t.status_messages.extend(others);
+            }
+            events
+        }
+    }
+}
+
+/// The extracted files no longer needed deleted. Reads the disk.
+fn tidy_extracted(extractor: &Extractor, tracked: &[TrackedAlbumDownload]) {
+    let of: Vec<Tracked> = tracked
+        .iter()
+        .map(|t| Tracked {
+            id: t.download_id().to_string(),
+            path: t.item.output_path.clone().filter(|p| !p.is_empty()),
+            standing: match t.state {
+                TrackedDownloadState::Imported => Standing::Imported {
+                    may_delete: t.item.can_move_files,
+                },
+                TrackedDownloadState::Failed | TrackedDownloadState::Ignored => Standing::Dropped,
+                _ => Standing::Open,
+            },
+        })
+        .collect();
+    extractor.tidy(APP, &of, |_, folder| should_delete_folder(folder));
+}
+
+/// `Import(trackedDownload)`. `trees`: with its extracted files.
+pub fn import(
+    env: &DecisionEnv,
+    t: &mut TrackedAlbumDownload,
+    trees: Option<&Trees>,
+) -> Vec<MusicImportEvent> {
     let mut events = Vec::new();
     if !validate_path(t) {
         return events;
@@ -463,9 +620,15 @@ pub fn import(env: &DecisionEnv, t: &mut TrackedAlbumDownload) -> Vec<MusicImpor
     };
     t.state = TrackedDownloadState::Importing;
     let output = t.item.output_path.clone().unwrap_or_default();
-    let (results, ev) = process_path(env, &output, ImportMode::Auto, &artist, Some(&t.item));
+    let (results, ev) = match trees {
+        Some(trees) => process_extracted(env, trees, &artist, &t.item),
+        None => process_path(env, &output, ImportMode::Auto, &artist, Some(&t.item)),
+    };
     events.extend(ev);
-    if verify_import(&env.db, t, &results, env.now, &mut events) {
+    // The original takes one track of the album for the whole of it, and the
+    // client then deletes the rest: not with files that only the archives have.
+    let left = trees.is_some() && results.iter().any(|r| r.result() != ImportResultType::Imported);
+    if !left && verify_import(&env.db, t, &results, env.now, &mut events) {
         return events;
     }
     t.state = TrackedDownloadState::ImportPending;
@@ -609,14 +772,25 @@ pub async fn process_monitored_downloads<F: Future<Output = ()>>(
         let Some(t) = downloads.tracked(t.download_id()) else {
             continue;
         };
-        if !(enabled && t.state == TrackedDownloadState::ImportPending) {
+        let extractor = downloads.extractor().cloned();
+        let again = extractor.is_some() && failed_as_archive(&t);
+        if !(enabled && (t.state == TrackedDownloadState::ImportPending || again)) {
+            // Left to the user, who finds its archives extracted.
+            if let (true, TrackedDownloadState::ImportBlocked | TrackedDownloadState::ImportFailed, Some(x)) =
+                (enabled, t.state, extractor)
+            {
+                let _ = tokio::task::spawn_blocking(move || extraction(&x, &t, now)).await;
+            }
             continue;
         }
         let env2 = env.clone();
         let title = t.item.title.clone();
         let done = tokio::task::spawn_blocking(move || {
             let mut t = t;
-            let ev = import(&env2, &mut t);
+            let ev = match extractor {
+                Some(x) => import_extracted(&x, &env2, &mut t),
+                None => import(&env2, &mut t, None),
+            };
             (t, ev)
         })
         .await;
@@ -643,6 +817,12 @@ pub async fn process_monitored_downloads<F: Future<Output = ()>>(
         if !t.item.removed && t.item.can_be_removed && t.state == TrackedDownloadState::Imported {
             download_completed(downloads, &mut t, now, true).await;
             downloads.update_tracked(t);
+        }
+    }
+    if let Some(x) = downloads.extractor().cloned() {
+        let tracked = downloads.tracked_downloads();
+        if let Err(e) = tokio::task::spawn_blocking(move || tidy_extracted(&x, &tracked)).await {
+            tracing::error!(error = %e, "Couldn't delete the extracted files no longer needed");
         }
     }
     downloads.rebuild_queue_now(now);
