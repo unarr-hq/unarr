@@ -196,14 +196,15 @@ CASES = [
 
 
 def media_of(app: str, home: data.Home, stem: str, episodes: int) -> dict[str, bytes]:
-    """The files to pack. The videos are half text, half noise: noise alone
-    has nothing to compress, text alone is refused as an archive bomb. `.flv`,
-    since a small file of another kind is taken for a sample."""
+    """The files to pack. The videos are random digits: they compress to half,
+    and `ffprobe` takes them for nothing, where it takes some random bytes for
+    a video with no audio, which Radarr refuses. `.flv`, since a small file of
+    another kind is taken for a sample."""
     if app == "lidarr":
         return {f"{n:02d} - Part {n}.mp3": home.clip(n) for n in (1, 2, 3, 4)}
     noise = random.Random(home.slug)
     names = [stem] if episodes == 1 else [stem.replace(".S01.", f".S01E{n:02d}.") for n in range(1, episodes + 1)]
-    return {f"{name}.flv": b"".join(noise.randbytes(1000) + b"unarr and unpackerr " * 50 for _ in range(100)) for name in names}
+    return {f"{name}.flv": noise.randbytes(100_000).hex().encode() for name in names}
 
 
 class Download(NamedTuple):
@@ -462,7 +463,7 @@ def compare(made: dict[str, Download], a: dict, b: dict) -> tuple[str, list[str]
         else:
             verdict = "yes"
         if d.case.whole and not sides[0] and not sides[1]:
-            verdict += ", neither brings it"
+            verdict = "neither brings it"
             neither += 1
         rows.append(f"| {name} | {' | '.join(cells)} | {verdict} |")
         for what, values in (
