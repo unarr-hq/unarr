@@ -108,7 +108,11 @@ otherwise for that plan.
 5. **Review.** A step is done when its branches have `make ui && make check`
    green (unless they need no checks, see above), `docs/originals-comparison.md` updated when the step counts (see
    below), the PR open and CI green. The main conversation then runs
-   `/ponytail-review` on each branch, once: no review loop.
+   two skills on each branch, once: no review loop. `/ponytail-review`, and
+   `/security-audit` as a focused review of the branch's changes. It invokes
+   the skills themselves: reading the diff without them is not the review.
+   No branch that changes code is merged before both have run, also one the
+   main conversation wrote.
 6. **Fixes.** The findings go back to the step's session, which handles
    them under `/ponytail ultra`: each finding is questioned, the justified
    ones are fixed on the same branch. Rejected findings, with the reason,

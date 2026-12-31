@@ -4341,8 +4341,8 @@ What the comparison on unusual data found, and Unarr keeps as it is:
 ## 34. The archives of completed downloads (issue #216)
 
 The originals do not extract archives; users run Unpackerr beside them. With
-`UNARR_EXTRACT_ARCHIVES`, off by default, Unarr does it (`unarr-core`,
-`extract`). *Differs*, only when it is on.
+`UNARR_EXTRACT_ARCHIVES`, off by default, Unarr does it for Sonarr and Radarr
+(`unarr-core`, `extract`). *Differs*, only when it is on.
 
 - **One extractor for the process**, on a thread of its own, one archive at a
   time whatever the application. The import asks where a download is

@@ -15,6 +15,7 @@ use super::sample;
 use crate::db::Db;
 use crate::downloadclients::download::may_delete_imported_folder;
 use crate::downloadclients::DownloadClientItem;
+use crate::extract::Trees;
 use crate::mediafiles::decide::Probes;
 use crate::mediafiles::downloaded::{ARCHIVE_EXTENSIONS, DANGEROUS_EXTENSIONS, EXECUTABLE_EXTENSIONS};
 use crate::mediafiles::local::{ImportMode, ImportResultType};
@@ -101,6 +102,31 @@ pub fn process_root_folder(
         out.events.extend(done.events);
     }
     out
+}
+
+/// `ProcessPath` for a download whose archives were extracted: the extracted
+/// files and the loose ones together, as if they had been extracted into it.
+pub fn process_extracted(
+    db: &Db,
+    env: &MovieEnvironment,
+    trees: &Trees,
+    movie: &Movie,
+    item: Option<&DownloadClientItem>,
+    tracked_flags: Option<i64>,
+    now: DateTime<Utc>,
+) -> ImportedMovies {
+    tracing::debug!("Processing path: {} and {}", trees.download, trees.extracted);
+    process_folder_with(
+        db,
+        env,
+        &trees.download,
+        ImportMode::Auto,
+        Some(movie),
+        item,
+        tracked_flags,
+        Some(trees),
+        now,
+    )
 }
 
 /// `ProcessPath(path, importMode, movie, downloadClientItem)`.
@@ -219,6 +245,7 @@ fn decide_and_import(
     movie: &Movie,
     item: Option<&DownloadClientItem>,
     folder: Option<(&str, &str)>,
+    trees: Option<&Trees>,
     mode: ImportMode,
     tracked_flags: Option<i64>,
     now: DateTime<Utc>,
@@ -241,16 +268,13 @@ fn decide_and_import(
         )
     });
     match decisions {
-        Ok(decisions) => approve::import(
-            db,
-            env,
-            decisions,
-            true,
-            item,
-            folder.map(|(path, _)| path),
-            mode,
-            now,
-        ),
+        Ok(mut decisions) => {
+            for local in decisions.iter_mut().filter_map(|d| d.local_movie.as_mut()) {
+                local.trees = trees.cloned();
+            }
+            let folder = folder.map(|(path, _)| path);
+            approve::import(db, env, decisions, true, item, folder, mode, now)
+        }
         Err(e) => {
             tracing::error!(error = %e, "failed to decide the import of {}", movie.path);
             ImportedMovies::default()
@@ -270,7 +294,25 @@ fn process_folder(
     tracked_flags: Option<i64>,
     now: DateTime<Utc>,
 ) -> ImportedMovies {
-    let cleaned_up_name = cleaned_up_folder_name(file_name(folder.trim_end_matches('/')));
+    process_folder_with(db, env, folder, mode, movie, item, tracked_flags, None, now)
+}
+
+/// `ProcessFolder`, with the extracted files of the folder when `trees` says
+/// where they are. The folder can then be a lone archive.
+#[allow(clippy::too_many_arguments)]
+fn process_folder_with(
+    db: &Db,
+    env: &MovieEnvironment,
+    folder: &str,
+    mode: ImportMode,
+    movie: Option<&Movie>,
+    item: Option<&DownloadClientItem>,
+    tracked_flags: Option<i64>,
+    trees: Option<&Trees>,
+    now: DateTime<Utc>,
+) -> ImportedMovies {
+    let named = trees.map_or(folder, |t| &t.extracted);
+    let cleaned_up_name = cleaned_up_folder_name(file_name(named.trim_end_matches('/')));
     let found;
     let movie = match movie {
         Some(m) => m,
@@ -297,13 +339,22 @@ fn process_folder(
             "Import path is mapped to a movie folder",
         ));
     }
-    let video_files = match super::scan::video_files(folder, true) {
-        Ok(files) => super::scan::filter_paths(folder, &files, true),
-        Err(e) => {
-            tracing::error!(error = %e, "Import failed, unable to read {folder}");
-            return ImportedMovies::default();
-        }
+    // The extracted ones first: of two files as good, the one to move.
+    let folders: Vec<&str> = match trees {
+        Some(t) if Path::new(folder).is_file() => vec![&t.extracted],
+        Some(t) => vec![&t.extracted, folder],
+        None => vec![folder],
     };
+    let mut video_files = Vec::new();
+    for folder in &folders {
+        match super::scan::video_files(folder, true) {
+            Ok(files) => video_files.extend(super::scan::filter_paths(folder, &files, true)),
+            Err(e) => {
+                tracing::error!(error = %e, "Import failed, unable to read {folder}");
+                return ImportedMovies::default();
+            }
+        }
+    }
     let mut imported = decide_and_import(
         db,
         env,
@@ -311,10 +362,23 @@ fn process_folder(
         movie,
         item,
         Some((folder, &cleaned_up_name)),
+        trees,
         mode,
         tracked_flags,
         now,
     );
+    if trees.is_some() {
+        // The archives are still in the folder, which leaves with the client.
+        // That they are there is no issue any more; what was in them can be.
+        if imported.results.is_empty() {
+            let issue = folders
+                .iter()
+                .filter_map(|folder| check_empty_result_for_issue(folder))
+                .find(|r| r.decision.rejections.iter().all(|r| r.reason != R::ArchiveFile));
+            imported.results.extend(issue);
+        }
+        return imported;
+    }
     let mode = match mode {
         ImportMode::Auto if item.is_none_or(|i| i.can_move_files) => ImportMode::Move,
         ImportMode::Auto => ImportMode::Copy,
@@ -401,6 +465,7 @@ fn process_file(
         vec![file.to_string()],
         movie,
         item,
+        None,
         None,
         mode,
         tracked_flags,

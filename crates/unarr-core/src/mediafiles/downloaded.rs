@@ -262,11 +262,13 @@ fn process_folder_with(
     }
     let folder_info = parser::parse_title(&name);
     // The extracted ones first: of two files as good, the one to move.
+    let folders: Vec<&str> = match trees {
+        Some(t) if Path::new(folder).is_file() => vec![&t.extracted],
+        Some(t) => vec![&t.extracted, folder],
+        None => vec![folder],
+    };
     let mut video_files = Vec::new();
-    for folder in trees.map(|t| t.extracted.as_str()).into_iter().chain([folder]) {
-        if trees.is_some() && Path::new(folder).is_file() {
-            continue;
-        }
+    for folder in &folders {
         match scan::video_files(folder, true) {
             Ok(files) => video_files.extend(scan::filter_paths(folder, &files, true)),
             Err(e) => {
@@ -287,13 +289,16 @@ fn process_folder_with(
         mode,
         now,
     );
-    if let Some(trees) = trees {
-        if imported.results.is_empty() {
-            imported
-                .results
-                .extend(check_empty_result_for_issue(folder, Some(trees)));
-        }
+    if trees.is_some() {
         // The archives are still in the folder, which leaves with the client.
+        // That they are there is no issue any more; what was in them can be.
+        if imported.results.is_empty() {
+            let issue = folders
+                .iter()
+                .filter_map(|folder| check_empty_result_for_issue(folder))
+                .find(|r| r.decision.rejections.iter().all(|r| r.reason != R::ArchiveFile));
+            imported.results.extend(issue);
+        }
         return imported;
     }
     let effective = match mode {
@@ -313,9 +318,7 @@ fn process_folder_with(
             series: Box::new(series),
         });
     } else if imported.results.is_empty() {
-        imported
-            .results
-            .extend(check_empty_result_for_issue(folder, None));
+        imported.results.extend(check_empty_result_for_issue(folder));
     }
     imported
 }
@@ -467,20 +470,11 @@ fn import_files(
     )
 }
 
-/// `CheckEmptyResultForIssue(folder)`, with what was in its archives.
-fn check_empty_result_for_issue(folder: &str, trees: Option<&Trees>) -> Option<ImportResult> {
-    let mut files = Vec::new();
-    for folder in trees.map(|t| t.extracted.as_str()).into_iter().chain([folder]) {
-        // The download can be a lone archive.
-        if trees.is_some() && Path::new(folder).is_file() {
-            continue;
-        }
-        files.extend(
-            scan::files_in(folder, true)
-                .inspect_err(|e| tracing::error!(error = %e, "Unable to read {folder}"))
-                .ok()?,
-        );
-    }
+/// `CheckEmptyResultForIssue(folder)`.
+fn check_empty_result_for_issue(folder: &str) -> Option<ImportResult> {
+    let files = scan::files_in(folder, true)
+        .inspect_err(|e| tracing::error!(error = %e, "Unable to read {folder}"))
+        .ok()?;
     if files.iter().any(|f| has_extension(DANGEROUS_EXTENSIONS, f)) {
         return Some(rejection_result(
             None,
@@ -495,12 +489,7 @@ fn check_empty_result_for_issue(folder: &str, trees: Option<&Trees>) -> Option<I
             "Caution: Found executable file",
         ));
     }
-    // Those of the download itself were.
-    let extracted = |f: &str| trees.is_some_and(|t| !t.is_extracted(f));
-    if files
-        .iter()
-        .any(|f| has_extension(ARCHIVE_EXTENSIONS, f) && !extracted(f))
-    {
+    if files.iter().any(|f| has_extension(ARCHIVE_EXTENSIONS, f)) {
         return Some(rejection_result(
             None,
             R::ArchiveFile,
