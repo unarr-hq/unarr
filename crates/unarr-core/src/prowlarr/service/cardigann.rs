@@ -1558,7 +1558,8 @@ mod tests {
         for (site, api, sent) in [
             ("site.example", "api.example", false),
             (host.as_str(), "api.example", true),
-            ("site.example", host.as_str(), true),
+            // No port: a search path encodes the `:` of a setting.
+            ("site.example", "127.0.0.1", true),
         ] {
             let yml = format!(
                 "id: api\nname: Api\nlinks: [\"http://{site}/\"]\n\
