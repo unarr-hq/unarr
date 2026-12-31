@@ -52,6 +52,8 @@ pub struct MusicDownloads {
     commands: OnceLock<Arc<CommandQueue>>,
     grab_listener: OnceLock<GrabListener>,
     notifier: OnceLock<Arc<crate::music::notifications::MusicNotifier>>,
+    /// Extracts the archives of the downloads, when that is on.
+    extractor: OnceLock<Arc<crate::extract::Extractor>>,
 }
 
 impl MusicDownloads {
@@ -66,7 +68,17 @@ impl MusicDownloads {
             commands: OnceLock::new(),
             grab_listener: OnceLock::new(),
             notifier: OnceLock::new(),
+            extractor: OnceLock::new(),
         }
+    }
+
+    /// Have the archives of the downloads extracted; the first call wins.
+    pub fn set_extractor(&self, extractor: Arc<crate::extract::Extractor>) {
+        let _ = self.extractor.set(extractor);
+    }
+
+    pub fn extractor(&self) -> Option<&Arc<crate::extract::Extractor>> {
+        self.extractor.get()
     }
 
     pub fn set_commands(&self, queue: Arc<CommandQueue>) {

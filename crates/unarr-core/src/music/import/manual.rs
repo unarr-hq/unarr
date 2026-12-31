@@ -144,8 +144,14 @@ pub fn media_files(
         path = t.item.output_path.clone().unwrap_or_default();
         tracked = Some(t);
     }
+    // Not in the original: what was in the download's archives.
+    let trees = tracked.as_ref().and_then(|t| {
+        downloads
+            .extractor()?
+            .extracted(super::completed::APP, t.download_id())
+    });
     let download_id = download_id.map(String::from);
-    if !Path::new(&path).is_dir() {
+    if trees.is_none() && !Path::new(&path).is_dir() {
         if !Path::new(&path).is_file() {
             return Vec::new();
         }
@@ -179,7 +185,8 @@ pub fn media_files(
         )];
     }
     // `ProcessFolder`.
-    let folder_name = crate::mediafiles::file_name(&path).to_string();
+    let folder = trees.as_ref().map_or(&path, |t| &t.extracted);
+    let folder_name = crate::mediafiles::file_name(folder).to_string();
     let mut artist = match artist_id {
         Some(id) => env
             .db
@@ -206,9 +213,15 @@ pub fn media_files(
             .map(|a| (**a).clone());
     }
     // Only shown: a folder that cannot be read shows nothing.
-    let mut files = decide::audio_files(Path::new(&path), true)
-        .inspect_err(|e| tracing::error!(error = %e, "Unable to read {path}"))
-        .unwrap_or_default();
+    let list = |folder: &str| {
+        decide::audio_files(Path::new(folder), true)
+            .inspect_err(|e| tracing::error!(error = %e, "Unable to read {folder}"))
+            .unwrap_or_default()
+    };
+    let mut files = list(folder);
+    if trees.is_some() && Path::new(&path).is_dir() {
+        files.extend(list(&path));
+    }
     files.sort();
     if artist.is_none() && files.len() > 100 {
         tracing::warn!(
@@ -241,14 +254,13 @@ pub fn media_files(
         ..Default::default()
     };
     let folder_info = crate::music::parser::parse_album_title(&folder_name);
-    let decisions = decide::import_decisions(
-        env,
-        files.clone(),
-        &overrides,
-        item.as_ref(),
-        folder_info.as_ref(),
-        &config,
-    );
+    let (chosen, folder_info) = (files.clone(), folder_info.as_ref());
+    let decisions = match (&trees, &item) {
+        (Some(trees), Some(item)) => {
+            decide::extracted_decisions(env, trees, chosen, &overrides, item, folder_info, &config)
+        }
+        _ => decide::import_decisions(env, chosen, &overrides, item.as_ref(), folder_info, &config),
+    };
     // The files of the folder first, in the order found, then the
     // library's own files the candidates brought along.
     let mut new_items = Vec::new();
@@ -394,6 +406,7 @@ pub fn execute(
 ) {
     let db = &env.db;
     let library = DbLibrary::new(db.clone());
+    let extracted = |id: &str| downloads.extractor()?.extracted(super::completed::APP, id);
     let mut imported: Vec<TrackImportResult> = Vec::new();
     let mut events = Vec::new();
     let mut by_download: Vec<(String, Vec<TrackImportResult>)> = Vec::new();
@@ -487,6 +500,11 @@ pub fn execute(
                 ),
             );
         }
+        if let Some(trees) = tracked.as_ref().and_then(|t| extracted(t.download_id())) {
+            for local in decisions.iter_mut().filter_map(|d| d.item.as_mut()) {
+                local.trees = Some(trees.clone());
+            }
+        }
         let (results, ev) = approve::import(
             env,
             decisions,
@@ -510,7 +528,8 @@ pub fn execute(
             continue;
         };
         let output = t.item.output_path.clone().unwrap_or_default();
-        if t.item.can_move_files {
+        // With its archives still in it, the folder leaves with the client.
+        if t.item.can_move_files && extracted(&download_id).is_none() {
             events.push(MusicImportEvent::FolderImported { folder: output });
         }
         let album_ids = t.remote.as_ref().map(|r| r.album_ids()).unwrap_or_default();

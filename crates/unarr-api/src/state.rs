@@ -318,6 +318,9 @@ impl AppState {
             )
             .with_no_redirect(http.no_redirect.clone()),
         ));
+        if let Some(extractor) = unarr_core::extract::shared() {
+            music_downloads.set_extractor(extractor);
+        }
         let downloads = Arc::new(Downloads::new(db.clone(), clients));
         if let Some(extractor) = unarr_core::extract::shared() {
             downloads.set_extractor(extractor);

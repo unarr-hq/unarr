@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 
+use crate::extract::Trees;
 use crate::mediafiles::local::ImportResultType;
 use crate::model::QualityModel;
 use crate::music::identification::model::{LocalTrack, ReleaseInfo, TrackInfo};
@@ -27,9 +28,17 @@ pub struct MusicLocalTrack {
     pub release_group: Option<String>,
     pub scene_name: Option<String>,
     pub indexer_flags: i64,
+    /// Where the download's extracted files are, when it had archives.
+    pub trees: Option<Trees>,
 }
 
 impl MusicLocalTrack {
+    /// Whether the file comes from an archive of the download: it is ours, to
+    /// be moved whatever the client does with the download.
+    pub fn is_extracted(&self) -> bool {
+        self.trees.as_ref().is_some_and(|t| t.is_extracted(self.path()))
+    }
+
     pub fn path(&self) -> &str {
         &self.local.path
     }
