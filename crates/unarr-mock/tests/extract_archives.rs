@@ -21,7 +21,8 @@ use unarr_core::downloads::{Downloads, TrackedDownload, TrackedDownloadState, Tr
 use unarr_core::extract::Extractor;
 use unarr_core::mediafiles::decide::Environment;
 use unarr_core::mediafiles::manual;
-use unarr_core::model::{HistoryEntry, HistoryEvent, Provider, ProviderKind, QualityModel};
+use unarr_core::model::{HistoryEntry, HistoryEvent, Protocol, Provider, ProviderKind, QualityModel};
+use unarr_core::store::download_history::{DownloadHistoryEntry, DownloadHistoryEvent};
 use unarr_core::{store, Personality};
 use unarr_mock::clients::{Item, ItemState, MOCK_PASSWORD, MOCK_USER};
 use unarr_mock::{fixtures_dir, Mock, MockDirs, API_KEY};
@@ -29,6 +30,7 @@ use unarr_mock::{fixtures_dir, Mock, MockDirs, API_KEY};
 const PITT: &str = "The.Pitt.S01E01.1080p.WEB.H264-GROUP";
 const USENET: &str = "nzo_1";
 const TORRENT: &str = "0123456789ABCDEF0123456789ABCDEF01234567";
+const INDEXER: i64 = 3;
 const GB: u64 = 1024 * 1024 * 1024;
 
 type Files = BTreeMap<String, Vec<u8>>;
@@ -230,6 +232,20 @@ impl Stage {
         self.db
             .call(move |conn| {
                 store::history::insert(conn, &entry)?;
+                let grab = DownloadHistoryEntry {
+                    id: 0,
+                    event_type: DownloadHistoryEvent::DownloadGrabbed,
+                    series_id: 1,
+                    download_id: entry.download_id.clone().unwrap(),
+                    source_title: PITT.into(),
+                    date: entry.date,
+                    protocol: Protocol::Usenet,
+                    indexer_id: INDEXER,
+                    download_client_id: 4,
+                    release: None,
+                    data: json!({"indexer": "Indexer"}),
+                };
+                store::download_history::insert(conn, &grab)?;
                 Ok(())
             })
             .await
@@ -608,4 +624,66 @@ async fn with_the_extraction_off_the_archives_are_left_to_the_user() {
     assert_eq!(stage.imports(USENET).await, 0);
     assert_eq!(stage.hidden(), Vec::<PathBuf>::new());
     assert_eq!(files(&folder).len(), 1);
+}
+
+/// A fake release: what is in its archive is no video.
+async fn fake(test: &str, fail_downloads: &[i64]) -> Stage {
+    let stage = Stage::new(test).await;
+    let mut indexer = provider(
+        ProviderKind::Indexer,
+        INDEXER,
+        "Newznab",
+        json!({ "failDownloads": fail_downloads }),
+        json!({}),
+    );
+    indexer.name = "Indexer".into();
+    stage
+        .db
+        .call(move |conn| {
+            store::providers::insert_provider(conn, &indexer)?;
+            store::config::set_config(conn, "AutoRedownloadFailed", "False")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    stage.grabbed(USENET).await;
+    let folder = stage.completed(USENET, PITT);
+    write(&folder.join("a.rar"), &rar(&[("setup.exe", b"x")]));
+    stage
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_executable_in_an_archive_fails_the_download_when_the_indexer_says_so() {
+    let stage = fake("fake-failed", &[0]).await;
+    for _ in 0..1000 {
+        stage.tick().await;
+        let blocked = stage
+            .db
+            .call(|conn| store::history::blocklist_for_series(conn, 1))
+            .await
+            .unwrap();
+        if !blocked.is_empty() {
+            assert_eq!(stage.imports(USENET).await, 0);
+            assert_eq!(stage.hidden(), Vec::<PathBuf>::new());
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("not failed: {:?}", stage.downloads.tracked(USENET));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_executable_in_an_archive_is_named_in_the_warning() {
+    let stage = fake("fake-warned", &[]).await;
+    for _ in 0..1000 {
+        stage.tick().await;
+        let t = stage.downloads.tracked(USENET).unwrap();
+        if t.status == TrackedDownloadStatus::Warning {
+            assert_eq!(messages(&t), ["Caution: Found executable file"]);
+            assert_eq!(t.state, TrackedDownloadState::ImportPending);
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no warning: {:?}", stage.downloads.tracked(USENET));
 }

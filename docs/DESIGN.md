@@ -4362,7 +4362,10 @@ The originals do not extract archives; users run Unpackerr beside them. With
 - **The archives are not trusted.** Only regular files are written, below the
   folder, by Unarr's own code for every format. The memory limit is what the
   process can still get (cgroup or machine, less 64 MB), and 100 MB stay free
-  on the disk.
+  on the disk. There are limits on what an archive can ask for, which no
+  release comes near: it writes at most 50 times its size and 1 GB, and the
+  names in it have a size. Past those it is a failure that is not tried
+  again.
 - **A failure leaves what the original would do**: after three more tries, five
   minutes apart, the loose files are imported as usual and the reason comes
   first among the warnings.

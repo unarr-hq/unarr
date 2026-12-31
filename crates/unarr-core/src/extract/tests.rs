@@ -698,6 +698,99 @@ fn a_disk_that_fills_up_stops_the_extraction() {
     assert!(why.contains("no more space on the disk"), "{why}");
 }
 
+/// A place where an archive may write 50 times its size and 100 kB.
+fn strict(test: &str) -> Place {
+    let mut place = Place::new(test);
+    place.extractor = Arc::new(Extractor {
+        delete_archives: false,
+        memory: Arc::new(|| GB),
+        disk: Arc::new(|_| 100 * GB),
+        spare: 100_000,
+        jobs: Mutex::default(),
+    });
+    place
+}
+
+#[test]
+fn an_archive_that_holds_far_more_than_its_size_fails_at_once() {
+    let zeros = vec![0; 20_000_000];
+    let contents: &[(&str, &[u8])] = &[("a.mkv", &zeros)];
+    let mut folder = tar_header("folder", zeros.len());
+    folder.set_entry_type(tar::EntryType::Symlink);
+    folder.set_cksum();
+    let mut skipped = tar::Builder::new(Vec::new());
+    skipped.append(&folder, &zeros[..]).unwrap();
+    let mut rar = Builder::new(ArchiveVersion::Rar50);
+    rar.add_bytes(b"a.mkv".to_vec(), zeros.clone(), None, None)
+        .unwrap();
+    for (name, archive) in [
+        ("a.mkv.gz", gz(&zeros)),
+        ("a.mkv.bz2", bz2(&zeros)),
+        ("a.tar.xz", xz(&tar(contents))),
+        ("a.zip", zip(contents)),
+        ("a.7z", seven_zip(contents, None)),
+        ("a.rar", rar.to_bytes().unwrap()),
+        ("nested.zip", zip(&[("a.mkv.gz", &gz(&zeros))])),
+        ("skipped.tar.gz", gz(&skipped.into_inner().unwrap())),
+        ("empty.tar.gz", {
+            let names: Vec<String> = (0..5_000).map(|n| format!("{n}.nfo")).collect();
+            gz(&tar(&names
+                .iter()
+                .map(|n| (n.as_str(), &b""[..]))
+                .collect::<Vec<_>>()))
+        }),
+    ] {
+        assert!((archive.len() as u64) < 300_000, "{name}: {}", archive.len());
+        let place = strict(&format!("ratio-{name}"));
+        place.write(&format!("Show/{name}"), &archive);
+        let told = place.settle("Show", now());
+        assert!(
+            matches!(&told, Extraction::Failed(why) if why.contains("far more than its size")),
+            "{name}: {told:?}"
+        );
+        assert_eq!(place.hidden(), Vec::<String>::new());
+    }
+    // What does not pack is no trouble.
+    let place = strict("ratio-ok");
+    place.write("Show/a.zip", &zip(&[("a.mkv", &noise(1, 3_000_000))]));
+    assert_eq!(place.extracted("Show").len(), 1);
+}
+
+#[test]
+fn a_tar_with_a_name_of_many_megabytes_fails() {
+    let mut header = tar_header("././@LongLink", 30_000_000);
+    header.set_entry_type(tar::EntryType::GNULongName);
+    header.set_cksum();
+    let mut archive = tar::Builder::new(Vec::new());
+    archive.append(&header, &vec![b'a'; 30_000_000][..]).unwrap();
+    archive.append(&tar_header("a.mkv", 5), &b"video"[..]).unwrap();
+    let place = Place::new("long-name");
+    place.write("Show/a.tar.gz", &gz(&archive.into_inner().unwrap()));
+    let told = place.settle("Show", now());
+    assert!(
+        matches!(&told, Extraction::Failed(why) if why.contains("the names in it are too long")),
+        "{told:?}"
+    );
+
+    // One a release can have.
+    let name = format!("{}/a.mkv", "folder".repeat(30));
+    let mut archive = tar::Builder::new(Vec::new());
+    let mut header = tar_header("x", 5);
+    archive.append_data(&mut header, &name, &b"video"[..]).unwrap();
+    let place = Place::new("name");
+    place.write("Show/a.tar", &archive.into_inner().unwrap());
+    assert_eq!(place.extracted("Show"), holding(&[(&name, b"video")]));
+}
+
+#[test]
+fn an_archive_with_no_name_but_its_extension() {
+    for name in ["...rar", "..rar"] {
+        let place = Place::new(&format!("nameless{}", name.len()));
+        place.write(name, &rar5(&[("a.mkv", b"video")]).to_bytes().unwrap());
+        assert_eq!(place.extracted(name), holding(&[("a.mkv", b"video")]), "{name}");
+    }
+}
+
 #[test]
 fn a_restart_in_the_middle_starts_again() {
     let mut place = Place::new("restart");

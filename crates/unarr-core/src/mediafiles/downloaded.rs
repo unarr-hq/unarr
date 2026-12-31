@@ -287,7 +287,12 @@ fn process_folder_with(
         mode,
         now,
     );
-    if trees.is_some() {
+    if let Some(trees) = trees {
+        if imported.results.is_empty() {
+            imported
+                .results
+                .extend(check_empty_result_for_issue(folder, Some(trees)));
+        }
         // The archives are still in the folder, which leaves with the client.
         return imported;
     }
@@ -308,9 +313,9 @@ fn process_folder_with(
             series: Box::new(series),
         });
     } else if imported.results.is_empty() {
-        if let Some(r) = check_empty_result_for_issue(folder) {
-            imported.results.push(r);
-        }
+        imported
+            .results
+            .extend(check_empty_result_for_issue(folder, None));
     }
     imported
 }
@@ -462,11 +467,20 @@ fn import_files(
     )
 }
 
-/// `CheckEmptyResultForIssue(folder)`.
-fn check_empty_result_for_issue(folder: &str) -> Option<ImportResult> {
-    let files = scan::files_in(folder, true)
-        .inspect_err(|e| tracing::error!(error = %e, "Unable to read {folder}"))
-        .ok()?;
+/// `CheckEmptyResultForIssue(folder)`, with what was in its archives.
+fn check_empty_result_for_issue(folder: &str, trees: Option<&Trees>) -> Option<ImportResult> {
+    let mut files = Vec::new();
+    for folder in trees.map(|t| t.extracted.as_str()).into_iter().chain([folder]) {
+        // The download can be a lone archive.
+        if trees.is_some() && Path::new(folder).is_file() {
+            continue;
+        }
+        files.extend(
+            scan::files_in(folder, true)
+                .inspect_err(|e| tracing::error!(error = %e, "Unable to read {folder}"))
+                .ok()?,
+        );
+    }
     if files.iter().any(|f| has_extension(DANGEROUS_EXTENSIONS, f)) {
         return Some(rejection_result(
             None,
@@ -481,7 +495,12 @@ fn check_empty_result_for_issue(folder: &str) -> Option<ImportResult> {
             "Caution: Found executable file",
         ));
     }
-    if files.iter().any(|f| has_extension(ARCHIVE_EXTENSIONS, f)) {
+    // Those of the download itself were.
+    let extracted = |f: &str| trees.is_some_and(|t| !t.is_extracted(f));
+    if files
+        .iter()
+        .any(|f| has_extension(ARCHIVE_EXTENSIONS, f) && !extracted(f))
+    {
         return Some(rejection_result(
             None,
             R::ArchiveFile,
