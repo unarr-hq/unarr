@@ -91,6 +91,7 @@ mkdir unarr
 services:
   unarr:
     image: ghcr.io/unarr-hq/unarr:latest
+    hostname: unarr              # the name Prowlarr shows in its statistics
     user: "1000:1000"            # owner of ./unarr
     environment:
       UNARR_PERSONALITIES: sonarr,radarr,lidarr,prowlarr
@@ -130,6 +131,7 @@ database read-only and changes none of its data.
    services:
      unarr:
        image: ghcr.io/unarr-hq/unarr:latest
+       hostname: unarr
        user: "1000:1000"
        environment:
          UNARR_PERSONALITIES: sonarr,radarr,lidarr,prowlarr
