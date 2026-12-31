@@ -35,6 +35,10 @@ allow = [
     "Unicode-3.0",
     # webpki-roots: the Mozilla root certificates, as data.
     "CDLA-Permissive-2.0",
+    # libbz2-rs-sys: bzip2 in Rust, under the licence of the original.
+    "bzip2-1.0.6",
+    # ppmd-rust, a decoder of 7z (MIT without the notice).
+    "MIT-0",
 ]
 confidence-threshold = 0.9
 

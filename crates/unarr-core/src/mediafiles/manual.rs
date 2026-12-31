@@ -298,16 +298,31 @@ pub fn get_media_files(
             .and_then(|i| i.output_path.clone())
             .unwrap_or_default();
     }
+    // Not in the original: what was in the download's archives comes first.
+    let trees = download_id.and_then(|id| downloads.extractor()?.extracted(super::completed::APP, id));
+    let mut extracted = trees.map_or_else(Vec::new, |trees| {
+        let folder = trees.extracted.as_str();
+        process_folder(
+            db,
+            env,
+            downloads,
+            folder,
+            folder,
+            download_id,
+            series_id,
+            filter_existing,
+        )
+    });
     if !Path::new(&path).is_dir() {
-        if !Path::new(&path).is_file() {
-            return Vec::new();
+        if !Path::new(&path).is_file() || !extracted.is_empty() {
+            return extracted;
         }
         let root = super::parent_path(&path).unwrap_or("").to_string();
         return process_file(db, env, downloads, &root, &root, &path, download_id, None)
             .into_iter()
             .collect();
     }
-    process_folder(
+    extracted.extend(process_folder(
         db,
         env,
         downloads,
@@ -316,7 +331,8 @@ pub fn get_media_files(
         download_id,
         series_id,
         filter_existing,
-    )
+    ));
+    extracted
 }
 
 /// `ProcessFolder(rootFolder, baseFolder, downloadId, seriesId, filterExistingFiles)`.
@@ -699,6 +715,11 @@ pub fn execute(
         files.len(),
         mode.as_str()
     ));
+    let extracted = |t: &TrackedDownload| {
+        downloads
+            .extractor()?
+            .extracted(super::completed::APP, t.download_id())
+    };
     let mut outcome = ManualImportOutcome::default();
     let mut imported: Vec<super::local::ImportResult> = Vec::new();
     // `(tracked download, result)` for the files of a tracked download.
@@ -734,6 +755,7 @@ pub fn execute(
         if let Some(t) = &tracked {
             local.download_client_episode_info = t.remote.as_ref().and_then(|r| r.parsed.clone());
             local.download_item = Some(t.item.clone());
+            local.trees = extracted(t);
         }
         if let Some(folder) = file.folder_name.as_deref().filter(|f| !f.trim().is_empty()) {
             local.folder_episode_info = parser::parse_title(folder);
@@ -813,7 +835,8 @@ pub fn execute(
             .or(Some(&tracked.item))
             .and_then(|i| i.output_path.clone())
             .unwrap_or_default();
-        if Path::new(&output_path).is_dir() && tracked.item.can_move_files {
+        // With its archives still in it, the folder leaves with the client.
+        if Path::new(&output_path).is_dir() && tracked.item.can_move_files && extracted(&tracked).is_none() {
             outcome.events.push(ImportEvent::FolderImported {
                 folder: output_path,
                 series: Box::new(imported_series.clone()),

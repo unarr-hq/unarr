@@ -5,6 +5,7 @@
 //! when its settings say so.
 
 use std::future::Future;
+use std::path::Path;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -15,7 +16,10 @@ use super::events::{self, DownloadCompleted, Events, ImportEvent, ManualInteract
 use super::local::{ImportMode, ImportResult, ImportResultType, RejectionReason};
 use crate::db::Db;
 use crate::downloadclients::{Client, DownloadItemStatus};
-use crate::downloads::{failed, Downloads, StatusMessage, TrackedDownload, TrackedDownloadState};
+use crate::downloads::{
+    failed, Downloads, StatusMessage, TrackedDownload, TrackedDownloadState, TrackedDownloadStatus,
+};
+use crate::extract::{Extraction, Extractor, Standing, Tracked, Trees};
 use crate::indexers::settings::NewznabSettings;
 use crate::model::{HistoryEvent, ProviderKind};
 use crate::store;
@@ -230,9 +234,106 @@ pub fn verify_import(
     false
 }
 
+/// The application, to the extractor.
+pub(super) const APP: &str = "sonarr";
+
+fn output_path(t: &TrackedDownload) -> Option<&str> {
+    let item = t.import_item.as_ref().unwrap_or(&t.item);
+    item.output_path.as_deref().filter(|p| !p.is_empty())
+}
+
+/// Where the archives of a download are, their extraction started if it was
+/// not.
+fn extraction(extractor: &Arc<Extractor>, t: &TrackedDownload, now: DateTime<Utc>) -> Extraction {
+    output_path(t).map_or(Extraction::Nothing, |path| {
+        extractor.check(APP, t.download_id(), Path::new(path), now)
+    })
+}
+
+/// [`import`], once the archives of the download are extracted. Not in the
+/// original: until then the download waits, and the queue says why.
+fn import_extracted(
+    extractor: &Arc<Extractor>,
+    db: &Db,
+    env: &Environment,
+    t: &mut TrackedDownload,
+    now: DateTime<Utc>,
+) -> Events {
+    match extraction(extractor, t, now) {
+        Extraction::Nothing => import(db, env, t, None, now),
+        Extraction::Working(what) => {
+            t.status = TrackedDownloadStatus::Ok;
+            t.status_messages = vec![StatusMessage {
+                title: t.item.title.clone(),
+                messages: vec![what],
+            }];
+            Events::default()
+        }
+        Extraction::NoRoom(why) => {
+            t.warn(why);
+            Events::default()
+        }
+        Extraction::Done(trees) => {
+            t.status = TrackedDownloadStatus::Ok;
+            t.status_messages.clear();
+            import(db, env, t, Some(&trees), now)
+        }
+        // What is not in the archives is imported all the same.
+        Extraction::Failed(why) => {
+            let events = import(db, env, t, None, now);
+            if matches!(
+                t.state,
+                TrackedDownloadState::ImportPending | TrackedDownloadState::ImportBlocked
+            ) {
+                let mut messages = std::mem::take(&mut t.status_messages);
+                messages.insert(
+                    0,
+                    StatusMessage {
+                        title: t.item.title.clone(),
+                        messages: vec![why],
+                    },
+                );
+                t.warn_messages(messages);
+            }
+            events
+        }
+    }
+}
+
+/// The extracted files no longer needed deleted. Reads the disk.
+fn tidy_extracted(extractor: &Extractor, tracked: &[TrackedDownload]) {
+    let of: Vec<Tracked> = tracked
+        .iter()
+        .map(|t| Tracked {
+            id: t.download_id().to_string(),
+            path: output_path(t).map(String::from),
+            standing: match t.state {
+                TrackedDownloadState::Imported => Standing::Imported {
+                    may_delete: t.item.can_move_files,
+                },
+                TrackedDownloadState::Failed | TrackedDownloadState::Ignored => Standing::Dropped,
+                _ => Standing::Open,
+            },
+        })
+        .collect();
+    extractor.tidy(APP, &of, |id, folder| {
+        tracked
+            .iter()
+            .find(|t| t.download_id() == id)
+            .and_then(|t| t.remote.as_ref()?.series.as_ref())
+            .is_some_and(|series| downloaded::should_delete_folder(folder, series))
+    });
+}
+
 /// `Import(trackedDownload)`: the download's folder processed, the state
-/// moved on. Runs on a blocking thread.
-pub fn import(db: &Db, env: &Environment, t: &mut TrackedDownload, now: DateTime<Utc>) -> Events {
+/// moved on. `trees`: with its extracted files. Runs on a blocking thread.
+pub fn import(
+    db: &Db,
+    env: &Environment,
+    t: &mut TrackedDownload,
+    trees: Option<&Trees>,
+    now: DateTime<Utc>,
+) -> Events {
     let mut events = Events::default();
     if t.import_item.is_none() {
         t.import_item = Some(t.item.clone());
@@ -251,16 +352,20 @@ pub fn import(db: &Db, env: &Environment, t: &mut TrackedDownload, now: DateTime
     // The flags of the release the download is tracked with, as the
     // decision maker reads them from the tracked download.
     let tracked_flags = t.remote.as_ref().map(|r| r.release.indexer_flags);
-    let imported = downloaded::process_path(
-        db,
-        env,
-        &output_path,
-        ImportMode::Auto,
-        Some(&series),
-        Some(&import_item),
-        tracked_flags,
-        now,
-    );
+    let item = Some(&import_item);
+    let imported = match trees {
+        Some(trees) => downloaded::process_extracted(db, env, trees, &series, item, tracked_flags, now),
+        None => downloaded::process_path(
+            db,
+            env,
+            &output_path,
+            ImportMode::Auto,
+            Some(&series),
+            item,
+            tracked_flags,
+            now,
+        ),
+    };
     events.extend(imported.events);
     let results = imported.results;
     if verify_import(db, t, &results, now, &mut events) {
@@ -396,10 +501,14 @@ pub async fn process_monitored_downloads<F: Future<Output = ()>>(
         };
         if enabled && t.state == TrackedDownloadState::ImportPending {
             let (db2, env2) = (db.clone(), env.clone());
+            let extractor = downloads.extractor().cloned();
             let title = t.item.title.clone();
             let imported = tokio::task::spawn_blocking(move || {
                 let mut t = t;
-                let ev = import(&db2, &env2, &mut t, now);
+                let ev = match extractor {
+                    Some(x) => import_extracted(&x, &db2, &env2, &mut t, now),
+                    None => import(&db2, &env2, &mut t, None, now),
+                };
                 (t, ev)
             })
             .await;
@@ -427,6 +536,13 @@ pub async fn process_monitored_downloads<F: Future<Output = ()>>(
                 continue;
             }
         }
+        // Left to the user, who finds its archives extracted.
+        if let (true, TrackedDownloadState::ImportBlocked, Some(x)) =
+            (enabled, t.state, downloads.extractor().cloned())
+        {
+            let t = t.clone();
+            let _ = tokio::task::spawn_blocking(move || extraction(&x, &t, now)).await;
+        }
         if t.state == TrackedDownloadState::FailedPending {
             if let Err(e) = failed::process_failed(downloads, &mut t, now).await {
                 tracing::debug!(error = %e, "Failed to process download: {}", t.item.title);
@@ -442,6 +558,12 @@ pub async fn process_monitored_downloads<F: Future<Output = ()>>(
             downloads.update_tracked(t);
         }
     }
+    if let Some(x) = downloads.extractor().cloned() {
+        let tracked = downloads.tracked_downloads();
+        if let Err(e) = tokio::task::spawn_blocking(move || tidy_extracted(&x, &tracked)).await {
+            tracing::error!(error = %e, "Couldn't delete the extracted files no longer needed");
+        }
+    }
     downloads.rebuild_queue_now(now);
     Ok(())
 }
@@ -455,7 +577,6 @@ mod tests {
     use crate::downloadclients::{
         ClientKind, DownloadClientDefinition, DownloadClientItem, DownloadClientService, SONARR,
     };
-    use crate::downloads::TrackedDownloadStatus;
     use crate::indexers::rss::ReleaseInfo;
     use crate::model::{HistoryEntry, QualityModel};
     use crate::model::{Protocol, Provider, ProviderKind};
@@ -540,7 +661,7 @@ mod tests {
         pending.remote = Some(remote);
 
         let mut imported = pending.clone();
-        import(&db, &env, &mut imported, now);
+        import(&db, &env, &mut imported, None, now);
 
         let downloads = Arc::new(Downloads::new(db.clone(), DownloadClientService::new(db.clone())));
         downloads.track_for_test(pending);

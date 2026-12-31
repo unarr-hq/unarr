@@ -20,6 +20,7 @@ tokio = { workspace = true, features = ["net"] }
 tracing.workspace = true
 
 [dev-dependencies]
+rars = { version = "=0.13.6", default-features = false, features = ["write"] }
 unarr-import.workspace = true
 chrono.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-util", "test-util"] }

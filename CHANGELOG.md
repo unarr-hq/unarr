@@ -11,6 +11,14 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 ## Unreleased
 
+**Added**
+
+- Sonarr: with `UNARR_EXTRACT_ARCHIVES=true`, the archives of completed
+  downloads are extracted and what is in them is imported, without Unpackerr.
+  With `UNARR_EXTRACT_DELETE_ARCHIVES=true` they are deleted after the import.
+  Both are off by default. *Differs* from the original, which leaves the
+  archives to you (`docs/configuration.md`).
+
 ## 0.5.5 — 2026-12-30
 
 **Before you upgrade**

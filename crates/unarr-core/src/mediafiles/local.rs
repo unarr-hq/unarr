@@ -4,6 +4,7 @@
 use serde_json::Value;
 
 use crate::downloadclients::DownloadClientItem;
+use crate::extract::Trees;
 use crate::model::{CustomFormat, Episode, EpisodeFile, QualityModel, ReleaseType, Series};
 use crate::parser::title::ParsedEpisodeInfo;
 
@@ -95,9 +96,17 @@ pub struct LocalEpisode {
     pub custom_format_score: i64,
     pub release: Option<GrabbedRelease>,
     pub file_name_before_rename: Option<String>,
+    /// Where the download's extracted files are, when it had archives.
+    pub trees: Option<Trees>,
 }
 
 impl LocalEpisode {
+    /// Whether the file comes from an archive of the download: it is ours, to
+    /// be moved whatever the client does with the download.
+    pub fn is_extracted(&self) -> bool {
+        self.trees.as_ref().is_some_and(|t| t.is_extracted(&self.path))
+    }
+
     /// `SeasonNumber`: the one season the episodes share.
     pub fn season_number(&self) -> Result<i64, String> {
         let mut seasons: Vec<i64> = self.episodes.iter().map(|e| e.season_number).collect();
