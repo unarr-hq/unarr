@@ -288,10 +288,12 @@ impl Stage {
         };
         self.db
             .call(move |conn| {
+                // From the counter, or the next row would have the same.
+                let row = store::sequence::next_id(conn, "history")?;
                 conn.execute(
                     &format!(
-                        "INSERT INTO history ({}, source_title, date, event_type, quality_id, languages, data, download_id)
-                         VALUES ({}, ?1, ?2, 'grabbed', 3, '[1]', '{{\"indexer\": \"Indexer\", \"protocol\": \"1\"}}', ?3)",
+                        "INSERT INTO history (id, {}, source_title, date, event_type, quality_id, languages, data, download_id)
+                         VALUES ({row}, {}, ?1, ?2, 'grabbed', 3, '[1]', '{{\"indexer\": \"Indexer\", \"protocol\": \"1\"}}', ?3)",
                         of.0, of.1
                     ),
                     [title, &date, &id],
@@ -843,10 +845,11 @@ async fn fake(app: Personality, test: &str, fail_downloads: &[i64]) -> Stage {
             store::providers::insert_provider(conn, &indexer)?;
             // No search for another one.
             store::config::set_config(conn, "AutoRedownloadFailed", "False")?;
+            let row = store::sequence::next_id(conn, "download_history")?;
             conn.execute(
                 &format!(
-                    "INSERT INTO download_history ({of}, event_type, download_id, source_title, date, protocol, indexer_id)
-                     VALUES ({id}, '{event}', ?1, ?2, ?3, 'usenet', 3)"
+                    "INSERT INTO download_history (id, {of}, event_type, download_id, source_title, date, protocol, indexer_id)
+                     VALUES ({row}, {id}, '{event}', ?1, ?2, ?3, 'usenet', 3)"
                 ),
                 [USENET, title, &date],
             )?;
