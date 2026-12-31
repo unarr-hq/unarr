@@ -2,6 +2,7 @@
 //! shapes Radarr's import pipeline passes along.
 
 use crate::downloadclients::DownloadClientItem;
+use crate::extract::Trees;
 use crate::mediafiles::local::ImportResultType;
 use crate::mediafiles::mediainfo::MediaInfo;
 use crate::model::{CustomFormat, QualityModel};
@@ -55,9 +56,17 @@ pub struct LocalMovie {
     pub should_import_extras: bool,
     pub possible_extra_files: Vec<String>,
     pub subtitle_info: Option<SubtitleTitleInfo>,
+    /// Where the download's extracted files are, when it had archives.
+    pub trees: Option<Trees>,
 }
 
 impl LocalMovie {
+    /// Whether the file comes from an archive of the download: it is ours, to
+    /// be moved whatever the client does with the download.
+    pub fn is_extracted(&self) -> bool {
+        self.trees.as_ref().is_some_and(|t| t.is_extracted(&self.path))
+    }
+
     pub fn movie_ref(&self) -> &Movie {
         self.movie.as_ref().expect("a local movie carries its movie")
     }

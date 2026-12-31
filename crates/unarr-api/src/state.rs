@@ -320,7 +320,8 @@ impl AppState {
         ));
         let downloads = Arc::new(Downloads::new(db.clone(), clients));
         if let Some(extractor) = unarr_core::extract::shared() {
-            downloads.set_extractor(extractor);
+            downloads.set_extractor(extractor.clone());
+            movie_downloads.set_extractor(extractor);
         }
         // The indexer client keeps the capabilities it has read, so there
         // is one per personality for the life of the process: Sonarr's is
