@@ -46,6 +46,11 @@ such as Unpackerr is not needed for them: stop it before you turn this on.
 
 Unarr must be able to write in the folder that holds the downloads.
 
+In Lidarr, an album is complete only when every track that was extracted is
+imported. Until then nothing is deleted, the download stays in the queue with
+the reason, and *Manual Import* lists the extracted files. Tracks of an album
+that was not grabbed are left to you.
+
 ## Backlog search
 
 Sonarr, Radarr and Lidarr grab on their own only what the indexers' RSS

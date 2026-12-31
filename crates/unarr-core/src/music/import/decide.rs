@@ -13,8 +13,10 @@ use super::local::{MusicLocalTrack, TrackDecision, TrackRejection};
 use crate::db::Db;
 use crate::decision::upgradable::{compare_model, compare_revision};
 use crate::downloadclients::DownloadClientItem;
+use crate::extract::Trees;
 use crate::model::{QualityModel, QualityProfile};
 use crate::music::decision::{history_event, quality_of};
+use crate::music::downloads::tracked::history_by_download_id;
 use crate::music::fingerprint::{AcoustIdClient, AllowFingerprinting, Fpcalc};
 use crate::music::identification::candidates::{Overrides, RemoteAlbums};
 use crate::music::identification::filename::FilenameInfo;
@@ -449,6 +451,59 @@ pub fn import_decisions(
                     decisions.push(TrackDecision::new(item, rejections.clone()));
                 }
             }
+        }
+    }
+    decisions
+}
+
+/// [`import_decisions`] for a download with its extracted files. Not in the
+/// original.
+pub fn extracted_decisions(
+    env: &DecisionEnv,
+    trees: &Trees,
+    files: Vec<String>,
+    overrides: &DecisionOverrides,
+    item: &DownloadClientItem,
+    folder_info: Option<&ParsedAlbumInfo>,
+    config: &DecisionConfig,
+) -> Vec<TrackDecision> {
+    let decide = |config: &DecisionConfig| {
+        import_decisions(env, files.clone(), overrides, Some(item), folder_info, config)
+    };
+    let all_approved = |decisions: &[TrackDecision]| decisions.iter().all(TrackDecision::approved);
+    let mut decisions = decide(config);
+    if !all_approved(&decisions) {
+        // The files of one album can be in several folders here, some packed
+        // and some not, or one archive for each disc.
+        let as_one = decide(&DecisionConfig {
+            single_release: true,
+            ..*config
+        });
+        if all_approved(&as_one) {
+            decisions = as_one;
+        }
+    }
+    let download_id = item.download_id.clone();
+    let grabbed: Vec<i64> = env
+        .db
+        .call_blocking(move |conn| history_by_download_id(conn, &download_id))
+        .unwrap_or_default()
+        .iter()
+        .filter(|h| h.event_type == history_event::GRABBED)
+        .map(|h| h.album_id)
+        .collect();
+    for decision in &mut decisions {
+        let Some(local) = decision.item.as_mut() else {
+            continue;
+        };
+        local.trees = Some(trees.clone());
+        // One archive can hold several albums: the others are left to the user.
+        let Some(release) = local.release() else { continue };
+        if !grabbed.is_empty() && !grabbed.contains(&release.album_id) {
+            decision.rejections.push(TrackRejection::permanent(format!(
+                "Album {} was not found in the grabbed release: {}",
+                release.album.title, item.title
+            )));
         }
     }
     decisions
