@@ -1,5 +1,6 @@
 //! Lidarr: many artists edited at once, and imports, are done whole or not
-//! at all; the queue's count on the hub has the releases on hold.
+//! at all; the queue's count on the hub has the releases on hold; a scan that
+//! fails tells what it had done.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -420,5 +421,61 @@ async fn an_import_whose_rows_cannot_be_written_moves_nothing() {
     let row = track_file_of(&state, TRACKS[0].0).await.unwrap();
     assert!(Path::new(&row).starts_with(&kept), "{row}");
     assert!(other.join("FF").is_dir() && !kept.exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The folder read first lost its file, the next one cannot be read: the
+/// command fails, and the hub hears of the file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_scan_that_fails_tells_what_it_deleted() {
+    let root = std::env::temp_dir().join(format!("unarr-lidarr-scan-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let music = root.join("music");
+    std::fs::create_dir_all(music.join("Other")).unwrap();
+    let state = build_state(&root);
+    let (folder, artist) = (
+        music.to_string_lossy().into_owned(),
+        music.join("Franz Ferdinand").to_string_lossy().into_owned(),
+    );
+    let gone = format!("{artist}/gone.mp3");
+    sql(
+        &state,
+        &format!(
+            "UPDATE tracks SET track_file_id = 0; DELETE FROM track_files; DELETE FROM root_folders;
+             INSERT INTO root_folders (path) VALUES ('{folder}');
+             UPDATE artists SET path = '{artist}' WHERE id = {ARTIST};
+             INSERT INTO track_files (id, album_id, path, quality, date_added, modified)
+               VALUES (1, {ALBUM}, '{gone}', '{{\"quality\": 3, \"revision\": {{\"version\": 1, \"real\": 0, \"isRepack\": false}}}}',
+                       '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z');
+             UPDATE tracks SET track_file_id = 1 WHERE id = {};",
+            TRACKS[0].0
+        ),
+    )
+    .await;
+    state.start_runtime().await.expect("the runtime");
+    if let Some(watching) = state.commands().unwrap().root_folder_watching() {
+        watching.set_debounce(Duration::from_secs(86_400));
+    }
+    let app = unarr_api::router(state.clone());
+    let mut hub = state.hub().subscribe();
+    // Longer than a name can be: the disk does not say whether it is there.
+    let unreadable = format!("{folder}/{}", "x".repeat(300));
+    let (status, answer) = call(
+        &app,
+        "POST",
+        "/api/v1/command",
+        Some(json!({"name": "RescanFolders", "folders": [artist, unreadable], "filter": "known"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    settle(&state).await;
+    let (_, command) = call(&app, "GET", &format!("/api/v1/command/{}", answer["id"]), None).await;
+    assert_eq!(command["status"], "failed", "{command}");
+    assert_eq!(rows_at(&state, &gone).await, 0);
+    let mut told = false;
+    while let Ok(m) = hub.try_recv() {
+        told |= m["name"] == "trackfile" && m["body"]["action"] == "deleted";
+    }
+    assert!(told, "the hub hears of the file deleted");
     let _ = std::fs::remove_dir_all(&root);
 }

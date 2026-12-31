@@ -1752,9 +1752,12 @@ impl Runtime {
                     add_new_artists: *add_new_artists,
                     artist_ids: artist_ids.clone().unwrap_or_default(),
                 };
-                let (events, message) =
-                    tokio::task::spawn_blocking(move || crate::music::import::scan::scan(&env, &options))
-                        .await??;
+                let (events, message) = tokio::task::spawn_blocking(move || {
+                    let mut events = Vec::new();
+                    let message = crate::music::import::scan::scan(&env, &options, &mut events);
+                    (events, message)
+                })
+                .await?;
                 use crate::music::import::events::MusicImportEvent;
                 let mut added = Vec::new();
                 for e in &events {
@@ -1767,6 +1770,7 @@ impl Runtime {
                     }
                 }
                 self.emit_music_import_events(side, events).await;
+                let message = message?;
                 // `BulkRefreshArtistCommand`.
                 if !added.is_empty() {
                     self.queue

@@ -3,7 +3,7 @@
 //! need: move, hardlink-or-copy, copy, send to the recycling bin, set
 //! permissions, create and prune folders.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -261,30 +261,54 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// An import is refused when one of its `sources` is one of the library files
-/// it would replace, by another path or under another name. Two links to one
-/// file are two: to remove the library's leaves the other.
+/// it would replace, by another path or through a link to it: to remove the
+/// library's would lose it. Two names of one file, hard links or symbolic
+/// ones, are two: to remove the library's leaves the other.
 pub fn ensure_not_in_library<'a>(
     sources: impl IntoIterator<Item = &'a str>,
     library_files: impl IntoIterator<Item = &'a str>,
 ) -> Result<(), TransferError> {
     #[cfg(unix)]
-    let id = |found: io::Result<fs::Metadata>, _: &str| {
+    let id = |path: &Path| {
         use std::os::unix::fs::MetadataExt;
-        found.ok().map(|m| (m.dev(), m.ino()))
+        fs::symlink_metadata(path).ok().map(|m| (m.dev(), m.ino()))
     };
     #[cfg(not(unix))]
-    let id = |_: io::Result<fs::Metadata>, path: &str| fs::canonicalize(path).ok();
-    let sources: HashSet<_> = sources
+    let id = |path: &Path| fs::canonicalize(path).ok();
+    let sources: Vec<_> = sources
         .into_iter()
-        .flat_map(|path| [id(fs::symlink_metadata(path), path), id(fs::metadata(path), path)])
+        .flat_map(|path| [Some(PathBuf::from(path)), fs::canonicalize(path).ok()])
         .flatten()
+        .filter_map(|path| Some((id(&path)?, path)))
         .collect();
     for file in library_files {
-        if id(fs::symlink_metadata(file), file).is_some_and(|file| sources.contains(&file)) {
-            return Err(TransferError::AlreadyInLibrary(file.to_string()));
+        let file = Path::new(file);
+        let Some(library) = id(file) else { continue };
+        if sources
+            .iter()
+            .any(|(source, path)| *source == library && same_name(path, file))
+        {
+            return Err(TransferError::AlreadyInLibrary(file.display().to_string()));
         }
     }
     Ok(())
+}
+
+/// Whether two paths to one file are one name of it, not two hard links: they
+/// are in one folder, which does not list both. The folder is asked because
+/// its file system may ignore case.
+fn same_name(a: &Path, b: &Path) -> bool {
+    let (Some(folder), Some(other)) = (a.parent(), b.parent()) else {
+        return true;
+    };
+    if !same_file(folder, other) {
+        return false;
+    }
+    let listed = |name| {
+        fs::read_dir(folder)
+            .is_ok_and(|entries| entries.flatten().any(|e| Some(e.file_name().as_os_str()) == name))
+    };
+    a.file_name() == b.file_name() || !listed(a.file_name()) || !listed(b.file_name())
 }
 
 /// Whether `file`, listed under `folder`, is in a folder that a link leads to
@@ -956,10 +980,14 @@ mod tests {
         let own = |source: &str, library: &str| {
             ensure_not_in_library([path(source).as_str()], [path(library).as_str()]).is_err()
         };
-        for source in ["library.flv", "folder/library.flv", "link.flv", "hard.flv"] {
+        symlink(dir.join("hard.flv"), dir.join("to-hard.flv")).unwrap();
+        for source in ["library.flv", "folder/library.flv", "link.flv"] {
             assert!(own(source, "library.flv"), "{source}");
         }
-        assert!(!own("other.flv", "library.flv"));
+        // Another name of the file: it stays when the library's goes.
+        for source in ["hard.flv", "folder/hard.flv", "to-hard.flv", "other.flv"] {
+            assert!(!own(source, "library.flv"), "{source}");
+        }
         assert!(!own("missing.flv", "missing.flv"));
         // A library of links: another link to the same file replaces one.
         symlink(dir.join("remote.flv"), dir.join("in-library.flv")).unwrap();

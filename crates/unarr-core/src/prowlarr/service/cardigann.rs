@@ -817,14 +817,16 @@ impl Service {
                 Some(&vars),
             )
             .map_err(|e| e.message().to_string())?;
+        let hosts = download_hosts(engine);
         let make = |url: &str, method: Method| {
             let mut r = Request::new(method, url);
             r.encoding = engine.encoding;
             r.set_cookies(&cookies);
-            r.site = site_hosts(engine, None);
+            r.site = hosts.clone();
             for (k, v) in &headers {
                 r.set_header(k, Some(v));
             }
+            r.keep_to_site();
             r
         };
         let method = if download.as_ref().and_then(|d| d.method.as_deref()) == Some("post") {
@@ -975,7 +977,7 @@ impl Service {
             r.set_form(&pairs);
         }
         r.set_cookies(cookies);
-        r.site = site_hosts(engine, None);
+        r.site = download_hosts(engine);
         let headers = engine
             .custom_headers(
                 engine
@@ -991,6 +993,7 @@ impl Service {
             r.set_header(&k, Some(&v));
         }
         r.set_header("Referer", Some(referer));
+        r.keep_to_site();
         self.execute_proxied(r, ctx).await.map_err(|e| e.message())
     }
 
@@ -1297,6 +1300,24 @@ fn site_hosts(engine: &Engine, own: Option<&str>) -> Vec<String> {
     http::hosts_of(std::iter::once(link.as_str()).chain(links).chain(own))
 }
 
+/// [`site_hosts`] for a download, whose address the site's answer gives: with
+/// the hosts the definition searches, an API's that the user sets included.
+fn download_hosts(engine: &Engine) -> Vec<String> {
+    let mut hosts = site_hosts(engine, None);
+    let Ok(mut vars) = engine.query_vars(&Criteria::default()) else {
+        return hosts;
+    };
+    if engine.prepare_search(&mut vars).is_err() {
+        return hosts;
+    }
+    for path in engine.def.search_paths() {
+        if let Ok(Some(search)) = engine.search_request(&path, &[], &mut vars, &mut Vec::new()) {
+            hosts.push(search.request.host());
+        }
+    }
+    hosts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1512,6 +1533,71 @@ mod tests {
             assert_eq!(away.len(), 1, "{method} {mirror}");
             assert_eq!(away[0].0.contains("password=s3cr3t"), sent, "{method} {mirror}");
             assert_eq!(away[0].1, sent, "{method} {mirror}");
+        }
+    }
+
+    /// The link of a download comes from the site's answer: the definition's
+    /// headers go with it, and with the request before it, only when it is on
+    /// the site. The host of an API the user sets is the site's.
+    #[tokio::test]
+    async fn a_download_takes_the_headers_to_the_site_only() {
+        use axum::http::{header, HeaderMap};
+        let seen: Arc<std::sync::Mutex<Vec<bool>>> = Arc::default();
+        let before = seen.clone();
+        let app = axum::Router::new().fallback(move |headers: HeaderMap| async move {
+            before
+                .lock()
+                .unwrap()
+                .push(headers.contains_key(header::AUTHORIZATION) && headers.contains_key(header::REFERER));
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let link = format!("http://{host}/get/1");
+
+        for (site, api, sent) in [
+            ("site.example", "api.example", false),
+            (host.as_str(), "api.example", true),
+            // No port: a search path encodes the `:` of a setting.
+            ("site.example", "127.0.0.1", true),
+        ] {
+            let yml = format!(
+                "id: api\nname: Api\nlinks: [\"http://{site}/\"]\n\
+                 settings:\n  - name: apiurl\n    type: text\n    default: default.example\n\
+                 caps:\n  categories:\n    1: Movies\n  modes:\n    search: [q]\n\
+                 download:\n  before:\n    path: \"{{{{ .DownloadUri.AbsoluteUri }}}}/thanks\"\n\
+                 search:\n  headers:\n    Authorization: [Bearer k]\n  paths:\n    \
+                 - path: \"https://{{{{ .Config.apiurl }}}}/search?q={{{{ .Keywords }}}}\"\n  \
+                 rows:\n    selector: tr\n  fields:\n    title:\n      selector: a\n"
+            );
+            let settings = serde_json::json!({"definitionFile": "api", "extraFieldData": {"apiurl": api}});
+            let engine = Engine::new(
+                Arc::new(Definition::parse("api", &yml).unwrap()),
+                crate::prowlarr::cardigann::engine::Settings::from_value(&settings),
+                crate::prowlarr::cardigann::dates_now(),
+            );
+            let provider = crate::model::Provider {
+                kind: crate::model::ProviderKind::Indexer,
+                id: 9,
+                name: "Api".into(),
+                implementation: "Cardigann".into(),
+                config_contract: "CardigannSettings".into(),
+                settings,
+                tags: Vec::new(),
+                attributes: serde_json::json!({"enable": true}),
+            };
+            let indexer = NabIndexer::from_provider(&provider).unwrap();
+            let db = crate::Db::open_in_memory_for(crate::Personality::Prowlarr).unwrap();
+            let http = crate::http::Clients::new(crate::Personality::Prowlarr);
+            let service = Service::new(db, http.client, http.no_redirect);
+            service.set_rate_limit(StdDuration::ZERO);
+            let request = service
+                .cardigann_download_request(&engine, &indexer, &link, Utc::now())
+                .await
+                .unwrap();
+            assert_eq!(request.url, link);
+            assert_eq!(request.header("Authorization").is_some(), sent, "{site} {api}");
+            assert_eq!(seen.lock().unwrap().split_off(0), [sent], "{site} {api}");
         }
     }
 
