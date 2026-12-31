@@ -13,9 +13,10 @@ Mularr (a lone file, no output path). Both run at once, until nothing moves.
 A case is one way a download can be packed, for each application it makes
 sense for, with a series, a movie or an artist of its own. The report is
 ``.cache/compare-unpackerr/report.md``. Status 1: B misses a file that A
-brings. What B alone brings is listed, and so is the rest that differs: the
-files left in the downloads, the queue, the modes. A comparison that could not
-finish fails too.
+brings, or neither brings a download that is whole, which proves nothing. What
+B alone brings is listed, and so is the rest that differs: the files left in
+the downloads, the queue, the modes. A comparison that could not finish fails
+too.
 
 `rar` must be 6.x or older: 7 no longer writes RAR4. `7z`, `tar`, `gzip` and
 `bzip2` are the system's, and so is `ffprobe`, which the import uses.
@@ -463,7 +464,8 @@ def compare(made: dict[str, Download], a: dict, b: dict) -> tuple[str, list[str]
         else:
             verdict = "yes"
         if d.case.whole and not sides[0] and not sides[1]:
-            verdict = "neither brings it"
+            verdict = "**neither brings it**"
+            problems.append(f"{d.app}, {d.case.label} ({d.case.client}): neither side brings it, so it proves nothing")
             neither += 1
         rows.append(f"| {name} | {' | '.join(cells)} | {verdict} |")
         for what, values in (

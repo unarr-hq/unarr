@@ -450,7 +450,7 @@ compare-unusual-baseline: ## Write scripts/compare-unusual-baseline.json, the di
 compare-unusual-issue: ## Open the issues of what compare-unusual-new found new, unless they are open (the workflow, GITHUB_TOKEN)
 	@python3 -I scripts/compare-unusual-new.py issue --reports .cache/compare-unusual-reports
 
-compare-unpackerr: ## Give the same packed downloads to unarrd with Unpackerr beside it and to unarrd that extracts, and compare what reaches the library; the table in .cache/compare-unpackerr/report.md, status 1 when Unarr misses a file that Unpackerr brings (UNPACKERR, its binary; RAR, rar 6.x; UNARRD, a binary already built; needs 7z and ffprobe)
+compare-unpackerr: ## Give the same packed downloads to unarrd with Unpackerr beside it and to unarrd that extracts, and compare what reaches the library; the table in .cache/compare-unpackerr/report.md, status 1 when Unarr misses a file that Unpackerr brings, or neither brings one (UNPACKERR, its binary; RAR, rar 6.x; UNARRD, a binary already built; needs 7z and ffprobe)
 	@test -n "$(UNPACKERR)" -a -n "$(RAR)" || { echo "usage: make compare-unpackerr UNPACKERR=/path/to/unpackerr RAR=/path/to/rar [UNARRD=...]"; exit 2; }
 	@test -n "$(UNARRD)" || cargo build --bin unarrd
 	@python3 -I scripts/compare-unpackerr.py --unarrd $(or $(UNARRD),target/debug/unarrd) --unpackerr $(UNPACKERR) --rar $(RAR)

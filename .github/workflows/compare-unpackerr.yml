@@ -1,7 +1,7 @@
 # The same packed downloads through Unpackerr and through Unarr (issue #216):
 # `make compare-unpackerr`, on request and on a pull request that changes the
 # comparison. The table is in the job's summary. It fails when Unarr misses a
-# file that Unpackerr brings to the library.
+# file that Unpackerr brings to the library, or when neither brings one.
 name: compare-unpackerr
 
 on:
