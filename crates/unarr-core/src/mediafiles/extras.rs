@@ -352,13 +352,24 @@ pub fn import_episode(
         .collect();
     let source_folder = super::parent_path(&local.path).unwrap_or("").to_string();
     let source_stem = super::file_stem(&local.path).to_string();
-    let files: Vec<String> = super::scan::files_in(&source_folder, recursive)?
+    // What was packed is in one tree and what was not in the other.
+    let is_extracted = |file: &str| local.trees.as_ref().is_some_and(|t| t.is_extracted(file));
+    let twin = local.trees.as_ref().and_then(|t| t.twin(&source_folder));
+    let mut files = super::scan::files_in(&source_folder, recursive)?;
+    if let Some(twin) = &twin {
+        files.extend(super::scan::files_in(twin, recursive)?);
+    }
+    let files: Vec<String> = files
         .into_iter()
         .filter(|f| wanted.iter().any(|w| w == super::extension(f)))
         .collect();
     let (subtitle_files, other_files): (Vec<String>, Vec<String>) = files
         .into_iter()
         .partition(|f| is_subtitle_extension(super::extension(f)));
+
+    let stays = |file: &str| {
+        !is_extracted(file) && (read_only || transfer::is_linked_from_outside(Some(&source_folder), file))
+    };
 
     let mut imported = Vec::new();
 
@@ -370,8 +381,13 @@ pub fn import_episode(
         .collect();
     if matching.is_empty() && !subtitle_files.is_empty() {
         // The only episode in the folder takes whatever subtitles are there.
-        let videos = super::scan::video_files(&source_folder, true)?;
-        if videos.len() <= 2 {
+        let mut videos = super::scan::video_files(&source_folder, true)?;
+        if let Some(twin) = &twin {
+            videos.extend(super::scan::video_files(twin, true)?);
+        }
+        // An extracted episode is no longer in its folder.
+        let moved = usize::from(local.is_extracted());
+        if videos.len() + moved <= 2 {
             let real: Vec<&String> = videos
                 .iter()
                 .filter(|v| {
@@ -379,7 +395,7 @@ pub fn import_episode(
                         != super::sample::DetectSampleResult::Sample
                 })
                 .collect();
-            if real.len() == 1 {
+            if real.len() + moved == 1 {
                 matching = subtitle_files.clone();
                 tracing::warn!("Imported any available subtitle file for episode: {}", local.path);
             }
@@ -420,7 +436,7 @@ pub fn import_episode(
                 series,
                 episode_file,
                 path,
-                read_only || transfer::is_linked_from_outside(Some(&source_folder), path),
+                stays(path),
                 &suffix,
                 &extra.extension,
             ) {
@@ -459,8 +475,7 @@ pub fn import_episode(
             continue;
         }
         let extension = super::extension(&path).to_string();
-        let read_only = read_only || transfer::is_linked_from_outside(Some(&source_folder), &path);
-        match import_file(config, series, episode_file, &path, read_only, "", &extension) {
+        match import_file(config, series, episode_file, &path, stays(&path), "", &extension) {
             Ok(None) => {}
             Ok(Some(relative)) => {
                 transfer::set_permissions(config, Path::new(&super::join(&series.path, &relative)));

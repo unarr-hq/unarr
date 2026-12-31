@@ -19,6 +19,7 @@ use crate::decision::lookup::StoreLookup;
 use crate::decision::mapping;
 use crate::downloadclients::download::may_delete_imported_folder;
 use crate::downloadclients::DownloadClientItem;
+use crate::extract::Trees;
 use crate::model::Series;
 use crate::parser;
 use crate::parser::media_extensions::is_media_extension;
@@ -77,6 +78,32 @@ pub fn process_root_folder(db: &Db, env: &Environment, path: &str, now: DateTime
 fn merge(into: &mut Imported, from: Imported) {
     into.results.extend(from.results);
     into.events.extend(from.events);
+}
+
+/// `ProcessPath` for a download whose archives were extracted: the extracted
+/// files and the loose ones together, as if they had been extracted into it.
+#[allow(clippy::too_many_arguments)]
+pub fn process_extracted(
+    db: &Db,
+    env: &Environment,
+    trees: &Trees,
+    series: &Series,
+    item: Option<&DownloadClientItem>,
+    tracked_flags: Option<i64>,
+    now: DateTime<Utc>,
+) -> Imported {
+    tracing::debug!("Processing path: {} and {}", trees.download, trees.extracted);
+    process_folder_with(
+        db,
+        env,
+        &trees.download,
+        ImportMode::Auto,
+        Some(series),
+        item,
+        tracked_flags,
+        Some(trees),
+        now,
+    )
 }
 
 /// `ProcessPath(path, importMode, series, downloadClientItem)`.
@@ -184,7 +211,24 @@ fn process_folder(
     tracked_flags: Option<i64>,
     now: DateTime<Utc>,
 ) -> Imported {
-    let name = super::file_name(folder).to_string();
+    process_folder_with(db, env, folder, mode, series, item, tracked_flags, None, now)
+}
+
+/// `ProcessFolder`, with the extracted files of the folder when `trees` says
+/// where they are. The folder can then be a lone archive.
+#[allow(clippy::too_many_arguments)]
+fn process_folder_with(
+    db: &Db,
+    env: &Environment,
+    folder: &str,
+    mode: ImportMode,
+    series: Option<&Series>,
+    item: Option<&DownloadClientItem>,
+    tracked_flags: Option<i64>,
+    trees: Option<&Trees>,
+    now: DateTime<Utc>,
+) -> Imported {
+    let name = super::file_name(trees.map_or(folder, |t| &t.extracted)).to_string();
     let series = match series {
         Some(s) => s.clone(),
         None => {
@@ -217,13 +261,20 @@ fn process_folder(
         };
     }
     let folder_info = parser::parse_title(&name);
-    let video_files = match scan::video_files(folder, true) {
-        Ok(files) => scan::filter_paths(folder, &files, true),
-        Err(e) => {
-            tracing::error!(error = %e, "Import failed, unable to read {folder}");
-            return Imported::default();
+    // The extracted ones first: of two files as good, the one to move.
+    let mut video_files = Vec::new();
+    for folder in trees.map(|t| t.extracted.as_str()).into_iter().chain([folder]) {
+        if trees.is_some() && Path::new(folder).is_file() {
+            continue;
         }
-    };
+        match scan::video_files(folder, true) {
+            Ok(files) => video_files.extend(scan::filter_paths(folder, &files, true)),
+            Err(e) => {
+                tracing::error!(error = %e, "Import failed, unable to read {folder}");
+                return Imported::default();
+            }
+        }
+    }
     let mut imported = import_files(
         db,
         env,
@@ -232,9 +283,14 @@ fn process_folder(
         item,
         tracked_flags,
         Some((folder, folder_info.as_ref())),
+        trees,
         mode,
         now,
     );
+    if trees.is_some() {
+        // The archives are still in the folder, which leaves with the client.
+        return imported;
+    }
     let effective = match mode {
         ImportMode::Auto => {
             if item.is_none_or(|i| i.can_move_files) {
@@ -335,6 +391,7 @@ fn process_file(
         item,
         tracked_flags,
         None,
+        None,
         mode,
         now,
     )
@@ -351,6 +408,7 @@ fn import_files(
     item: Option<&DownloadClientItem>,
     tracked_flags: Option<i64>,
     folder: Option<(&str, Option<&parser::title::ParsedEpisodeInfo>)>,
+    trees: Option<&Trees>,
     mode: ImportMode,
     now: DateTime<Utc>,
 ) -> Imported {
@@ -382,13 +440,16 @@ fn import_files(
             tracked_flags,
         )
     });
-    let decisions = match decisions {
+    let mut decisions = match decisions {
         Ok(d) => d,
         Err(e) => {
             tracing::error!(error = %e, "unable to make import decisions");
             return Imported::default();
         }
     };
+    for local in decisions.iter_mut().filter_map(|d| d.local_episode.as_mut()) {
+        local.trees = trees.cloned();
+    }
     approve::import(
         db,
         env,

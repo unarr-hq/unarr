@@ -15,6 +15,7 @@ pub mod decision;
 pub mod defaults;
 pub mod downloadclients;
 pub mod downloads;
+pub mod extract;
 pub mod fs;
 pub mod health;
 pub mod housekeeping;

@@ -36,8 +36,15 @@ base64 = "0.22"
 # zip's own `deflate` feature drags in zopfli and zlib-rs; flate2 on miniz
 # is enough. Version 9: 2.x has advisories (RUSTSEC-2026-0367 and others) on
 # `extract()`, which Unarr never calls; the upgrade spares an ignore for each.
-zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2", "aes-crypto", "bzip2"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# The other archives a release comes in (`extract`). Pinned: both are young
+# and change often.
+rars = { version = "=0.13.6", default-features = false, features = ["encryption"] }
+sevenz-rust2 = { version = "=0.30.0", default-features = false, features = ["aes256", "bzip2", "deflate", "ppmd", "util"] }
+tar = { version = "0.4", default-features = false }
+bzip2 = "0.6"
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz"] }
 # Cover thumbnails, as the originals' ImageSharp resizes them: JPEG and PNG only.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # Prowlarr's Cardigann definitions. serde_yaml and serde_yml carry RustSec
@@ -61,6 +68,10 @@ cbc = { version = "0.1", features = ["alloc"] }
 inotify = { version = "0.11", default-features = false }
 
 [dev-dependencies]
+# The writers of the archives the tests of `extract` read.
+rars = { version = "=0.13.6", default-features = false, features = ["encryption", "write"] }
+sevenz-rust2 = { version = "=0.30.0", default-features = false, features = ["compress"] }
+lzma-rust2 = { version = "0.27", default-features = false, features = ["encoder", "std", "xz"] }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "test-util"] }
 axum = { workspace = true, features = ["query", "tokio", "http1"] }
 # A mail server with a certificate of its own (`notifications/email_tests.rs`).

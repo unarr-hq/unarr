@@ -4337,3 +4337,34 @@ What the comparison on unusual data found, and Unarr keeps as it is:
 - **A file known under the other Unicode form of its name**, the only one
   on the disk: the scan of Sonarr and Radarr keeps the old row and fails.
   Unarr drops the row and takes the file it finds. *Differs*.
+
+## 34. The archives of completed downloads (issue #216)
+
+The originals do not extract archives; users run Unpackerr beside them. With
+`UNARR_EXTRACT_ARCHIVES`, off by default, Unarr does it (`unarr-core`,
+`extract`). *Differs*, only when it is on.
+
+- **One extractor for the process**, on a thread of its own, one archive at a
+  time whatever the application. The import asks where a download is
+  (`Extractor::check`) and never waits for it. A thread, not the blocking
+  pool: it serves every application's runtime, and a stop does not wait for
+  it.
+- **Never into the download.** The files go to `.unarr-extracted-<app>-<id>`
+  beside it: on the same disk, so the import moves them; hidden, so the scans
+  pass over it; outside of the job folder, which a client deletes with the
+  download. The folder is given to the import only when every archive in the
+  download is extracted. One left by a run that was cut short is deleted the
+  first time the application looks at the folder that holds it.
+- **The import sees two trees as one**, the download and the extracted files
+  (`Trees`): one set of decisions, the subtitles of either for the video of
+  the other. The extracted files are always moved; for the loose ones the
+  usual rule holds.
+- **The archives are not trusted.** Only regular files are written, below the
+  folder, by Unarr's own code for every format. The memory limit is what the
+  process can still get (cgroup or machine, less 64 MB), and 100 MB stay free
+  on the disk.
+- **A failure leaves what the original would do**: after three more tries, five
+  minutes apart, the loose files are imported as usual and the reason comes
+  first among the warnings.
+- **No room is a warning, not a failure**: it costs no try, and the extraction
+  starts by itself when there is enough.

@@ -65,6 +65,8 @@ pub struct Downloads {
     /// Who hears of a grab besides the notifications: the runtime, which
     /// tells the UI (`EpisodeControllerWithSignalR.Handle(EpisodeGrabbedEvent)`).
     grab_listener: OnceLock<GrabListener>,
+    /// Extracts the archives of the downloads, when that is on.
+    extractor: OnceLock<Arc<crate::extract::Extractor>>,
 }
 
 /// Called with the ids of the episodes whose release went to a client.
@@ -109,6 +111,7 @@ impl Downloads {
             raised: Mutex::new(Vec::new()),
             notifier: OnceLock::new(),
             grab_listener: OnceLock::new(),
+            extractor: OnceLock::new(),
         }
     }
 
@@ -126,6 +129,15 @@ impl Downloads {
         if let Some(listener) = self.grab_listener.get() {
             listener(episode_ids);
         }
+    }
+
+    /// Have the archives of the downloads extracted; the first call wins.
+    pub fn set_extractor(&self, extractor: Arc<crate::extract::Extractor>) {
+        let _ = self.extractor.set(extractor);
+    }
+
+    pub fn extractor(&self) -> Option<&Arc<crate::extract::Extractor>> {
+        self.extractor.get()
     }
 
     /// Hand over the command queue; the first call wins.

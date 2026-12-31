@@ -496,6 +496,10 @@ fn upgrade(
 /// `GetOriginalFilePath`.
 fn original_file_path(item: Option<&DownloadClientItem>, local: &LocalEpisode) -> String {
     let path = local.path.as_str();
+    if let Some(trees) = local.trees.as_ref().filter(|_| local.is_extracted()) {
+        // As if it had been extracted into the download.
+        return super::relative_path(&trees.extracted, path).to_string();
+    }
     if let Some(output) = item
         .and_then(|i| i.output_path.as_deref())
         .filter(|o| !o.is_empty())
@@ -628,11 +632,13 @@ fn import_one(
     if file.release_type == ReleaseType::Unknown {
         file.release_type = parsed_release_type(local);
     }
-    let copy_only = match mode {
+    let read_only = match mode {
         ImportMode::Auto => item.is_some_and(|i| !i.can_move_files),
         ImportMode::Move => false,
         ImportMode::Copy => true,
-    } || transfer::is_linked_from_outside(folder, &local.path);
+    };
+    let copy_only =
+        !local.is_extracted() && (read_only || transfer::is_linked_from_outside(folder, &local.path));
     let mut old_files = Vec::new();
     if new_download {
         file.scene_name = local.scene_name.clone();
@@ -678,7 +684,8 @@ fn import_one(
     local.episodes = episodes;
     if new_download {
         // `ExtraService.ImportEpisode`: what came with the video.
-        if let Err(e) = super::extras::import_episode(db, &env.config, local, &file, copy_only, now) {
+        let read_only = read_only || copy_only;
+        if let Err(e) = super::extras::import_episode(db, &env.config, local, &file, read_only, now) {
             tracing::warn!(error = %e, "Failed to import the extra files of {}", local.path);
         }
     }

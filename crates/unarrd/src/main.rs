@@ -108,6 +108,14 @@ struct Args {
     #[arg(long, env = "UNARR_LIDARR_BACKLOG_COUNT", default_value_t = unarr_core::commands::backlog::DEFAULT_COUNT, value_parser = clap::value_parser!(u32).range(1..))]
     lidarr_backlog_count: u32,
 
+    /// Extract the archives of completed downloads and import what is in
+    /// them. Sonarr only, for now.
+    #[arg(long, env = "UNARR_EXTRACT_ARCHIVES", value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set, default_value = "false", num_args = 0..=1, default_missing_value = "true")]
+    extract_archives: bool,
+    /// After everything in a download is imported, delete its archives too.
+    #[arg(long, env = "UNARR_EXTRACT_DELETE_ARCHIVES", value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set, default_value = "false", num_args = 0..=1, default_missing_value = "true")]
+    extract_delete_archives: bool,
+
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -1413,6 +1421,13 @@ fn main() -> anyhow::Result<()> {
                 "backlog search on: {count} searches every {minutes} minutes"
             );
         }
+    }
+    if args.extract_archives {
+        unarr_core::extract::enable(args.extract_delete_archives);
+        tracing::info!(
+            delete_archives = args.extract_delete_archives,
+            "extraction of the archives of completed downloads on"
+        );
     }
     match unarr_core::mediafiles::mediainfo::ffprobe_version() {
         Some(v) => tracing::info!(ffprobe = %v, "media info enabled"),
