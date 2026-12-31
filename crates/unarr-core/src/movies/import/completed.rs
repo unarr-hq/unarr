@@ -4,6 +4,7 @@
 //! the client's settings say so, removed from the client.
 
 use std::future::Future;
+use std::path::Path;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -18,6 +19,7 @@ use super::local::{MovieImportResult, MovieRejectionReason};
 use crate::db::Db;
 use crate::downloadclients::{Client, DownloadItemStatus};
 use crate::downloads::{StatusMessage, TrackedDownloadState, TrackedDownloadStatus};
+use crate::extract::{Extraction, Extractor, Standing, Tracked, Trees};
 use crate::indexers::settings::NewznabSettings;
 use crate::mediafiles::file_name;
 use crate::mediafiles::local::{ImportMode, ImportResultType};
@@ -217,11 +219,99 @@ pub fn current_movie(db: &Db, tracked: Movie) -> Movie {
     }
 }
 
-/// `Import(trackedDownload)`. File work: call it off the async runtime.
+/// The application, to the extractor.
+pub(super) const APP: &str = "radarr";
+
+fn output_path(t: &TrackedMovieDownload) -> Option<&str> {
+    let item = t.import_item.as_ref().unwrap_or(&t.item);
+    item.output_path.as_deref().filter(|p| !p.is_empty())
+}
+
+/// Where the archives of a download are, their extraction started if it was
+/// not.
+fn extraction(extractor: &Arc<Extractor>, t: &TrackedMovieDownload, now: DateTime<Utc>) -> Extraction {
+    output_path(t).map_or(Extraction::Nothing, |path| {
+        extractor.check(APP, t.download_id(), Path::new(path), now)
+    })
+}
+
+/// [`import`], once the archives of the download are extracted. Not in the
+/// original: until then the download waits, and the queue says why.
+fn import_extracted(
+    extractor: &Arc<Extractor>,
+    db: &Db,
+    env: &MovieEnvironment,
+    t: &mut TrackedMovieDownload,
+    now: DateTime<Utc>,
+) -> MovieEvents {
+    let message = |t: &TrackedMovieDownload, what: String| StatusMessage {
+        title: t.item.title.clone(),
+        messages: vec![what],
+    };
+    match extraction(extractor, t, now) {
+        Extraction::Nothing => import(db, env, t, None, now),
+        Extraction::Working(what) => {
+            t.status = TrackedDownloadStatus::Ok;
+            t.status_messages = vec![message(t, what)];
+            MovieEvents::default()
+        }
+        Extraction::NoRoom(why) => {
+            t.warn(why);
+            MovieEvents::default()
+        }
+        Extraction::Done(trees) => {
+            t.status = TrackedDownloadStatus::Ok;
+            t.status_messages.clear();
+            import(db, env, t, Some(&trees), now)
+        }
+        // What is not in the archives is imported all the same.
+        Extraction::Failed(why) => {
+            let events = import(db, env, t, None, now);
+            if matches!(
+                t.state,
+                TrackedDownloadState::ImportPending | TrackedDownloadState::ImportBlocked
+            ) {
+                let mut messages = std::mem::take(&mut t.status_messages);
+                messages.insert(0, message(t, why));
+                warn_messages(t, messages);
+            }
+            events
+        }
+    }
+}
+
+/// The extracted files no longer needed deleted. Reads the disk.
+fn tidy_extracted(extractor: &Extractor, tracked: &[TrackedMovieDownload]) {
+    let of: Vec<Tracked> = tracked
+        .iter()
+        .map(|t| Tracked {
+            id: t.download_id().to_string(),
+            path: output_path(t).map(String::from),
+            standing: match t.state {
+                TrackedDownloadState::Imported => Standing::Imported {
+                    may_delete: t.item.can_move_files,
+                },
+                TrackedDownloadState::Failed | TrackedDownloadState::Ignored => Standing::Dropped,
+                _ => Standing::Open,
+            },
+        })
+        .collect();
+    extractor.tidy(APP, &of, |id, folder| {
+        tracked
+            .iter()
+            .find(|t| t.download_id() == id)
+            .and_then(|t| t.remote.as_ref()?.movie.as_ref())
+            .is_some_and(|movie| downloaded::should_delete_folder(folder, movie))
+    });
+}
+
+/// `Import(trackedDownload)`. `trees`: with its extracted files. File work:
+/// call it off the async runtime.
 pub fn import(
     db: &Db,
     env: &MovieEnvironment,
     t: &mut TrackedMovieDownload,
+    trees: Option<&Trees>,
     now: DateTime<Utc>,
 ) -> MovieEvents {
     let mut events = MovieEvents::default();
@@ -243,16 +333,20 @@ pub fn import(
     // The flags of the release the download is tracked with, as the
     // decision maker reads them from the tracked download.
     let tracked_flags = t.remote.as_ref().map(|r| r.release.indexer_flags);
-    let imported = downloaded::process_path(
-        db,
-        env,
-        &output_path,
-        ImportMode::Auto,
-        Some(&movie),
-        Some(&import_item),
-        tracked_flags,
-        now,
-    );
+    let item = Some(&import_item);
+    let imported = match trees {
+        Some(trees) => downloaded::process_extracted(db, env, trees, &movie, item, tracked_flags, now),
+        None => downloaded::process_path(
+            db,
+            env,
+            &output_path,
+            ImportMode::Auto,
+            Some(&movie),
+            item,
+            tracked_flags,
+            now,
+        ),
+    };
     events.extend(imported.events);
     let results = imported.results;
     if verify_import(db, t, &results, now, &mut events) {
@@ -391,6 +485,13 @@ pub async fn process_monitored_downloads<F: Future<Output = ()>>(
         let Some(t) = downloads.tracked(t.download_id()) else {
             continue;
         };
+        let extractor = downloads.extractor().cloned();
+        // Left to the user, who finds its archives extracted.
+        if let (true, TrackedDownloadState::ImportBlocked, Some(x)) = (enabled, t.state, &extractor) {
+            let x = x.clone();
+            let _ = tokio::task::spawn_blocking(move || extraction(&x, &t, now)).await;
+            continue;
+        }
         if !(enabled && t.state == TrackedDownloadState::ImportPending) {
             continue;
         }
@@ -398,7 +499,10 @@ pub async fn process_monitored_downloads<F: Future<Output = ()>>(
         let title = t.item.title.clone();
         let imported = tokio::task::spawn_blocking(move || {
             let mut t = t;
-            let ev = import(&db2, &env2, &mut t, now);
+            let ev = match extractor {
+                Some(x) => import_extracted(&x, &db2, &env2, &mut t, now),
+                None => import(&db2, &env2, &mut t, None, now),
+            };
             (t, ev)
         })
         .await;
@@ -435,6 +539,12 @@ pub async fn process_monitored_downloads<F: Future<Output = ()>>(
         if !t.item.removed && t.item.can_be_removed && t.state == TrackedDownloadState::Imported {
             download_can_be_removed(downloads, &mut t, now).await;
             downloads.update_tracked(t);
+        }
+    }
+    if let Some(x) = downloads.extractor().cloned() {
+        let tracked = downloads.tracked_downloads();
+        if let Err(e) = tokio::task::spawn_blocking(move || tidy_extracted(&x, &tracked)).await {
+            tracing::error!(error = %e, "Couldn't delete the extracted files no longer needed");
         }
     }
     downloads.rebuild_queue_now(now);
@@ -532,7 +642,22 @@ mod tests {
         pending.remote = Some(remote);
 
         let mut imported = pending.clone();
-        import(&db, &env, &mut imported, now);
+        import(&db, &env, &mut imported, None, now);
+
+        // The same when it was in an archive.
+        let trees = Trees {
+            download: root.join("packed").join(TITLE).to_string_lossy().into_owned(),
+            extracted: root.join("extracted").join(TITLE).to_string_lossy().into_owned(),
+        };
+        for (folder, file) in [(&trees.download, "a.rar"), (&trees.extracted, "setup.exe")] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(Path::new(folder).join(file), b"x").unwrap();
+        }
+        let mut packed = pending.clone();
+        packed.item.output_path = Some(trees.download.clone());
+        import(&db, &env, &mut packed, Some(&trees), now);
+        assert_eq!((packed.state, packed.status), (imported.state, imported.status));
+        assert_eq!(packed.status_messages, imported.status_messages);
 
         let downloads = Arc::new(MovieDownloads::new(
             db.clone(),

@@ -333,9 +333,24 @@ pub fn get_media_files(
         };
         path = output_path(&tracked);
     }
+    // Not in the original: what was in the download's archives comes first.
+    let trees = download_id.and_then(|id| downloads.extractor()?.extracted(completed::APP, id));
+    let mut items = match &trees {
+        Some(trees) => process_folder(
+            db,
+            env,
+            downloads,
+            &trees.extracted,
+            &trees.extracted,
+            download_id,
+            movie_id,
+            filter_existing,
+        )?,
+        None => Vec::new(),
+    };
     if !Path::new(&path).is_dir() {
-        if !Path::new(&path).is_file() {
-            return Ok(Vec::new());
+        if !Path::new(&path).is_file() || !items.is_empty() {
+            return Ok(items);
         }
         let root = parent_path(&path).unwrap_or("").to_string();
         return Ok(vec![process_file(
@@ -349,7 +364,7 @@ pub fn get_media_files(
             None,
         )]);
     }
-    process_folder(
+    items.extend(process_folder(
         db,
         env,
         downloads,
@@ -358,7 +373,8 @@ pub fn get_media_files(
         download_id,
         movie_id,
         filter_existing,
-    )
+    )?);
+    Ok(items)
 }
 
 /// `ProcessFolder(rootFolder, baseFolder, downloadId, movieId, filterExistingFiles)`.
@@ -761,6 +777,8 @@ pub fn execute(
         "Manually importing {} files using mode {mode_name}",
         files.len()
     ));
+    let extracted =
+        |t: &TrackedMovieDownload| downloads.extractor()?.extracted(completed::APP, t.download_id());
     let mut outcome = ManualImportOutcome::default();
     let mut imported = 0usize;
     // `ManuallyImportedFile`: the result of each file of a tracked download.
@@ -788,6 +806,7 @@ pub fn execute(
         if let Some(t) = &tracked {
             local.download_client_movie_info = t.remote.as_ref().and_then(|r| r.parsed.clone());
             local.download_item = Some(t.item.clone());
+            local.trees = extracted(t);
         }
         if !blank(file.folder_name.as_deref()) {
             local.folder_movie_info = parse_movie_title(file.folder_name.as_deref().unwrap_or(""), false);
@@ -858,7 +877,8 @@ pub fn execute(
             continue;
         };
         let output = output_path(&tracked);
-        if Path::new(&output).is_dir() && tracked.item.can_move_files {
+        // With its archives still in it, the folder leaves with the client.
+        if Path::new(&output).is_dir() && tracked.item.can_move_files && extracted(&tracked).is_none() {
             outcome.events.push(MovieImportEvent::FolderImported {
                 folder: output,
                 movie: Box::new(import_movie.clone()),

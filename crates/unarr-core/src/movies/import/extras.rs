@@ -688,6 +688,31 @@ fn belongs_to(local: &LocalMovie, source_stem: &str, file: &str) -> Option<bool>
     Some(own.movie_titles.first() == info.movie_titles.first() && own.year == info.year)
 }
 
+fn is_extracted(local: &LocalMovie, file: &str) -> bool {
+    local.trees.as_ref().is_some_and(|t| t.is_extracted(file))
+}
+
+/// Whether an extra is copied, for the download to keep it. An extracted one
+/// is ours, and moved.
+fn stays(local: &LocalMovie, read_only: bool, file: &str) -> bool {
+    let folder = match &local.trees {
+        Some(trees) => Some(trees.download.as_str()),
+        None => parent_path(&local.path),
+    };
+    !is_extracted(local, file) && (read_only || transfer::is_linked_from_outside(folder, file))
+}
+
+/// The permissions go to the path the file came from, as the original
+/// applies them; an extracted file, which it does not know, gets its own.
+fn set_permissions(config: &MediaManagementConfig, local: &LocalMovie, source: &str, relative: &str) {
+    if is_extracted(local, source) {
+        let target = join(&local.movie_ref().path, relative);
+        transfer::set_permissions(config, Path::new(&target));
+    } else {
+        transfer::set_permissions(config, Path::new(source));
+    }
+}
+
 fn store_extra(db: &Db, mut row: MovieExtraFile, now: DateTime<Utc>) -> anyhow::Result<MovieExtraFile> {
     db.call_blocking(move |conn| {
         store::upsert_extra_file(conn, &mut row, now)?;
@@ -729,15 +754,20 @@ fn import_subtitle_files(
     }
     // Use any sub if only episode in folder.
     if matching.is_empty() && !filtered.is_empty() {
-        let videos = video_files(&source_folder, true)?;
-        if videos.len() > 2 {
+        let mut videos = video_files(&source_folder, true)?;
+        if let Some(twin) = local.trees.as_ref().and_then(|t| t.twin(&source_folder)) {
+            videos.extend(video_files(&twin, true)?);
+        }
+        // An extracted movie is no longer in its folder.
+        let moved = usize::from(local.is_extracted());
+        if videos.len() + moved > 2 {
             return Ok(imported);
         }
         let real = videos
             .iter()
             .filter(|v| is_sample(v) != DetectSampleResult::Sample)
             .count();
-        if real == 1 {
+        if real + moved == 1 {
             matching.extend(filtered.iter().copied());
             tracing::warn!("Imported any available subtitle file for movie: {}", local.path);
         }
@@ -775,16 +805,14 @@ fn import_subtitle_files(
                 movie,
                 movie_file,
                 path,
-                read_only || transfer::is_linked_from_outside(Some(&source_folder), path),
+                stays(local, read_only, path),
                 &row.extension,
                 Some(&suffix),
             ) {
                 Ok(Some(relative)) => {
+                    set_permissions(config, local, path, &relative);
                     let mut row = row.clone();
                     row.relative_path = relative;
-                    // The permissions go to the path the file came from,
-                    // as the original applies them.
-                    transfer::set_permissions(config, Path::new(path));
                     imported.push(store_extra(db, row, now)?);
                     copy += 1;
                 }
@@ -829,10 +857,10 @@ fn import_other_files(
     }
     for file in matching {
         let extension = extension(file);
-        let read_only = read_only || transfer::is_linked_from_outside(parent_path(&local.path), file);
-        match import_file(config, movie, movie_file, file, read_only, extension, None) {
+        let stays = stays(local, read_only, file);
+        match import_file(config, movie, movie_file, file, stays, extension, None) {
             Ok(Some(relative)) => {
-                transfer::set_permissions(config, Path::new(file));
+                set_permissions(config, local, file, &relative);
                 let row = new_extra(ExtraKind::Other, movie.id, movie_file.id, relative, extension);
                 imported.push(store_extra(db, row, now)?);
             }
@@ -914,7 +942,11 @@ pub fn import_movie(
     };
     let folder_search_option = local.folder_movie_info.is_some();
     let source_folder = parent_path(&local.path).unwrap_or("");
-    let files = files_in(source_folder, folder_search_option)?;
+    let mut files = files_in(source_folder, folder_search_option)?;
+    // What was packed is in one tree and what was not in the other.
+    if let Some(twin) = local.trees.as_ref().and_then(|t| t.twin(source_folder)) {
+        files.extend(files_in(&twin, folder_search_option)?);
+    }
     let metadata = movie.metadata.clone();
     let is_sample = move |file: &str| {
         let info = mediainfo::probe_for(Path::new(file), crate::Personality::Radarr);

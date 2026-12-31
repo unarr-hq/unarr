@@ -20,7 +20,7 @@ Each option has an environment variable; the option wins.
 | `--prowlarr-flaresolverr-concurrency` | `UNARR_PROWLARR_FLARESOLVERR_CONCURRENCY` | `1` | How many calls Prowlarr sends to one FlareSolverr proxy (FlareSolverr or Byparr) at a time; `0` is the default. The others wait their turn, and the wait counts against the call's own timeout (the proxy's Request Timeout and 5 s): an indexer whose turn does not come in time fails for that search as a time-out. A request to a site that shows no challenge, or that sends a stored clearance, never waits. The original Prowlarr has no such limit. |
 | `--sonarr-backlog-minutes`, `--radarr-backlog-minutes`, `--lidarr-backlog-minutes` | `UNARR_SONARR_BACKLOG_MINUTES`, `UNARR_RADARR_BACKLOG_MINUTES`, `UNARR_LIDARR_BACKLOG_MINUTES` | `1440` | Minutes between an application's backlog searches (below): one a day. `0` turns them off. |
 | `--sonarr-backlog-count`, `--radarr-backlog-count`, `--lidarr-backlog-count` | `UNARR_SONARR_BACKLOG_COUNT`, `UNARR_RADARR_BACKLOG_COUNT`, `UNARR_LIDARR_BACKLOG_COUNT` | `1` | Searches per backlog run: a movie, an album, or a Sonarr season group each. At least 1. |
-| `--extract-archives` | `UNARR_EXTRACT_ARCHIVES` | `false` | `true` extracts the archives (RAR, ZIP, 7z, tar and others) of completed downloads and imports what is in them (below). Sonarr only. |
+| `--extract-archives` | `UNARR_EXTRACT_ARCHIVES` | `false` | `true` extracts the archives (RAR, ZIP, 7z, tar and others) of completed downloads and imports what is in them (below). Sonarr and Radarr only. |
 | `--extract-delete-archives` | `UNARR_EXTRACT_DELETE_ARCHIVES` | `false` | `true` also deletes the archives once everything in the download is imported. Those of a torrent stay until it has finished seeding. |
 
 `unarrd healthcheck` is the health check (below); `unarrd --help` prints
@@ -28,9 +28,9 @@ the options.
 
 ## Archives in downloads
 
-Some releases come packed, and Sonarr imports only video files. With
-`UNARR_EXTRACT_ARCHIVES=true` Sonarr extracts them by itself, so a program
-such as Unpackerr is not needed: stop it before you turn this on.
+Some releases come packed, and Sonarr and Radarr import only video files. With
+`UNARR_EXTRACT_ARCHIVES=true` they extract them by themselves, so a program
+such as Unpackerr is not needed for them: stop it before you turn this on.
 
 - The files are extracted into a hidden folder beside the download, moved
   from there into the library, and the hidden folder is deleted. The download
