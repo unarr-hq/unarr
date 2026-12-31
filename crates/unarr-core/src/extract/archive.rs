@@ -25,7 +25,8 @@ const DISK_CHECK: u64 = 16 * 1024 * 1024;
 const FILE_SIZE: u64 = 4096;
 /// The most that stands between two files of a tar: their names.
 const TAR_HEADERS: u64 = 1024 * 1024;
-/// The most a volume of a RAR can say about its files.
+/// The most the volumes of a RAR can say about its files, all together: they
+/// are kept in memory.
 const RAR_HEADERS: u64 = 100_000;
 const RAR_HEADER_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -400,13 +401,18 @@ impl Extraction<'_> {
         let options = ArchiveReadOptions::with_optional_password(self.password.map(str::as_bytes))
             .with_max_rar50_dictionary_bytes(self.memory)
             .with_max_reader_workspace_bytes(self.memory)
-            .with_max_header_count(RAR_HEADERS)
-            .with_max_header_bytes(RAR_HEADER_BYTES)
             .with_threads(1);
         let paths = volumes(self.archive);
+        // The library counts afresh in each volume, and tells how many headers
+        // it kept but not their size: that is shared out.
+        let mut headers = RAR_HEADERS;
+        let limited = options.with_max_header_bytes(RAR_HEADER_BYTES / paths.len().max(1) as u64);
         let mut set = Vec::with_capacity(paths.len());
         for path in &paths {
-            set.push(RarReader::read_path_with_options(path, options).map_err(stop)?);
+            let volume = RarReader::read_path_with_options(path, limited.with_max_header_count(headers))
+                .map_err(stop)?;
+            headers = headers.saturating_sub(rar_headers(&volume));
+            set.push(volume);
         }
         if let (Some(last), Some(path)) = (set.last(), paths.last()) {
             if last.has_next_volume() == Some(true) {
@@ -555,6 +561,18 @@ impl Extraction<'_> {
     }
 }
 
+/// How many headers a volume has.
+fn rar_headers(volume: &rars::Archive) -> u64 {
+    let blocks = match volume {
+        rars::Archive::Rar13(v) => v.entries.len(),
+        rars::Archive::Rar15To40(v) => v.blocks.len() + v.skipped_blocks().len(),
+        rars::Archive::Rar50Plus(v) => v.blocks.len(),
+        _ => 0,
+    };
+    // And the one of the volume itself.
+    blocks as u64 + 1
+}
+
 /// A RAR that asks for more than the `memory` it was given can wait for it.
 /// The library has limits of its own, which more memory does not move.
 pub(super) fn rar_stop(e: rars::Error, memory: u64) -> Stop {
@@ -567,6 +585,9 @@ pub(super) fn rar_stop(e: rars::Error, memory: u64) -> Stop {
                     && limit.required > memory =>
             {
                 Stop::Memory(limit.required)
+            }
+            Some(limit) if matches!(limit.kind, LimitKind::HeaderCount | LimitKind::HeaderBytes) => {
+                Stop::Final("the list of its files is too long".into())
             }
             _ => failed(e),
         },

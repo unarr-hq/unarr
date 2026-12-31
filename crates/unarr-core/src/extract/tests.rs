@@ -810,6 +810,45 @@ fn a_tar_with_a_name_of_many_megabytes_fails() {
     assert_eq!(place.extracted("Show"), holding(&[(&name, b"video")]));
 }
 
+/// A volume that says little in many headers.
+fn volume_of_headers(number: u8, headers: usize, last: bool) -> Vec<u8> {
+    let header = |fields: &[u8]| {
+        let mut sized = vec![fields.len() as u8];
+        sized.extend(fields);
+        let mut crc = flate2::Crc::new();
+        crc.update(&sized);
+        [&crc.sum().to_le_bytes()[..], &sized].concat()
+    };
+    let mut volume = b"Rar!\x1a\x07\x01\x00".to_vec();
+    // One of a set, with its number.
+    volume.extend(header(&[1, 0, 3, number]));
+    // Of a type to pass over when it is not known.
+    volume.extend(header(&[9, 4]).repeat(headers));
+    volume.extend(header(&[5, 0, u8::from(!last)]));
+    volume
+}
+
+#[test]
+fn the_headers_of_a_rar_are_counted_in_all_its_volumes() {
+    let told = |test: &str, headers: usize| {
+        let place = Place::new(test);
+        place.write("Show/a.part1.rar", &volume_of_headers(0, headers, false));
+        place.write("Show/a.part2.rar", &volume_of_headers(1, headers, true));
+        place.settle("Show", now())
+    };
+    // Each volume alone is within the limit.
+    let many = told("headers-many", 60_000);
+    assert!(
+        matches!(&many, Extraction::Failed(why) if why.contains("the list of its files is too long")),
+        "{many:?}"
+    );
+    let few = told("headers-few", 40_000);
+    assert!(
+        !matches!(&few, Extraction::Failed(why) if why.contains("the list of its files")),
+        "{few:?}"
+    );
+}
+
 #[test]
 fn an_archive_with_no_name_but_its_extension() {
     for name in ["...rar", "..rar"] {

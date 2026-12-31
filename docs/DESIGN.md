@@ -4341,8 +4341,8 @@ What the comparison on unusual data found, and Unarr keeps as it is:
 ## 34. The archives of completed downloads (issue #216)
 
 The originals do not extract archives; users run Unpackerr beside them. With
-`UNARR_EXTRACT_ARCHIVES`, off by default, Unarr does it for Sonarr and Radarr
-(`unarr-core`, `extract`). *Differs*, only when it is on.
+`UNARR_EXTRACT_ARCHIVES`, off by default, Unarr does it for Sonarr, Radarr and
+Lidarr (`unarr-core`, `extract`). *Differs*, only when it is on.
 
 - **One extractor for the process**, on a thread of its own, one archive at a
   time whatever the application. The import asks where a download is
@@ -4364,7 +4364,7 @@ The originals do not extract archives; users run Unpackerr beside them. With
   process can still get (cgroup or machine, less 64 MB), and 100 MB stay free
   on the disk. There are limits on what an archive can ask for, which no
   release comes near: it writes at most 50 times its size and 1 GB, and the
-  names in it have a size. Past those it is a failure that is not tried
+  list of its files has a size. Past those it is a failure that is not tried
   again.
 - **A failure leaves what the original would do**: after three more tries, five
   minutes apart, the loose files are imported as usual and the reason comes
