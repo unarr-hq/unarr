@@ -288,10 +288,12 @@ impl Stage {
         };
         self.db
             .call(move |conn| {
+                // From the counter, or the next row would have the same.
+                let row = store::sequence::next_id(conn, "history")?;
                 conn.execute(
                     &format!(
-                        "INSERT INTO history ({}, source_title, date, event_type, quality_id, languages, data, download_id)
-                         VALUES ({}, ?1, ?2, 'grabbed', 3, '[1]', '{{\"indexer\": \"Indexer\", \"protocol\": \"1\"}}', ?3)",
+                        "INSERT INTO history (id, {}, source_title, date, event_type, quality_id, languages, data, download_id)
+                         VALUES ({row}, {}, ?1, ?2, 'grabbed', 3, '[1]', '{{\"indexer\": \"Indexer\", \"protocol\": \"1\"}}', ?3)",
                         of.0, of.1
                     ),
                     [title, &date, &id],
@@ -822,4 +824,92 @@ async fn a_movie_in_two_parts_is_left_to_a_manual_import() {
     assert_eq!(hidden.len(), 1);
     assert_eq!(files(&hidden[0]).into_values().collect::<Vec<_>>(), [video(2)]);
     assert_eq!(files(&folder), before);
+}
+
+/// A download whose archive holds no video but a program, from an indexer
+/// with these Fail Downloads.
+async fn fake(app: Personality, test: &str, fail_downloads: &[i64]) -> Stage {
+    let stage = Stage::new(app, test).await;
+    let settings = json!({ "failDownloads": fail_downloads });
+    let indexer = provider(ProviderKind::Indexer, 3, "Newznab", settings, json!({}));
+    stage.grabbed(USENET).await;
+    let (of, id, event) = match app {
+        Personality::Sonarr => ("series_id", 1, "downloadGrabbed"),
+        _ => ("movie_id", 116, "1"),
+    };
+    let title = stage.title;
+    let date = stage.runtime.now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    stage
+        .db
+        .call(move |conn| {
+            store::providers::insert_provider(conn, &indexer)?;
+            // No search for another one.
+            store::config::set_config(conn, "AutoRedownloadFailed", "False")?;
+            let row = store::sequence::next_id(conn, "download_history")?;
+            conn.execute(
+                &format!(
+                    "INSERT INTO download_history (id, {of}, event_type, download_id, source_title, date, protocol, indexer_id)
+                     VALUES ({row}, {id}, '{event}', ?1, ?2, ?3, 'usenet', 3)"
+                ),
+                [USENET, title, &date],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let folder = stage.completed(USENET, title);
+    write(&folder.join("a.rar"), &rar(&[("setup.exe", b"x")]));
+    stage
+}
+
+/// How many times the release of the stage is in the blocklist.
+async fn blocked(stage: &Stage) -> i64 {
+    let title = stage.title;
+    stage
+        .db
+        .call(move |conn| {
+            let count = "SELECT COUNT(*) FROM blocklist WHERE source_title = ?1";
+            Ok(conn.query_row(count, [title], |row| row.get(0))?)
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_in_an_archive_fails_the_download_when_the_indexer_says_so() {
+    for app in APPS {
+        let stage = fake(app, "fake-failed", &[0]).await;
+        let mut tries = 0;
+        while blocked(&stage).await == 0 {
+            stage.tick().await;
+            tries += 1;
+            assert!(tries < 1000, "{app:?}: {:?}", stage.tracked(USENET));
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        stage.tick().await;
+        assert_eq!(blocked(&stage).await, 1);
+        assert_eq!(stage.imports(USENET).await, 0);
+        assert_eq!(stage.hidden(), Vec::<PathBuf>::new());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_in_an_archive_is_what_the_queue_warns_of() {
+    for app in APPS {
+        let stage = fake(app, "fake-warned", &[]).await;
+        let mut tries = 0;
+        let warned = loop {
+            stage.tick().await;
+            let t = stage.tracked(USENET).unwrap();
+            if t.status != Some(TrackedDownloadStatus::Ok) {
+                break t;
+            }
+            tries += 1;
+            assert!(tries < 1000, "{app:?}: {t:?}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        assert_eq!(warned.messages, ["Caution: Found executable file"], "{app:?}");
+        assert_eq!(warned.state, Some(TrackedDownloadState::ImportPending));
+        assert_eq!(blocked(&stage).await, 0);
+    }
 }

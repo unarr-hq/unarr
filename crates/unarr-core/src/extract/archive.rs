@@ -3,10 +3,12 @@
 //! strangers: only regular files are made, only inside the folder given, and
 //! only while there is room for them.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -19,6 +21,14 @@ use crate::sync::Recover;
 const DISK_FLOOR: u64 = 100 * 1024 * 1024;
 /// How much is written between two looks at the free space.
 const DISK_CHECK: u64 = 16 * 1024 * 1024;
+/// What a file takes at least, an empty one too.
+const FILE_SIZE: u64 = 4096;
+/// The most that stands between two files of a tar: their names.
+const TAR_HEADERS: u64 = 1024 * 1024;
+/// The most the volumes of a RAR can say about its files, all together: they
+/// are kept in memory.
+const RAR_HEADERS: u64 = 100_000;
+const RAR_HEADER_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Why an archive was not extracted.
 #[derive(Debug)]
@@ -28,6 +38,8 @@ pub(super) enum Stop {
     /// It needs this many bytes free on the disk.
     Disk(u64),
     Failed(String),
+    /// Another try can only end in the same way.
+    Final(String),
 }
 
 fn failed(e: impl std::fmt::Display) -> Stop {
@@ -104,9 +116,9 @@ fn format_of(path: &Path) -> Option<(Format, String)> {
     }
 }
 
-/// The name of an archive without its extensions.
+/// The name of an archive without its extensions, for a file or a folder.
 pub(super) fn stem(path: &Path) -> String {
-    format_of(path).map_or_else(
+    let stem = format_of(path).map_or_else(
         || {
             path.file_stem()
                 .unwrap_or_default()
@@ -114,7 +126,12 @@ pub(super) fn stem(path: &Path) -> String {
                 .into_owned()
         },
         |(_, stem)| stem,
-    )
+    );
+    // `...rar` leaves no name.
+    match stem.as_str() {
+        "" | "." | ".." => "archive".into(),
+        _ => stem,
+    }
 }
 
 /// The regular files under a folder, all the way down. Links are not
@@ -182,8 +199,9 @@ pub(super) fn volumes(archive: &Path) -> Vec<PathBuf> {
     }
 }
 
-/// Watches over what an extraction writes: it stops when it was called off
-/// or when the disk is about to be full.
+/// Watches over what an extraction writes: it stops when it was called off,
+/// when the disk is about to be full or when an archive holds far more than
+/// its size can explain.
 #[derive(Clone)]
 pub(super) struct Guard(Arc<Watch>);
 
@@ -192,8 +210,11 @@ struct Watch {
     disk: Disk,
     cancelled: Arc<AtomicBool>,
     unchecked: AtomicU64,
+    /// The most to write, and what was written of it.
+    allowed: AtomicU64,
+    written: AtomicU64,
     /// Why it stopped: the libraries tell it in their own words.
-    stopped: Mutex<Option<String>>,
+    stopped: Mutex<Option<Stop>>,
 }
 
 impl Guard {
@@ -204,23 +225,36 @@ impl Guard {
             cancelled,
             // The first write looks.
             unchecked: AtomicU64::new(DISK_CHECK),
+            allowed: AtomicU64::new(0),
+            written: AtomicU64::new(0),
             stopped: Mutex::new(None),
         }))
     }
 
-    fn before_writing(&self, bytes: usize) -> io::Result<()> {
-        let stop = |why: &str| {
-            *self.0.stopped.lock().recover() = Some(why.to_string());
-            Err(io::Error::other(why.to_string()))
-        };
+    /// The most an archive may write from here on, those in it included.
+    pub(super) fn allow(&self, bytes: u64) {
+        self.0.allowed.store(bytes, Ordering::Relaxed);
+        self.0.written.store(0, Ordering::Relaxed);
+    }
+
+    fn stop(&self, stop: Stop) -> io::Error {
+        *self.0.stopped.lock().recover() = Some(stop);
+        io::Error::other("stopped")
+    }
+
+    fn before_writing(&self, bytes: u64) -> io::Result<()> {
         if self.0.cancelled.load(Ordering::Relaxed) {
-            return stop("the download is gone");
+            return Err(self.stop(failed("the download is gone")));
         }
-        let unchecked = self.0.unchecked.fetch_add(bytes as u64, Ordering::Relaxed);
+        let written = self.0.written.fetch_add(bytes, Ordering::Relaxed);
+        if written.saturating_add(bytes) > self.0.allowed.load(Ordering::Relaxed) {
+            return Err(self.stop(Stop::Final("it holds far more than its size can explain".into())));
+        }
+        let unchecked = self.0.unchecked.fetch_add(bytes, Ordering::Relaxed);
         if unchecked >= DISK_CHECK {
             self.0.unchecked.store(0, Ordering::Relaxed);
             if (self.0.disk)(&self.0.folder) < DISK_FLOOR {
-                return stop("there is no more space on the disk");
+                return Err(self.stop(failed("there is no more space on the disk")));
             }
         }
         Ok(())
@@ -243,12 +277,51 @@ struct Output {
 
 impl Write for Output {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.guard.before_writing(bytes.len())?;
+        self.guard.before_writing(bytes.len() as u64)?;
         self.file.write(bytes)
     }
 
     fn flush(&mut self) -> io::Result<()> {
         self.file.flush()
+    }
+}
+
+/// What is read and not kept, which counts as if it was.
+struct Discard(Guard);
+
+impl Write for Discard {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.before_writing(bytes.len() as u64)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A tar on its way to the library, which keeps in memory all that it reads
+/// between two files.
+struct TarReader<R> {
+    inner: R,
+    guard: Guard,
+    /// How much more it may read before the next file; `None` in a file.
+    headers: Rc<Cell<Option<u64>>>,
+}
+
+impl<R: Read> Read for TarReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.inner.read(buffer)?;
+        if let Some(left) = self.headers.get() {
+            self.guard.before_writing(read as u64)?;
+            let Some(left) = left.checked_sub(read as u64) else {
+                return Err(self
+                    .guard
+                    .stop(Stop::Final("the names in it are too long".into())));
+            };
+            self.headers.set(Some(left));
+        }
+        Ok(read)
     }
 }
 
@@ -270,7 +343,7 @@ pub(super) fn extract(
     memory: u64,
     guard: Guard,
 ) -> Result<(), Stop> {
-    let (format, stem) = format_of(archive).ok_or_else(|| failed("not an archive"))?;
+    let (format, _) = format_of(archive).ok_or_else(|| failed("not an archive"))?;
     let job = Extraction {
         archive,
         into,
@@ -284,13 +357,10 @@ pub(super) fn extract(
         Format::SevenZip => job.seven_zip(File::open(archive)?),
         Format::SevenZipParts => job.seven_zip(Parts::open(&volumes(archive))?),
         Format::Tar(packing) => job.tar(packing),
-        Format::Single(packing) => job.single(packing, &stem),
+        Format::Single(packing) => job.single(packing, &stem(archive)),
     };
     let stopped = job.guard.0.stopped.lock().recover().take();
-    match (done, stopped) {
-        (Err(_), Some(why)) => Err(Stop::Failed(why)),
-        (done, _) => done,
-    }
+    stopped.map_or(done, Err)
 }
 
 const PASSWORD_NEEDED: &str =
@@ -308,6 +378,7 @@ impl Extraction<'_> {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
+        self.guard.before_writing(FILE_SIZE)?;
         let output = Output {
             file: File::create(path)?,
             guard: self.guard.clone(),
@@ -332,9 +403,16 @@ impl Extraction<'_> {
             .with_max_reader_workspace_bytes(self.memory)
             .with_threads(1);
         let paths = volumes(self.archive);
+        // The library counts afresh in each volume, and tells how many headers
+        // it kept but not their size: that is shared out.
+        let mut headers = RAR_HEADERS;
+        let limited = options.with_max_header_bytes(RAR_HEADER_BYTES / paths.len().max(1) as u64);
         let mut set = Vec::with_capacity(paths.len());
         for path in &paths {
-            set.push(RarReader::read_path_with_options(path, options).map_err(stop)?);
+            let volume = RarReader::read_path_with_options(path, limited.with_max_header_count(headers))
+                .map_err(stop)?;
+            headers = headers.saturating_sub(rar_headers(&volume));
+            set.push(volume);
         }
         if let (Some(last), Some(path)) = (set.last(), paths.last()) {
             if last.has_next_volume() == Some(true) {
@@ -417,6 +495,8 @@ impl Extraction<'_> {
                     || attributes & 0x400 != 0;
                 if !entry.is_directory() && !entry.is_anti_item() && !special {
                     self.write(entry.name().as_bytes(), data, None)?;
+                } else {
+                    io::copy(data, &mut Discard(self.guard.clone()))?;
                 }
                 Ok(true)
             })
@@ -446,17 +526,31 @@ impl Extraction<'_> {
             size = std::fs::metadata(self.archive)?.len();
         }
         self.guard.room_for(size)?;
-        let mut archive = tar::Archive::new(self.unpacked(packing)?);
-        for entry in archive.entries()? {
+        let headers = Rc::new(Cell::new(None));
+        let mut archive = tar::Archive::new(TarReader {
+            inner: self.unpacked(packing)?,
+            guard: self.guard.clone(),
+            headers: headers.clone(),
+        });
+        let mut entries = archive.entries()?;
+        loop {
+            headers.set(Some(TAR_HEADERS));
+            let Some(entry) = entries.next() else {
+                break;
+            };
             let mut entry = entry?;
+            headers.set(None);
             let kind = entry.header().entry_type();
             if kind.is_file() || kind.is_contiguous() || kind.is_gnu_sparse() {
                 let (name, size) = (entry.path_bytes().into_owned(), entry.size());
                 self.write(&name, &mut entry, Some(size))?;
+            } else {
+                io::copy(&mut entry, &mut Discard(self.guard.clone()))?;
             }
         }
         // To the end, where the packing keeps its checksum.
-        io::copy(&mut archive.into_inner(), &mut io::sink())?;
+        headers.set(None);
+        io::copy(&mut archive.into_inner(), &mut Discard(self.guard.clone()))?;
         Ok(())
     }
 
@@ -465,6 +559,18 @@ impl Extraction<'_> {
         let mut contents = self.unpacked(packing)?;
         Ok(self.write(name.as_bytes(), &mut contents, None)?)
     }
+}
+
+/// How many headers a volume has.
+fn rar_headers(volume: &rars::Archive) -> u64 {
+    let blocks = match volume {
+        rars::Archive::Rar13(v) => v.entries.len(),
+        rars::Archive::Rar15To40(v) => v.blocks.len() + v.skipped_blocks().len(),
+        rars::Archive::Rar50Plus(v) => v.blocks.len(),
+        _ => 0,
+    };
+    // And the one of the volume itself.
+    blocks as u64 + 1
 }
 
 /// A RAR that asks for more than the `memory` it was given can wait for it.
@@ -479,6 +585,9 @@ pub(super) fn rar_stop(e: rars::Error, memory: u64) -> Stop {
                     && limit.required > memory =>
             {
                 Stop::Memory(limit.required)
+            }
+            Some(limit) if matches!(limit.kind, LimitKind::HeaderCount | LimitKind::HeaderBytes) => {
+                Stop::Final("the list of its files is too long".into())
             }
             _ => failed(e),
         },

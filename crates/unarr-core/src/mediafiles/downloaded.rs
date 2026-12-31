@@ -262,11 +262,13 @@ fn process_folder_with(
     }
     let folder_info = parser::parse_title(&name);
     // The extracted ones first: of two files as good, the one to move.
+    let folders: Vec<&str> = match trees {
+        Some(t) if Path::new(folder).is_file() => vec![&t.extracted],
+        Some(t) => vec![&t.extracted, folder],
+        None => vec![folder],
+    };
     let mut video_files = Vec::new();
-    for folder in trees.map(|t| t.extracted.as_str()).into_iter().chain([folder]) {
-        if trees.is_some() && Path::new(folder).is_file() {
-            continue;
-        }
+    for folder in &folders {
         match scan::video_files(folder, true) {
             Ok(files) => video_files.extend(scan::filter_paths(folder, &files, true)),
             Err(e) => {
@@ -289,6 +291,14 @@ fn process_folder_with(
     );
     if trees.is_some() {
         // The archives are still in the folder, which leaves with the client.
+        // That they are there is no issue any more; what was in them can be.
+        if imported.results.is_empty() {
+            let issue = folders
+                .iter()
+                .filter_map(|folder| check_empty_result_for_issue(folder))
+                .find(|r| r.decision.rejections.iter().all(|r| r.reason != R::ArchiveFile));
+            imported.results.extend(issue);
+        }
         return imported;
     }
     let effective = match mode {
@@ -308,9 +318,7 @@ fn process_folder_with(
             series: Box::new(series),
         });
     } else if imported.results.is_empty() {
-        if let Some(r) = check_empty_result_for_issue(folder) {
-            imported.results.push(r);
-        }
+        imported.results.extend(check_empty_result_for_issue(folder));
     }
     imported
 }

@@ -13,16 +13,14 @@ an original (issue #9) is an entry of its own. How a version is cut:
 
 **Added**
 
-- Sonarr and Radarr: with `UNARR_EXTRACT_ARCHIVES=true`, the archives of
+- Sonarr, Radarr and Lidarr: with `UNARR_EXTRACT_ARCHIVES=true`, the archives of
   completed downloads are extracted and what is in them is imported, without
-  Unpackerr.
-  With `UNARR_EXTRACT_DELETE_ARCHIVES=true` they are deleted after the import.
-  Both are off by default. *Differs* from the originals, which leave the
+  Unpackerr. With `UNARR_EXTRACT_DELETE_ARCHIVES=true` they are deleted after the
+  import. Both are off by default. *Differs* from the originals, which leave the
   archives to you (`docs/configuration.md`).
-- Lidarr: the same two settings extract and import the albums that come packed,
-  also a lone archive in a folder shared by all the downloads. If a track cannot
-  be imported nothing is deleted, and *Manual Import* lists the extracted files.
-  *Differs* from the original.
+- Lidarr: with these settings, if a track of a packed album cannot be imported
+  nothing is deleted, and *Manual Import* lists the extracted files. *Differs*
+  from the original.
 
 **Fixed**
 

@@ -35,6 +35,10 @@ const RETRY_AFTER: TimeDelta = TimeDelta::minutes(5);
 /// How deep archives inside archives are extracted, and how many of them.
 const MAX_DEPTH: u32 = 3;
 const MAX_NESTED: usize = 100;
+/// The most an archive may write, those in it included: this many times its
+/// size, and this much more. No release comes near.
+const MAX_RATIO: u64 = 50;
+const MAX_SPARE: u64 = 1024 * 1024 * 1024;
 /// The hidden folders of ours: this, the application, the download.
 const PREFIX: &str = ".unarr-extracted-";
 
@@ -200,6 +204,8 @@ pub struct Extractor {
     delete_archives: bool,
     memory: Memory,
     disk: Disk,
+    /// [`MAX_SPARE`], less in the tests.
+    spare: u64,
     jobs: Mutex<Jobs>,
 }
 
@@ -215,6 +221,7 @@ impl Extractor {
             delete_archives,
             memory,
             disk,
+            spare: MAX_SPARE,
             jobs: Mutex::default(),
         })
     }
@@ -463,18 +470,20 @@ impl Extractor {
                     ),
                 }
                 };
+                match stop {
+                    Stop::Failed(_) => job.failures += 1,
+                    Stop::Final(_) => job.failures = RETRIES + 1,
+                    Stop::Memory(_) | Stop::Disk(_) => {}
+                }
                 let state = match stop {
                     Stop::Memory(bytes) => no_room(Needed::Memory(bytes), bytes, "memory", (self.memory)()),
                     Stop::Disk(bytes) => {
                         no_room(Needed::Disk(bytes), bytes, "disk space", (self.disk)(outer))
                     }
-                    Stop::Failed(why) => {
-                        job.failures += 1;
-                        State::Failed {
-                            reason: format!("{}{why}", of(&archive)),
-                            again_at: None,
-                        }
-                    }
+                    Stop::Failed(why) | Stop::Final(why) => State::Failed {
+                        reason: format!("{}{why}", of(&archive)),
+                        again_at: None,
+                    },
                 };
                 match &state {
                     State::NoRoom { message, .. } => tracing::warn!("{message}"),
@@ -557,8 +566,17 @@ impl Run<'_> {
                 .progress(self.key, format!("Extracting {name}{place}"));
             tracing::debug!("Extracting {}", archive.display());
             let folder = archive.parent().and_then(|p| p.strip_prefix(base).ok());
+            let volumes = archive::volumes(archive);
+            let mut size = 0u64;
+            for volume in &volumes {
+                size = size.saturating_add(std::fs::metadata(volume)?.len());
+            }
+            self.guard.allow(
+                size.saturating_mul(MAX_RATIO)
+                    .saturating_add(self.extractor.spare),
+            );
             self.unpack(archive, &root.join(folder.unwrap_or(Path::new(""))), 1)?;
-            files.extend(archive::volumes(archive));
+            files.extend(volumes);
         }
         Ok(files)
     }
