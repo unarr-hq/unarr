@@ -177,6 +177,11 @@ fn failure_message(e: &TransferError) -> &'static str {
 /// `GetOriginalFilePath`.
 fn original_file_path(item: Option<&DownloadClientItem>, local: &MusicLocalTrack) -> String {
     let path = local.path();
+    if let Some(trees) = local.trees.as_ref().filter(|_| local.is_extracted()) {
+        // As if it had been extracted into the download.
+        let above = crate::mediafiles::parent_path(&trees.extracted).unwrap_or("");
+        return crate::mediafiles::relative_path(above, path).to_string();
+    }
     if let Some(output) = item
         .and_then(|i| i.output_path.as_deref())
         .filter(|o| !o.is_empty())
@@ -425,11 +430,13 @@ pub fn import(
                 .flatten();
             file.indexer_flags = flags.unwrap_or(0);
         }
-        let copy_only = match mode {
+        let read_only = match mode {
             ImportMode::Auto => item.is_some_and(|i| !i.can_move_files),
             ImportMode::Move => false,
             ImportMode::Copy => true,
-        } || transfer::is_linked_from_outside(folder, local.path());
+        };
+        let copy_only =
+            !local.is_extracted() && (read_only || transfer::is_linked_from_outside(folder, local.path()));
         let mut old_files = Vec::new();
         let outcome: Result<(), TransferError> = if !local.local.existing_file {
             file.scene_name = local.scene_name.clone();
