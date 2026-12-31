@@ -152,6 +152,14 @@ static SIMPLE_RELEASE_TITLE_RE: Lazy = net_regex!(r"\s*(?:[<>?*|])");
 static CLEAN_QUALITY_BRACKETS_RE: Lazy = net_regex!(r"\[[a-z0-9 ._-]+\]$");
 static SPECIAL_CHAR_RE: Lazy = net_regex!(r"(\&|\:|\\|\/)+", case_sensitive);
 static PUNCTUATION_RE: Lazy = net_regex!(r"[^\w\s]", case_sensitive);
+/// The Cyrillic year suffixes "г" and "гг" ("год", "года", "годы" — the
+/// year), as some Russian track names carry them. The patterns are the
+/// original's, verbatim: their tail after the year, `(\W+|_|$)`, cannot
+/// match a Cyrillic letter, which is `\w` in Unicode semantics, so a name
+/// like `..._2002г_Extended Edition` parses as nothing. The suffixes are
+/// taken out before the patterns run; a letter of another word may not
+/// follow, so `2002ггГГ` stays untouched. Not in the original.
+static CYRILLIC_YEAR_SUFFIX_RE: Lazy = net_regex!(r"(?<=[0-9])(?:гг|г)(?![а-яёА-ЯЁ])", case_sensitive);
 static ARTICLE_WORD_RE: Lazy = net_regex!(r"^(a|an|the)\s");
 static SPECIAL_EPISODE_WORD_RE: Lazy = net_regex!(r"\b(part|special|edition|christmas)\b\s?");
 static DUPLICATE_SPACES_RE: Lazy = net_regex!(r"\s{2,}", case_sensitive);
@@ -256,6 +264,7 @@ pub fn parse_movie_title(title: &str, is_dir: bool) -> Option<ParsedMovieInfo> {
             m.whole().to_string()
         }
     });
+    simple_title = CYRILLIC_YEAR_SUFFIX_RE.replace_all(&simple_title, "");
 
     let folder = is_dir.then_some(&REPORT_MOVIE_TITLE_FOLDER);
     for (index, regex) in REPORT_MOVIE_TITLE.iter().chain(folder).enumerate() {
@@ -572,4 +581,75 @@ pub fn to_url_slug(
         value = out;
     }
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The real name that broke the import: the Cyrillic "г" ("год") glued
+    /// to the year, which no pattern's tail `(\W+|_|$)` can match.
+    const CYRILLIC_YEAR: &str =
+        "The Lord of the Rings_The Two Towers_2002г_Extended Edition_Sir Peter Robert Jackson";
+
+    #[test]
+    fn a_cyrillic_year_suffix_is_taken_out_before_the_patterns_run() {
+        let parsed = parse_movie_title(CYRILLIC_YEAR, false).expect("parses");
+        assert_eq!(
+            parsed.primary_movie_title(),
+            "The Lord of the Rings The Two Towers"
+        );
+        assert_eq!(parsed.year, 2002);
+    }
+
+    #[test]
+    fn the_cyrillic_year_suffix_forms_are_taken_out() {
+        // "гг" after the year, and the suffix at the end of the name.
+        assert_eq!(
+            parse_movie_title("Movie_2002гг_Extended_Edition", false)
+                .expect("parses")
+                .primary_movie_title(),
+            "Movie"
+        );
+        assert_eq!(
+            parse_movie_title("Movie 2002г", false)
+                .expect("parses")
+                .primary_movie_title(),
+            "Movie"
+        );
+        // A space-separated suffix was never a problem: the tail matched
+        // the space, and the parser reads the name as it is.
+        assert_eq!(
+            parse_movie_title("Movie 2002 г Extended", false)
+                .expect("parses")
+                .year,
+            2002
+        );
+    }
+
+    #[test]
+    fn a_cyrillic_suffix_of_another_word_is_left_alone() {
+        // "г" is also the start of words ("Грант", "Годжира"): only a
+        // suffix glued to a year and followed by a non-letter goes.
+        assert!(parse_movie_title("Грант 2002ггГГ", false).is_none());
+        // A suffix that does not follow a digit stays: the name still
+        // parses, and its title keeps the "г".
+        let parsed = parse_movie_title("г 2002 Extended", false).expect("parses");
+        assert_eq!(parsed.primary_movie_title(), "г");
+        assert_eq!(parsed.year, 2002);
+    }
+
+    #[test]
+    fn a_latin_name_is_untouched() {
+        // The regression: names that parsed before still parse.
+        let parsed = parse_movie_title("The.Movie.2018.DVDRip.XviD-OSiTV", false).expect("parses");
+        assert_eq!(parsed.primary_movie_title(), "The Movie");
+        assert_eq!(parsed.year, 2018);
+        assert_eq!(parsed.release_group.as_deref(), Some("OSiTV"));
+        // A year with a Latin "g" is no suffix.
+        assert_eq!(
+            parse_movie_title("Movie 2001 g", false).expect("parses").year,
+            2001
+        );
+    }
 }
