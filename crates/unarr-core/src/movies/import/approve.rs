@@ -797,6 +797,28 @@ mod tests {
         assert_eq!(lib.history(), vec![MovieHistoryEvent::DownloadFolderImported]);
     }
 
+    /// The seeding file again, to correct its quality: it is another name of
+    /// the library's file, which goes and is linked anew.
+    #[test]
+    fn a_hard_link_of_the_library_file_is_imported_again() {
+        let lib = library("hardlink-again");
+        let (_, first) = lib.download(NAME, WEBDL1080P);
+        lib.import(first, &lib.item(NAME, false));
+        let (source, again) = lib.download(NAME, BLURAY1080P);
+        let imported = lib.import(again, &lib.item(NAME, false));
+        assert_eq!(imported.results[0].errors, Vec::<String>::new());
+        let files = lib.files();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].relative_path, "The Movie (2018) [Bluray-1080p].mkv");
+        let (kept, linked) = (
+            std::fs::metadata(&source).unwrap(),
+            std::fs::metadata(join(&lib.movie.path, &files[0].relative_path)).unwrap(),
+        );
+        assert_eq!(kept.ino(), linked.ino());
+        assert_eq!(linked.nlink(), 2, "the old name is gone");
+        assert_eq!(std::fs::read(&source).unwrap(), NAME.as_bytes());
+    }
+
     #[test]
     fn with_hardlinks_off_the_seeding_download_is_copied() {
         let mut lib = library("copy");

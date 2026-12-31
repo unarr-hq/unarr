@@ -24,6 +24,14 @@ an original (issue #9) is an entry of its own. How a version is cut:
   be imported nothing is deleted, and *Manual Import* lists the extracted files.
   *Differs* from the original.
 
+**Fixed**
+
+- Sonarr, Radarr and Lidarr: *Manual Import* takes again a file that is hard
+  linked in the library, for example to correct its quality, as in the
+  originals.
+- Lidarr: when a scan fails at one folder, the files it had already found
+  missing disappear from the interface too.
+
 ## 0.5.5 — 2026-12-30
 
 **Before you upgrade**

@@ -1206,6 +1206,35 @@ mod tests {
         assert_eq!(outcome.updated, [3]);
     }
 
+    /// A TMDb list that brought the one movie of the library, and Clean
+    /// Library set to delete what no list has.
+    async fn db_with_a_listed_movie() -> Db {
+        let db = Db::open_in_memory_for(crate::Personality::Radarr).unwrap();
+        db.call(|conn| {
+            store::providers::insert_provider(
+                conn,
+                &Provider {
+                    kind: KIND,
+                    id: 1,
+                    name: "TMDb".into(),
+                    implementation: "TMDbListImport".into(),
+                    config_contract: "TMDbListSettings".into(),
+                    settings: json!({"listId": "8500"}),
+                    tags: Vec::new(),
+                    attributes: json!({"enabled": true, "enableAuto": true}),
+                },
+            )?;
+            let movie = crate::movies::decision::testing::movie(1, "Movie 1", 2020);
+            movies::insert_metadata(conn, &movie.metadata)?;
+            movies::insert_movie(conn, &movie)?;
+            movies::sync_movies_for_list(conn, 1, &[1])?;
+            store::config::set_config(conn, "listsynclevel", "removeAndDelete")
+        })
+        .await
+        .unwrap();
+        db
+    }
+
     /// A TMDb list whose page count cannot be read failed: Clean Library
     /// removes nothing. The same list, honestly empty, is cleaned after.
     #[tokio::test]
@@ -1215,29 +1244,7 @@ mod tests {
             (json!({"total_pages": "1", "results": []}), false),
             (json!({"total_pages": 0, "results": []}), true),
         ] {
-            let db = Db::open_in_memory_for(crate::Personality::Radarr).unwrap();
-            db.call(|conn| {
-                store::providers::insert_provider(
-                    conn,
-                    &Provider {
-                        kind: KIND,
-                        id: 1,
-                        name: "TMDb".into(),
-                        implementation: "TMDbListImport".into(),
-                        config_contract: "TMDbListSettings".into(),
-                        settings: json!({"listId": "8500"}),
-                        tags: Vec::new(),
-                        attributes: json!({"enabled": true, "enableAuto": true}),
-                    },
-                )?;
-                let movie = crate::movies::decision::testing::movie(1, "Movie 1", 2020);
-                movies::insert_metadata(conn, &movie.metadata)?;
-                movies::insert_movie(conn, &movie)?;
-                movies::sync_movies_for_list(conn, 1, &[1])?;
-                store::config::set_config(conn, "listsynclevel", "removeAndDelete")
-            })
-            .await
-            .unwrap();
+            let db = db_with_a_listed_movie().await;
             let lists = MovieImportLists::new(
                 db.clone(),
                 crate::http::shared().clone(),
@@ -1270,29 +1277,7 @@ mod tests {
             (&short, not_found, false),
             (&unknown, not_found, true),
         ] {
-            let db = Db::open_in_memory_for(crate::Personality::Radarr).unwrap();
-            db.call(|conn| {
-                store::providers::insert_provider(
-                    conn,
-                    &Provider {
-                        kind: KIND,
-                        id: 1,
-                        name: "TMDb".into(),
-                        implementation: "TMDbListImport".into(),
-                        config_contract: "TMDbListSettings".into(),
-                        settings: json!({"listId": "8500"}),
-                        tags: Vec::new(),
-                        attributes: json!({"enabled": true, "enableAuto": true}),
-                    },
-                )?;
-                let movie = crate::movies::decision::testing::movie(1, "Movie 1", 2020);
-                movies::insert_metadata(conn, &movie.metadata)?;
-                movies::insert_movie(conn, &movie)?;
-                movies::sync_movies_for_list(conn, 1, &[1])?;
-                store::config::set_config(conn, "listsynclevel", "removeAndDelete")
-            })
-            .await
-            .unwrap();
+            let db = db_with_a_listed_movie().await;
             let lists = MovieImportLists::new(
                 db.clone(),
                 crate::http::shared().clone(),

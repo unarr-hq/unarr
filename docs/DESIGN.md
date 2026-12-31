@@ -1199,9 +1199,11 @@ been 20 MB since 20 November 2026 (section 21.11).
   folders, as the originals walk it. A file found through one that leads
   outside of the download's folder is hard linked or copied, never moved;
   the way to the download's own folder may go through links. An import whose
-  source is the library file it would replace, by whatever path or name, is
-  refused before anything is removed; in Lidarr, with *Replace existing
-  files*, the whole album is. Both differ from the originals.
+  source is the library file it would replace, by another path or through a
+  link to it, is refused before anything is removed; in Lidarr, with *Replace
+  existing files*, the whole album is. Both differ from the originals. A hard
+  link of the library file is another name of it: it is imported, as in the
+  originals.
 - **Events are returned, not published.** The pipeline hands the runtime a
   list of `ImportEvent`s (`EpisodeImported`, `EpisodeFileDeleted`,
   `DownloadCompleted`, `SeriesRenamed`, `ManualInteractionRequired`...)
@@ -3924,7 +3926,7 @@ could not settle it. What changed, and what was decided on the way:
   Unarr's grab there carries none. The hosts of a site are those of the
   link set (with or without `www.`), of the definition's other `links`,
   and of an address the definition itself names for a search or a login
-  (an API, a forum).
+  (an API, a forum); for a download, those of the search.
 - **A redirect to another host is a plain request** (a deliberate
   difference too): it keeps `Accept`, `Accept-Language` and `User-Agent`,
   the definition's other headers stay on the site, and a form is not sent

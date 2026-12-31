@@ -85,12 +85,8 @@ pub fn check(conn: &rusqlite::Connection, t: &mut TrackedAlbumDownload) -> anyho
 /// `ArtistService.ArtistPathExists`.
 fn artist_path_exists(db: &Db, path: &str) -> bool {
     let path = path.to_string();
-    db.call_blocking(move |conn| {
-        Ok(store::list_artists(conn)?
-            .iter()
-            .any(|a| crate::mediafiles::path_equals(&a.path, &path)))
-    })
-    .unwrap_or(false)
+    db.call_blocking(move |conn| crate::music::manage::artist_path_exists(conn, &path))
+        .unwrap_or(false)
 }
 
 /// `CheckEmptyResultForIssue`. `loose`: a folder whose archives are extracted

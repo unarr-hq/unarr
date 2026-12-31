@@ -894,7 +894,7 @@ mod tests {
                 filter: super::super::decide::FilterFiles::Known,
                 ..Default::default()
             };
-            super::super::scan::scan(&self.env, &options).unwrap();
+            super::super::scan::scan(&self.env, &options, &mut Vec::new()).unwrap();
         }
 
         fn sql(&self, sql: &'static str, value: String) {
@@ -1017,7 +1017,7 @@ mod tests {
             filter: super::super::decide::FilterFiles::Known,
             ..Default::default()
         };
-        assert!(super::super::scan::scan(&library.env, &options).is_err());
+        assert!(super::super::scan::scan(&library.env, &options, &mut Vec::new()).is_err());
         assert_eq!(library.files_of_tracks(), [1]);
     }
 }
