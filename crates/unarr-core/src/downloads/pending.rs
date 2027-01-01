@@ -352,7 +352,7 @@ fn queue_item(
         episode: episode.cloned(),
         languages: p.remote.languages.clone(),
         quality: parsed.quality.quality,
-        custom_formats: p.remote.custom_formats.clone(),
+        custom_formats: Some(p.remote.custom_formats.clone()),
         custom_format_score: p.remote.custom_format_score,
         size: p.remote.release.size,
         title: p.pending.title.clone(),

@@ -4346,9 +4346,8 @@ What the comparison on unusual data found, and Unarr keeps as it is:
   on the disk: the scan of Sonarr and Radarr keeps the old row and fails.
   Unarr drops the row and takes the file it finds. *Differs*.
 - **A folder that cannot be read** fails the scan and no file of it is
-  forgotten, where the originals take it for a missing one. *Differs*. A scan
-  of the whole library goes on with the other series and movies, and fails
-  at the end. A folder that is a link to itself is a missing one here too.
+  forgotten, where the originals take it for a missing one. *Differs*. A
+  folder that is a link to itself is a missing one here too.
 
 ## 34. The archives of completed downloads (issue #216)
 

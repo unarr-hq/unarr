@@ -509,14 +509,16 @@ pub fn extracted_decisions(
     decisions
 }
 
-/// `LocalAlbumRelease.ToString()`: the files' common folder, or the file.
+/// `LocalAlbumRelease.ToString()`: the folders of the files.
 fn describe_release(release: &LocalAlbumRelease) -> String {
-    let paths: Vec<String> = release.local_tracks.iter().map(|t| t.path.clone()).collect();
-    match paths.as_slice() {
-        [] => "[]".to_string(),
-        [one] => one.clone(),
-        _ => format!("[{}]", crate::mediafiles::longest_common_path(&paths)),
+    let mut folders: Vec<&str> = Vec::new();
+    for track in &release.local_tracks {
+        let folder = track.path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
     }
+    format!("[{}]", folders.join(", "))
 }
 
 /// `GetDecision(LocalTrack)`.
@@ -987,5 +989,22 @@ mod tests {
             [dir.join("b.flac"), dir.join("A/a.flac")].map(|f| f.to_string_lossy().into_owned())
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// As `LocalAlbumRelease.ToString()` writes them.
+    #[test]
+    fn a_release_is_described_by_the_folders_of_its_files() {
+        let described = |paths: &[&str]| {
+            let track = |path: &&str| LocalTrack {
+                path: path.to_string(),
+                ..Default::default()
+            };
+            describe_release(&LocalAlbumRelease::new(paths.iter().map(track).collect()))
+        };
+        assert_eq!(described(&["/d/a/1.mp3"]), "[/d/a]");
+        assert_eq!(
+            described(&["/d/a/1.mp3", "/d/a/2.mp3", "/d/b/3.mp3"]),
+            "[/d/a, /d/b]"
+        );
     }
 }

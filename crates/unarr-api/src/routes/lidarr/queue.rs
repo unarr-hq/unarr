@@ -201,7 +201,9 @@ fn queue_resource(
         }
     }
     m.insert("quality".into(), quality_resource(&q.quality));
-    m.insert("customFormats".into(), json!([]));
+    if q.remote.is_some() {
+        m.insert("customFormats".into(), json!([]));
+    }
     m.insert("customFormatScore".into(), json!(0));
     m.insert("size".into(), json!(q.size));
     m.insert("title".into(), json!(q.title));

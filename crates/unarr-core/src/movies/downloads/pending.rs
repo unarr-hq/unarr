@@ -318,7 +318,7 @@ fn queue_item(
             .as_ref()
             .map(|parsed| parsed.quality.quality)
             .unwrap_or_default(),
-        custom_formats: p.remote.custom_formats.clone(),
+        custom_formats: Some(p.remote.custom_formats.clone()),
         size: p.remote.release.size,
         title: p.pending.title.clone(),
         size_left: p.remote.release.size,

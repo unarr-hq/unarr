@@ -177,15 +177,16 @@ fn queue_resource(
     m.insert("languages".into(), json!(languages(&q.languages)));
     let quality: QualityModelResource = q.quality.into();
     m.insert("quality".into(), json!(quality));
-    let formats: Vec<CustomFormatRef> = q
-        .custom_formats
-        .iter()
-        .map(|f| CustomFormatRef {
-            id: f.id,
-            name: f.name.clone(),
-        })
-        .collect();
-    m.insert("customFormats".into(), json!(formats));
+    if let Some(formats) = &q.custom_formats {
+        let formats: Vec<CustomFormatRef> = formats
+            .iter()
+            .map(|f| CustomFormatRef {
+                id: f.id,
+                name: f.name.clone(),
+            })
+            .collect();
+        m.insert("customFormats".into(), json!(formats));
+    }
     m.insert("customFormatScore".into(), json!(q.custom_format_score));
     m.insert("size".into(), json!(q.size));
     m.insert("title".into(), json!(q.title));

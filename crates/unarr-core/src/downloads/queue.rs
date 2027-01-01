@@ -78,7 +78,8 @@ pub struct QueueItem {
     pub episode: Option<Episode>,
     pub languages: Vec<i64>,
     pub quality: QualityModel,
-    pub custom_formats: Vec<CustomFormat>,
+    /// None for a download that was not read as a release.
+    pub custom_formats: Option<Vec<CustomFormat>>,
     pub custom_format_score: i64,
     pub size: i64,
     pub title: String,
@@ -167,7 +168,7 @@ fn map_item(t: &TrackedDownload, episode: Option<&Episode>, now: DateTime<Utc>) 
             .filter(|l| !l.is_empty())
             .unwrap_or_else(|| vec![0]),
         quality: parsed.map(|p| p.quality.quality).unwrap_or_default(),
-        custom_formats: remote.map(|r| r.custom_formats.clone()).unwrap_or_default(),
+        custom_formats: remote.map(|r| r.custom_formats.clone()),
         custom_format_score: remote.map(|r| r.custom_format_score).unwrap_or(0),
         size: t.item.total_size,
         title: remove_file_extension(&t.item.title),
@@ -240,5 +241,37 @@ mod tests {
             "The.Pitt.S01E01-FLUX"
         );
         assert_eq!(remove_file_extension("Show.2024"), "Show.2024");
+    }
+
+    /// A download that was not read as a release has no formats, which is
+    /// not an empty list, and the first version of an unknown quality.
+    #[test]
+    fn a_download_of_no_release_has_no_formats() {
+        use crate::downloadclients::{ClientKind, DownloadClientItem, ItemClientInfo};
+        let info = ItemClientInfo {
+            protocol: Protocol::Usenet,
+            kind: ClientKind::Sabnzbd,
+            id: 1,
+            name: "SABnzbd".into(),
+            remove_completed_downloads: true,
+            has_post_import_category: false,
+        };
+        let tracked = TrackedDownload {
+            download_client: 1,
+            item: DownloadClientItem::new(info, "a", "a"),
+            import_item: None,
+            state: TrackedDownloadState::Downloading,
+            status: TrackedDownloadStatus::Ok,
+            remote: None,
+            status_messages: Vec::new(),
+            protocol: Protocol::Usenet,
+            indexer: None,
+            added: None,
+            is_trackable: true,
+            has_notified_manual_interaction_required: false,
+        };
+        let item = map_item(&tracked, None, DateTime::UNIX_EPOCH);
+        assert_eq!(item.custom_formats, None);
+        assert_eq!((item.quality.quality_id, item.quality.version), (0, 1));
     }
 }

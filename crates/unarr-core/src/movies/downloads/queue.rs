@@ -20,7 +20,8 @@ pub struct MovieQueueItem {
     pub movie_by_id: bool,
     pub languages: Vec<i64>,
     pub quality: QualityModel,
-    pub custom_formats: Vec<CustomFormat>,
+    /// None for a download that was not read as a release.
+    pub custom_formats: Option<Vec<CustomFormat>>,
     pub size: i64,
     pub title: String,
     pub size_left: i64,
@@ -77,7 +78,7 @@ fn map_item(t: &TrackedMovieDownload, now: DateTime<Utc>) -> MovieQueueItem {
             .and_then(|r| r.parsed.as_ref())
             .map(|p| p.quality.quality)
             .unwrap_or_default(),
-        custom_formats: remote.map(|r| r.custom_formats.clone()).unwrap_or_default(),
+        custom_formats: remote.map(|r| r.custom_formats.clone()),
         size: t.item.total_size,
         title: t.item.title.clone(),
         size_left: t.item.remaining_size,

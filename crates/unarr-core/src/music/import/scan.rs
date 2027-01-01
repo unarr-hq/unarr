@@ -92,8 +92,7 @@ fn resolve_rows(env: &DecisionEnv, folder: &str) {
 /// Whether the disk cannot say if the file is there: its folder may not be
 /// listed, or not entered.
 fn out_of_sight(path: &str) -> bool {
-    use std::io::ErrorKind::{NotADirectory, NotFound};
-    let refused = |e: std::io::Error| !matches!(e.kind(), NotFound | NotADirectory);
+    let refused = |e: std::io::Error| !crate::mediafiles::transfer::absent(&e);
     let folder = crate::mediafiles::parent_path(path).unwrap_or("/");
     std::fs::symlink_metadata(path).is_err_and(refused) || std::fs::read_dir(folder).is_err_and(refused)
 }

@@ -31,9 +31,8 @@ an original (issue #9) is an entry of its own. How a version is cut:
   defines an entity are found again, as in the originals. The entity itself is
   not read.
 - Sonarr, Radarr and Lidarr: a folder that is a link to itself counts as
-  missing, as in the originals. It made the scan fail.
-- Sonarr and Radarr: a scan of the whole library no longer stops at the first
-  folder it cannot read. It scans the others, then says that it failed.
+  missing, as in the originals. It made the scan fail, and one of the whole
+  library stop there.
 - Sonarr: *Manual Import* shows the first version of an unknown quality as
   version 1, not 0, as in the original.
 - Lidarr: a finished download is imported also when qBittorrent's list does not

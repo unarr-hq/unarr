@@ -462,13 +462,19 @@ fn gone(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
 }
 
+/// Whether the error says that nothing is there: a link that leads round in
+/// circles leads nowhere.
+pub fn absent(e: &io::Error) -> bool {
+    gone(e) || e.raw_os_error() == Some(libc::ELOOP)
+}
+
 /// Whether the folder is there; a link that leads round in circles is none.
 /// A disk that cannot say is an error: a scan that took it for "no" would
 /// forget every file below it.
 pub fn folder_exists(path: &Path) -> io::Result<bool> {
     match fs::metadata(path) {
         Ok(m) => Ok(m.is_dir()),
-        Err(e) if gone(&e) || e.raw_os_error() == Some(libc::ELOOP) => Ok(false),
+        Err(e) if absent(&e) => Ok(false),
         Err(e) => Err(e),
     }
 }
