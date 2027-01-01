@@ -427,17 +427,11 @@ fn import_files(
         item.cloned(),
         folder.and_then(|(_, info)| info.cloned()),
     );
-    let (catalog, config, naming) = (env.catalog.clone(), env.config.clone(), env.naming.clone());
+    let env2 = Environment { now, ..env.clone() };
     let decisions = db.call_blocking(move |conn| {
-        let env = Environment {
-            catalog,
-            config,
-            naming,
-            now,
-        };
         decide::get_import_decisions(
             conn,
-            &env,
+            &env2,
             &probes,
             &files2,
             &series2,

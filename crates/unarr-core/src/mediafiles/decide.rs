@@ -2,6 +2,7 @@
 //! parsed, augmented and run through the specifications.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, Utc};
 use rusqlite::Connection;
@@ -13,7 +14,7 @@ use super::sample::{self, DetectSampleResult};
 use super::specs;
 use crate::customformat::Input;
 use crate::decision::lookup::{Catalog, Lookup, StoreLookup};
-use crate::decision::upgradable;
+use crate::decision::{mapping, upgradable};
 use crate::downloadclients::DownloadClientItem;
 use crate::model::{CustomFormat, NamingConfig, ReleaseType, Series};
 use crate::parser;
@@ -21,12 +22,21 @@ use crate::parser::title::ParsedEpisodeInfo;
 use crate::store;
 use crate::store::config::MediaManagementConfig;
 
+static IMPORT_EXTRA_EPISODES: AtomicBool = AtomicBool::new(true);
+
+/// Whether the episodes a download holds beyond those of its grab are
+/// imported (the daemon's `--import-extra-episodes`).
+pub fn set_import_extra_episodes(on: bool) {
+    IMPORT_EXTRA_EPISODES.store(on, Ordering::Relaxed);
+}
+
 /// What one import run reads once.
 #[derive(Debug, Clone)]
 pub struct Environment {
     pub catalog: Catalog,
     pub config: MediaManagementConfig,
     pub naming: NamingConfig,
+    pub import_extra_episodes: bool,
     pub now: DateTime<Utc>,
 }
 
@@ -36,6 +46,7 @@ impl Environment {
             catalog: Catalog::load(conn, now)?,
             config: MediaManagementConfig::load(conn)?,
             naming: store::config::naming(conn)?,
+            import_extra_episodes: IMPORT_EXTRA_EPISODES.load(Ordering::Relaxed),
             now,
         })
     }
@@ -156,7 +167,87 @@ pub fn get_import_decisions(
         };
         decisions.push(decide(conn, &lookup, env, probes, local, item, tracked_flags));
     }
+    if env.import_extra_episodes {
+        accept_extra_episodes(&lookup, &mut decisions);
+    }
     Ok(decisions)
+}
+
+/// Not in the original: a file whose episode the grab did not name is
+/// accepted when the files of every episode it named are good, and nothing
+/// but the grab and the folder's name speaks against it. `docs/DESIGN.md`,
+/// section 35.
+fn accept_extra_episodes(lookup: &dyn Lookup, decisions: &mut [ImportDecision]) {
+    let Some(named) = decisions
+        .iter()
+        .find_map(|d| d.local_episode.as_ref()?.release.as_ref())
+        .map(|r| r.episode_ids.clone())
+        .filter(|ids| !ids.is_empty())
+    else {
+        return;
+    };
+    // The named files: accepted, or imported already from this download.
+    let good: Vec<&LocalEpisode> = decisions
+        .iter()
+        .filter(|d| d.rejections.iter().all(|r| r.reason == R::EpisodeAlreadyImported))
+        .filter_map(|d| d.local_episode.as_ref())
+        .filter(|l| l.episodes.iter().any(|e| named.contains(&e.id)))
+        .collect();
+    let found = |id: &i64| good.iter().any(|l| l.episodes.iter().any(|e| e.id == *id));
+    if !named.iter().all(found) {
+        return;
+    }
+    let season = good[0].season_number();
+    if season.is_err() || good.iter().any(|l| l.season_number() != season) {
+        return;
+    }
+    let titles: Vec<String> = good
+        .iter()
+        .filter_map(|l| l.file_episode_info.as_ref())
+        .map(|i| parser::clean_series_title(&i.series_title))
+        .collect();
+    for decision in decisions {
+        let only_unnamed = !decision.approved()
+            && decision
+                .rejections
+                .iter()
+                .all(|r| matches!(r.reason, R::EpisodeNotFoundInRelease | R::EpisodeUnexpected));
+        let Some(local) = decision.local_episode.as_mut().filter(|_| only_unnamed) else {
+            continue;
+        };
+        if local.season_number() == season
+            && local
+                .episodes
+                .iter()
+                .all(|e| e.monitored && !named.contains(&e.id))
+            && own_name_says_episodes(lookup, local, &titles)
+        {
+            tracing::debug!("Accepting an episode the grab did not name: {}", local.path);
+            local.extra_episode = true;
+            decision.rejections.clear();
+        }
+    }
+}
+
+/// Whether the file's own name, without its folder's, gives its episodes. A
+/// series it names must be the download's: known by that title, or called as
+/// in the named files (`titles`).
+fn own_name_says_episodes(lookup: &dyn Lookup, local: &LocalEpisode, titles: &[String]) -> bool {
+    // A mini-series has no season in its name: season 1 is a guess.
+    let Some(own) = parser::parse_title(super::file_name(&local.path)).filter(|i| !i.is_mini_series) else {
+        return false;
+    };
+    let series = local.series_ref();
+    let same_series = own.series_title.is_empty()
+        || titles.contains(&parser::clean_series_title(&own.series_title))
+        || matches!(mapping::get_series(lookup, &own.release_title), Ok(Some(s)) if s.id == series.id);
+    same_series
+        && mapping::get_episodes(lookup, &own, series, local.scene_source, None).is_ok_and(|episodes| {
+            episodes
+                .iter()
+                .map(|e| e.id)
+                .eq(local.episodes.iter().map(|e| e.id))
+        })
 }
 
 /// `GetDecision(localEpisode, downloadClientItem)`: the specifications

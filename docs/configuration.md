@@ -22,6 +22,7 @@ Each option has an environment variable; the option wins.
 | `--sonarr-backlog-count`, `--radarr-backlog-count`, `--lidarr-backlog-count` | `UNARR_SONARR_BACKLOG_COUNT`, `UNARR_RADARR_BACKLOG_COUNT`, `UNARR_LIDARR_BACKLOG_COUNT` | `1` | Searches per backlog run: a movie, an album, or a Sonarr season group each. At least 1. |
 | `--extract-archives` | `UNARR_EXTRACT_ARCHIVES` | `false` | `true` extracts the archives (RAR, ZIP, 7z, tar and others) of completed downloads and imports what is in them (below). For Sonarr, Radarr and Lidarr. |
 | `--extract-delete-archives` | `UNARR_EXTRACT_DELETE_ARCHIVES` | `false` | `true` also deletes the archives once everything in the download is imported. Those of a torrent stay until it has finished seeding. |
+| `--import-extra-episodes` | `UNARR_IMPORT_EXTRA_EPISODES` | `true` | Sonarr imports also the episodes of a download that the release's title does not name (below). `false` refuses them, as the original does. |
 
 `unarrd healthcheck` is the health check (below); `unarrd --help` prints
 the options.
@@ -50,6 +51,24 @@ In Lidarr, an album is complete only when every track that was extracted is
 imported. Until then nothing is deleted, the download stays in the queue with
 the reason, and *Manual Import* lists the extracted files. Tracks of an album
 that was not grabbed are left to you.
+
+## Episodes the title does not name
+
+Some releases hold more episodes than their title says: the title names one
+episode, the download has two, each in its own file. Sonarr imports the first
+and refuses the other, and the download can stay in the queue. Unarr imports
+the other too, when:
+
+- every episode named in the title is in the download, and its file is good or
+  was already imported from it;
+- the other file is of the same series and season, and its own name says which
+  episode it is;
+- that episode is monitored;
+- nothing else speaks against the file, for example a better one in the
+  library.
+
+Otherwise the file is refused with Sonarr's usual message.
+`UNARR_IMPORT_EXTRA_EPISODES=false` always refuses it.
 
 ## Backlog search
 

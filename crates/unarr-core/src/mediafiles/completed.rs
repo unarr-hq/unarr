@@ -21,7 +21,7 @@ use crate::downloads::{
 };
 use crate::extract::{Extraction, Extractor, Standing, Tracked, Trees};
 use crate::indexers::settings::NewznabSettings;
-use crate::model::{HistoryEvent, ProviderKind};
+use crate::model::{Episode, HistoryEvent, ProviderKind};
 use crate::store;
 
 /// `FailDownloads.Executables`.
@@ -148,12 +148,12 @@ pub fn verify_import(
     let imported_count: usize = results
         .iter()
         .filter(|r| r.result() == ImportResultType::Imported)
-        .map(|r| {
-            r.decision
-                .local_episode
-                .as_ref()
-                .map(|l| l.episodes.len())
-                .unwrap_or(0)
+        .filter_map(|r| r.decision.local_episode.as_ref())
+        // An extra episode does not stand in for one that is expected.
+        .map(|l| {
+            let expected = |id| remote.episodes.iter().any(|e| e.id == id);
+            let counts = |e: &&Episode| !l.extra_episode || expected(e.id);
+            l.episodes.iter().filter(counts).count()
         })
         .sum();
     let all_imported = imported_count >= remote.episodes.len().max(1);
@@ -696,6 +696,250 @@ mod tests {
                 assert!(!t.item.can_be_removed);
             }
             assert_eq!(blocklisted, 0);
+        }
+    }
+
+    const GRAB: &str = "The.Show.S01E04.1080p.WEB-DL-GRP";
+    const BOTH: &str = "The.Show.S01e04-05.1080p.WEB-DL-GRP";
+    const FOUR: &str = "The.Show.S01E04.1080p.WEB-DL-GRP.flv";
+    const FIVE: &str = "The.Show.S01E05.1080p.WEB-DL-GRP.flv";
+    const NO_FIVE: &str =
+        "Episode 1x05 was not found in the grabbed release: The.Show.S01E04.1080p.WEB-DL-GRP";
+
+    /// A torrent grabbed as episode 1x04 (id 1). The series has 1x05 (id 2)
+    /// and 2x01 (id 3) too. A `.flv` is never a sample, so ffprobe has no say.
+    struct Grabbed {
+        root: std::path::PathBuf,
+        db: Db,
+        env: Environment,
+        t: TrackedDownload,
+    }
+
+    impl Drop for Grabbed {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    impl Grabbed {
+        /// `title` is the torrent's name in the client, and its folder's.
+        fn new(test: &str, title: &str, files: &[&str]) -> Grabbed {
+            let root = std::env::temp_dir().join(format!("unarr-extra-{}-{test}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let (tv, folder) = (root.join("tv"), root.join("downloads").join(title));
+            std::fs::create_dir_all(&tv).unwrap();
+            for file in files {
+                let path = folder.join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, file).unwrap();
+            }
+            let now = Utc::now();
+            let mut series = testing::series(1, "The Show", 1);
+            series.path = tv.join("The Show").to_string_lossy().into_owned();
+            let release = ReleaseInfo {
+                title: title.into(),
+                ..Default::default()
+            };
+            let parsed = crate::parser::parse_title(title).unwrap();
+            let db = Db::open_in_memory().unwrap();
+            let (env, remote) = db
+                .call_blocking(move |conn| {
+                    let path = tv.to_string_lossy().into_owned();
+                    store::catalog::insert_root_folder(conn, &crate::model::RootFolder { id: 1, path })?;
+                    store::catalog::insert_quality_profile(conn, &testing::default_profile(&[], 7, true))?;
+                    store::config::set_config(conn, "SkipFreeSpaceCheckWhenImporting", "True")?;
+                    store::series::insert(conn, &series)?;
+                    store::series::insert(conn, &testing::series(2, "Other Show", 1))?;
+                    for (id, season, number) in [(1, 1, 4), (2, 1, 5), (3, 2, 1)] {
+                        store::episodes::insert_episode(conn, &testing::episode(id, 1, season, number))?;
+                    }
+                    let grab = HistoryEntry {
+                        id: store::history::next_ids(conn, 1)?,
+                        series_id: 1,
+                        episode_id: 1,
+                        source_title: Some(GRAB.into()),
+                        date: now - chrono::Duration::hours(1),
+                        event_type: HistoryEvent::Grabbed,
+                        quality: QualityModel::default(),
+                        languages: vec![1],
+                        data: json!({"indexer": "Indexer", "protocol": "2"}),
+                        download_id: Some("ID".into()),
+                    };
+                    store::history::insert(conn, &grab)?;
+                    let lookup = crate::decision::lookup::StoreLookup::new(conn);
+                    let remote =
+                        crate::decision::mapping::map_to_series(&lookup, release, parsed, Arc::new(series));
+                    Ok((Environment::load(conn, now)?, remote.unwrap()))
+                })
+                .unwrap();
+            let client = DownloadClientDefinition::from_provider(
+                SONARR,
+                &Provider {
+                    kind: ProviderKind::DownloadClient,
+                    id: 1,
+                    name: "Client".into(),
+                    implementation: ClientKind::QBittorrent.implementation().into(),
+                    config_contract: String::new(),
+                    settings: json!({}),
+                    tags: Vec::new(),
+                    attributes: json!({}),
+                },
+            )
+            .unwrap();
+            let mut item = DownloadClientItem::new(client.item_client_info(false), "ID", title);
+            item.status = DownloadItemStatus::Completed;
+            item.output_path = Some(folder.to_string_lossy().into_owned());
+            let mut t = TrackedDownload::new(&client, item);
+            t.remote = Some(remote);
+            Grabbed { root, db, env, t }
+        }
+
+        /// One pass over the download: the episodes in the library after it,
+        /// what it says of its files, and whether it is done.
+        fn pass(&mut self) -> (Vec<i64>, Vec<String>, bool) {
+            self.t.status_messages.clear();
+            import(&self.db, &self.env, &mut self.t, None, Utc::now());
+            let episodes = self
+                .db
+                .call_blocking(|conn| store::episodes::list_episodes(conn, 1, None))
+                .unwrap();
+            let said = self.t.status_messages.iter().flat_map(|m| m.messages.clone());
+            (
+                episodes
+                    .iter()
+                    .filter(|e| e.episode_file_id > 0)
+                    .map(|e| e.id)
+                    .collect(),
+                said.collect(),
+                self.t.state == TrackedDownloadState::Imported,
+            )
+        }
+    }
+
+    #[test]
+    fn an_episode_the_grab_did_not_name_is_imported_with_the_one_it_did() {
+        for (i, title) in [GRAB, BOTH].into_iter().enumerate() {
+            for (j, files) in [["a", "b"], ["b", "a"]].into_iter().enumerate() {
+                let files = [format!("{}/{FOUR}", files[0]), format!("{}/{FIVE}", files[1])];
+                let mut g = Grabbed::new(&format!("both-{i}{j}"), title, &[&files[0], &files[1]]);
+                assert_eq!(g.pass(), (vec![1, 2], vec![], true), "{title} {files:?}");
+                let history =
+                    g.db.call_blocking(|conn| store::history::find_by_download_id(conn, "ID"))
+                        .unwrap();
+                let extra = history.iter().find(|h| h.episode_id == 2).unwrap();
+                assert_eq!(extra.source_title.as_deref(), FIVE.strip_suffix(".flv"));
+            }
+        }
+    }
+
+    /// Off, the first pass is the original's.
+    #[test]
+    fn a_download_imported_by_half_is_completed() {
+        let mut g = Grabbed::new("half", BOTH, &[FOUR, FIVE]);
+        g.env.import_extra_episodes = false;
+        assert_eq!(g.pass(), (vec![1], vec![NO_FIVE.to_string()], false));
+        g.env.import_extra_episodes = true;
+        assert_eq!(g.pass(), (vec![1, 2], vec![], true));
+    }
+
+    #[test]
+    fn an_extra_episode_does_not_stand_in_for_the_one_grabbed() {
+        let mut g = Grabbed::new("stand-in", GRAB, &[FOUR, FIVE]);
+        let in_the_way = g.root.join("tv/The Show/Season 1").join(FOUR);
+        std::fs::create_dir_all(in_the_way.parent().unwrap()).unwrap();
+        std::fs::write(&in_the_way, "x").unwrap();
+        let why = "Failed to import episode, Destination already exists.";
+        assert_eq!(g.pass(), (vec![2], vec![why.to_string()], false));
+        std::fs::remove_file(&in_the_way).unwrap();
+        assert_eq!(g.pass(), (vec![1, 2], vec![], true));
+    }
+
+    #[test]
+    fn an_extra_episode_that_breaks_the_rule_is_refused_as_in_the_original() {
+        fn nothing(_: &rusqlite::Connection) -> anyhow::Result<()> {
+            Ok(())
+        }
+        /// A Blu-ray of the episode is in the library.
+        fn better(conn: &rusqlite::Connection, episode: i64) -> anyhow::Result<()> {
+            let file = crate::model::EpisodeFile {
+                id: store::sequence::next_id(conn, "episode_files")?,
+                series_id: 1,
+                season_number: 1,
+                relative_path: "Season 1/better.mkv".into(),
+                original_file_path: None,
+                size: 1,
+                date_added: Utc::now(),
+                scene_name: None,
+                release_group: None,
+                release_hash: None,
+                quality: QualityModel {
+                    quality_id: 7,
+                    ..Default::default()
+                },
+                languages: vec![1],
+                media_info: None,
+                indexer_flags: 0,
+                release_type: Default::default(),
+            };
+            store::episodes::insert_file(conn, &file)?;
+            store::episodes::set_episode_file_id(conn, episode, file.id)
+        }
+        fn unmonitored(conn: &rusqlite::Connection) -> anyhow::Result<()> {
+            conn.execute("UPDATE episodes SET monitored = 0 WHERE id = 2", [])?;
+            Ok(())
+        }
+        type Setup = fn(&rusqlite::Connection) -> anyhow::Result<()>;
+        /// Name, files, setup, a refusal, the library after the pass.
+        type Case<'a> = (&'a str, &'a [&'a str], Setup, &'a str, &'a [i64]);
+        let no_season_2 = NO_FIVE.replace("1x05", "2x01");
+        let cases: [Case; 8] = [
+            ("wrong-torrent", &[FIVE], nothing, NO_FIVE, &[]),
+            (
+                "other-season",
+                &[FOUR, "The.Show.S02E01.1080p.WEB-DL-GRP.flv"],
+                nothing,
+                &no_season_2,
+                &[1],
+            ),
+            (
+                "other-series",
+                &[FOUR, "Other.Show.S01E05.1080p.WEB-DL-GRP.flv"],
+                nothing,
+                NO_FIVE,
+                &[1],
+            ),
+            (
+                "unknown-series",
+                &[FOUR, "Stranger.S01E05.1080p.WEB-DL-GRP.flv"],
+                nothing,
+                NO_FIVE,
+                &[1],
+            ),
+            (
+                "no-name",
+                &[FOUR, "The.Show.S01E05.1080p.WEB-DL-GRP/abc.flv"],
+                nothing,
+                NO_FIVE,
+                &[1],
+            ),
+            ("unmonitored", &[FOUR, FIVE], unmonitored, NO_FIVE, &[1]),
+            (
+                "no-upgrade",
+                &[FOUR, FIVE],
+                |conn| better(conn, 2),
+                "Not an upgrade for existing episode file(s). Existing quality: Bluray-1080p. New Quality WEBDL-1080p.",
+                &[1, 2],
+            ),
+            // The episode grabbed is refused, and the other with it.
+            ("named-refused", &[FOUR, FIVE], |conn| better(conn, 1), NO_FIVE, &[1]),
+        ];
+        for (test, files, setup, refusal, library) in cases {
+            let mut g = Grabbed::new(test, BOTH, files);
+            g.db.call_blocking(move |conn| setup(conn)).unwrap();
+            let (episodes, said, done) = g.pass();
+            assert_eq!(episodes, library, "{test}");
+            assert!(said.iter().any(|m| m == refusal), "{test}: {said:?}");
+            assert!(!done, "{test}");
         }
     }
 }
