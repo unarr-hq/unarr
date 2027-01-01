@@ -95,6 +95,8 @@ pub struct LocalEpisode {
     pub custom_formats: Vec<CustomFormat>,
     pub custom_format_score: i64,
     pub release: Option<GrabbedRelease>,
+    /// Accepted although the grab did not name its episodes.
+    pub extra_episode: bool,
     pub file_name_before_rename: Option<String>,
     /// Where the download's extracted files are, when it had archives.
     pub trees: Option<Trees>,

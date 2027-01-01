@@ -296,16 +296,8 @@ pub fn scan(
     let probes = Probes::probe_all(&unmapped);
     let (env_series, unmapped2) = (series.clone(), unmapped.clone());
     let decisions = {
-        let catalog = env.catalog.clone();
-        let config = env.config.clone();
-        let naming = env.naming.clone();
+        let env = Environment { now, ..env.clone() };
         db.call_blocking(move |conn| {
-            let env = Environment {
-                catalog,
-                config,
-                naming,
-                now,
-            };
             decide::get_import_decisions(
                 conn,
                 &env,

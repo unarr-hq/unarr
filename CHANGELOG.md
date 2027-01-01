@@ -21,6 +21,10 @@ an original (issue #9) is an entry of its own. How a version is cut:
 - Lidarr: with these settings, if a track of a packed album cannot be imported
   nothing is deleted, and *Manual Import* lists the extracted files. *Differs*
   from the original.
+- Sonarr: when a download holds more episodes than the title of its release
+  says, the others are imported too, if the ones in the title are good.
+  `UNARR_IMPORT_EXTRA_EPISODES=false` turns it off. *Differs* from the original,
+  which refuses them (`docs/configuration.md`).
 
 **Fixed**
 

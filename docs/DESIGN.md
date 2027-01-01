@@ -4396,3 +4396,29 @@ Lidarr (`unarr-core`, `extract`). *Differs*, only when it is on.
 - **Lidarr: an old failure is tried again.** The original records that it cannot
   read a lone archive and stops there. With the extraction on, such a download
   is imported.
+
+## 35. Episodes the grab did not name (issue #359)
+
+Sonarr refuses a file whose episode is not in the grabbed release. When the
+client's name for the download says more episodes than the grab, the download
+then waits for one that is never accepted. With `UNARR_IMPORT_EXTRA_EPISODES`,
+on by default, Unarr imports it. *Differs*; off, it is as in the original.
+
+- **One pass over all the decisions**, after the specifications, which stay the
+  original's (`mediafiles/decide.rs`, `accept_extra_episodes`). The order of the
+  files has no say. It lifts only the refusals of `MatchesGrab` and
+  `MatchesFolder`; a file with any other refusal keeps them all.
+- **The named episodes come first.** Each must be in another file of the same
+  download, accepted or refused only as already imported from it. A wrong
+  torrent, which has none of them, is refused as before.
+- **The file's own name decides**, not its folder's, the release's or the
+  client's. A name without a season is a guess and does not count. A series it
+  names must be the download's.
+- **Only a grab is completed.** A library scan, a folder with no download and a
+  download that was not grabbed have no named episodes, and nothing changes.
+  *Manual Import* of a download lists the file without the refusal.
+- **An extra episode does not complete a download by itself**: it counts only if
+  the client's name for the download has it. If the named one fails to import,
+  the download stays in the queue.
+- **The library and the history** keep the extra file's own name as its scene
+  name and source title, as for any file of a download with several.

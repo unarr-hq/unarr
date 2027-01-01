@@ -115,6 +115,11 @@ struct Args {
     /// After everything in a download is imported, delete its archives too.
     #[arg(long, env = "UNARR_EXTRACT_DELETE_ARCHIVES", value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set, default_value = "false", num_args = 0..=1, default_missing_value = "true")]
     extract_delete_archives: bool,
+    /// Sonarr: import also the episodes of a download that its release's
+    /// title does not name, once those it names are good. The original
+    /// refuses them.
+    #[arg(long, env = "UNARR_IMPORT_EXTRA_EPISODES", value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set, default_value = "true", num_args = 0..=1, default_missing_value = "true")]
+    import_extra_episodes: bool,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -1422,6 +1427,7 @@ fn main() -> anyhow::Result<()> {
             );
         }
     }
+    unarr_core::mediafiles::decide::set_import_extra_episodes(args.import_extra_episodes);
     if args.extract_archives {
         unarr_core::extract::enable(args.extract_delete_archives);
         tracing::info!(
