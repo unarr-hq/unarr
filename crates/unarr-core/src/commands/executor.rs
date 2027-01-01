@@ -2314,7 +2314,8 @@ impl Runtime {
     }
 
     /// `DiskScanService.Execute(RescanMovieCommand)`: the movie asked for,
-    /// or every one.
+    /// or every one. One that cannot be scanned fails the command once the
+    /// others are.
     async fn rescan_movie(&self, side: &MovieSide, id: i64, movie_id: Option<i64>) -> anyhow::Result<()> {
         use crate::movies::import::{decide::MovieEnvironment, scan};
         let now = self.now();
@@ -2330,11 +2331,11 @@ impl Runtime {
                 Ok((MovieEnvironment::load(conn, now)?, movies))
             })
             .await?;
-        let mut imported = false;
+        let (mut imported, mut failed) = (false, None);
         for mut movie in movies {
             // `x/../Movie` is there without `x`, as .NET resolves it.
             movie.path = crate::mediafiles::resolve_dots(&movie.path).into_owned();
-            let (db, env2) = (self.db.clone(), env.clone());
+            let (db, env2, path) = (self.db.clone(), env.clone(), movie.path.clone());
             let (messages, events) = tokio::task::spawn_blocking(move || {
                 let mut messages = Vec::new();
                 let events = scan::scan(&db, &env2, &movie, now, &mut |m| messages.push(m));
@@ -2351,14 +2352,25 @@ impl Runtime {
             for m in messages {
                 self.progress(id, m);
             }
-            let events = events?.into_vec();
+            let events = match events {
+                Ok(events) => events.into_vec(),
+                Err(e) => {
+                    tracing::error!(
+                        path,
+                        error = format!("{e:#}"),
+                        "unable to scan the movie's folder"
+                    );
+                    failed.get_or_insert(e);
+                    continue;
+                }
+            };
             imported |= imports_a_movie(&events);
             self.emit_movie_import_events(side, events).await;
         }
         if imported {
             self.refresh_downloads_after_import().await;
         }
-        Ok(())
+        failed.map_or(Ok(()), Err)
     }
 
     /// `RenameMovieFileService.Execute`: the files named of one movie
@@ -3375,7 +3387,8 @@ impl Runtime {
         Ok(())
     }
 
-    /// `DiskScanService.Execute(RescanSeriesCommand)`.
+    /// `DiskScanService.Execute(RescanSeriesCommand)`. A series that cannot be
+    /// scanned fails the command once the others are.
     async fn rescan_series(&self, id: i64, series_id: Option<i64>) -> anyhow::Result<()> {
         let now = self.now();
         let (env, series) = self
@@ -3390,9 +3403,9 @@ impl Runtime {
                 Ok((Environment::load(conn, now)?, series))
             })
             .await?;
-        let mut imported = false;
+        let (mut imported, mut failed) = (false, None);
         for s in series {
-            let (db, env2) = (self.db.clone(), env.clone());
+            let (db, env2, path) = (self.db.clone(), env.clone(), s.path.clone());
             let (messages, events) = tokio::task::spawn_blocking(move || {
                 let mut messages = Vec::new();
                 let events = scan::scan(&db, &env2, &s, now, &mut |m| messages.push(m));
@@ -3402,14 +3415,25 @@ impl Runtime {
             for m in messages {
                 self.progress(id, m);
             }
-            let events = events?.into_vec();
+            let events = match events {
+                Ok(events) => events.into_vec(),
+                Err(e) => {
+                    tracing::error!(
+                        path,
+                        error = format!("{e:#}"),
+                        "unable to scan the series' folder"
+                    );
+                    failed.get_or_insert(e);
+                    continue;
+                }
+            };
             imported |= imports_an_episode(&events);
             self.emit_import_events(events).await;
         }
         if imported {
             self.refresh_downloads_after_import().await;
         }
-        Ok(())
+        failed.map_or(Ok(()), Err)
     }
 
     /// `DownloadMonitoringService.Handle(EpisodeImportedEvent)`, and

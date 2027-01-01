@@ -1244,3 +1244,48 @@ async fn a_tmdb_list_adds_the_movies_the_library_lacks() {
     assert!(status.disabled_till.is_some());
     assert_eq!(listed(&db).await.len(), 4);
 }
+
+/// A rescan of the library goes on past a folder that cannot be read, whose
+/// files it keeps, and says at the end that it failed.
+#[tokio::test]
+async fn a_rescan_of_all_goes_on_past_a_folder_it_cannot_read() {
+    let mock = Mock::start(fixtures_dir(), 0).await.unwrap();
+    let db = fixture_db(&mock).await;
+    let (runtime, _) = runtime(&db).await;
+    let folder = std::env::temp_dir().join(format!("unarr-rescan-radarr-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    // A name too long for the disk to look up.
+    let paths = [
+        (1, format!("/{}", "d".repeat(300))),
+        (2, folder.to_string_lossy().into_owned()),
+    ];
+    db.call(move |conn| {
+        for (id, path) in paths {
+            conn.execute("UPDATE movies SET path = ?2 WHERE id = ?1", (id, path))?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let files = |id: i64| {
+        db.call(move |conn| {
+            Ok(conn.query_row(
+                "SELECT COUNT(*) FROM movie_files WHERE movie_id = ?1",
+                [id],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+    };
+    let kept = files(1).await.unwrap();
+    assert!(kept > 0 && files(2).await.unwrap() > 0);
+    let command = run(
+        &runtime,
+        CommandBody::RescanMovie { movie_id: None },
+        CommandTrigger::Manual,
+    )
+    .await;
+    assert_eq!(command.status, CommandStatus::Failed);
+    assert_eq!(files(1).await.unwrap(), kept);
+    assert_eq!(files(2).await.unwrap(), 0);
+    std::fs::remove_dir_all(&folder).unwrap();
+}

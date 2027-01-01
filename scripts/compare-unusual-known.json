@@ -245,5 +245,88 @@
     "case": "unaltered",
     "unarr": "200, other body*",
     "reason": "The same definitions in another order: by name, where the original's follow the disk."
+  },
+  {
+    "of": "data",
+    "app": "radarr",
+    "request": "GET library after the lists, removeAndDelete with an item without ids",
+    "case": "clean library: *",
+    "original": "<absent>",
+    "reason": "Clean Library waits when a list was not read whole, here for an item without ids: the original deletes the movies of the library and their files."
+  },
+  {
+    "of": "data",
+    "app": "radarr",
+    "request": "GET library after the lists, removeAndDelete with an item without ids",
+    "case": "what was added",
+    "original": "none of those",
+    "unarr": "also: 1400381",
+    "reason": "Clean Library waits when a list was not read whole, here for an item without ids: the original deletes the movies of the library and their files."
+  },
+  {
+    "of": "data",
+    "app": "radarr",
+    "request": "GET files after the lists, removeAndDelete with an item without ids",
+    "case": "clean library: *",
+    "field": "only Unarr has it",
+    "reason": "Clean Library waits when a list was not read whole, here for an item without ids: the original deletes the movies of the library and their files."
+  },
+  {
+    "of": "data",
+    "app": "lidarr",
+    "request": "GET rescan: files of the library",
+    "case": "file a *link*",
+    "field": "size",
+    "reason": "A link has the size of the file it leads to (docs/DESIGN.md §33), not that of its name."
+  },
+  {
+    "of": "data",
+    "app": "lidarr",
+    "request": "GET rescan: the item",
+    "case": "file a *link*",
+    "field": "statistics.sizeOnDisk",
+    "reason": "A link has the size of the file it leads to (docs/DESIGN.md §33), not that of its name."
+  },
+  {
+    "of": "data",
+    "app": "lidarr",
+    "request": "GET rescan: files of the library",
+    "case": "two names of one file",
+    "field": "size",
+    "reason": "A link has the size of the file it leads to (docs/DESIGN.md §33), not that of its name."
+  },
+  {
+    "of": "data",
+    "app": "lidarr",
+    "request": "GET rescan: the item",
+    "case": "two names of one file",
+    "field": "statistics.sizeOnDisk",
+    "reason": "A link has the size of the file it leads to (docs/DESIGN.md §33), not that of its name."
+  },
+  {
+    "of": "data",
+    "app": "lidarr",
+    "request": "GET rescan: files of the library",
+    "case": "file a *link*, in the library",
+    "field": "mediaInfo.*",
+    "original": "*quality.quality.name = Unknown*",
+    "reason": "A link that leads nowhere keeps what the library knew of the file: the original writes an unknown quality over it."
+  },
+  {
+    "of": "data",
+    "app": "lidarr",
+    "request": "GET rescan: how it ended",
+    "case": "a link to the root folder within it",
+    "original": "status = failed; *",
+    "unarr": "status = completed; *",
+    "reason": "The original's scan fails at the link and keeps nothing of what it read: here it completes, and the file of the library is updated."
+  },
+  {
+    "of": "data",
+    "app": "lidarr",
+    "request": "GET rescan: files of the library",
+    "case": "a link to the root folder within it",
+    "field": "mediaInfo.*",
+    "reason": "The original's scan fails at the link and keeps nothing of what it read: here it completes, and the file of the library is updated."
   }
 ]

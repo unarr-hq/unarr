@@ -1080,8 +1080,9 @@ been 20 MB since 20 November 2026 (section 21.11).
     library when a client sorts into it. The folder left after an import is
     deleted by the same rules.
   - Hostile input no longer ends the daemon: bencode nesting is capped at
-    128, `size_suffix` saturates on `i64::MIN`, an NZB with an `<!ENTITY`
-    declaration is invalid (a 130 KB one expanded to a gigabyte), every
+    128, `size_suffix` saturates on `i64::MIN`, the entities the `DOCTYPE` of
+    an NZB or a feed declares are never read (a 130 KB NZB expanded to a
+    gigabyte): it is passed over, as the originals do, every
     response body is read through one helper with a 64 MiB ceiling, a
     release profile term with an unfinished group fails to compile instead
     of slicing past the end, a `PUT` whose body is not an object is a 400,
@@ -4335,10 +4336,19 @@ What the comparison on unusual data found, and Unarr keeps as it is:
   as the original.
 - **A link in Lidarr has the size and the time of the file it leads to.**
   Lidarr takes the link's own: about 100 bytes for each track of a library
-  of links, and totals to match. *Differs*.
+  of links, and totals to match. A link that leads nowhere has no size to
+  take: a scan keeps what the library knew of the file, where Lidarr writes
+  an unknown quality over it. *Differs*.
+- **A link to the root folder inside an artist's folder**: Lidarr's scan
+  fails there and keeps nothing of what it read. Unarr's completes, and
+  updates the files it knows. *Differs*.
 - **A file known under the other Unicode form of its name**, the only one
   on the disk: the scan of Sonarr and Radarr keeps the old row and fails.
   Unarr drops the row and takes the file it finds. *Differs*.
+- **A folder that cannot be read** fails the scan and no file of it is
+  forgotten, where the originals take it for a missing one. *Differs*. A scan
+  of the whole library goes on with the other series and movies, and fails
+  at the end. A folder that is a link to itself is a missing one here too.
 
 ## 34. The archives of completed downloads (issue #216)
 

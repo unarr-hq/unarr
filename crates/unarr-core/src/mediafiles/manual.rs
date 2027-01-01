@@ -1023,10 +1023,10 @@ mod tests {
         let shown: Vec<_> = get_media_files_for_series(&db, &env, 1, None)
             .unwrap()
             .into_iter()
-            .map(|i| (i.path, i.relative_path, i.size))
+            .map(|i| (i.path, i.relative_path, i.size, i.quality.map(|q| q.version)))
             .collect();
         let expected = [("Season 01/1.mkv", 7), ("stray.mkv", 6)]
-            .map(|(file, size)| (format!("{path}/{file}"), file.to_string(), size));
+            .map(|(file, size)| (format!("{path}/{file}"), file.to_string(), size, Some(1)));
         assert_eq!(shown, expected);
         let _ = std::fs::remove_dir_all(&root);
     }
