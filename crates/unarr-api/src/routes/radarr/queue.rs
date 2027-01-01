@@ -175,13 +175,17 @@ fn queue_resource(q: &MovieQueueItem, embedding: &Embedding, include_movie: bool
     }
     m.insert("languages".into(), json!(languages_resource(&q.languages)));
     m.insert("quality".into(), quality_resource(&q.quality));
-    m.insert("customFormats".into(), json!(formats_resource(&q.custom_formats)));
+    if let Some(formats) = &q.custom_formats {
+        m.insert("customFormats".into(), json!(formats_resource(formats)));
+    }
     let score = q
         .movie
         .as_ref()
         .zip(ctx)
         .and_then(|(movie, ctx)| ctx.profile(movie.quality_profile_id))
-        .map(|p| unarr_core::decision::upgradable::format_score(p, &q.custom_formats))
+        .map(|p| {
+            unarr_core::decision::upgradable::format_score(p, q.custom_formats.as_deref().unwrap_or_default())
+        })
         .unwrap_or(0);
     m.insert("customFormatScore".into(), json!(score));
     m.insert("size".into(), json!(q.size));

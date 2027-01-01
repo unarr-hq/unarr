@@ -462,12 +462,19 @@ fn gone(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
 }
 
-/// Whether the folder is there. A disk that cannot say is an error: a scan
-/// that took it for "no" would forget every file below it.
+/// Whether the error says that nothing is there: a link that leads round in
+/// circles leads nowhere.
+pub fn absent(e: &io::Error) -> bool {
+    gone(e) || e.raw_os_error() == Some(libc::ELOOP)
+}
+
+/// Whether the folder is there; a link that leads round in circles is none.
+/// A disk that cannot say is an error: a scan that took it for "no" would
+/// forget every file below it.
 pub fn folder_exists(path: &Path) -> io::Result<bool> {
     match fs::metadata(path) {
         Ok(m) => Ok(m.is_dir()),
-        Err(e) if gone(&e) => Ok(false),
+        Err(e) if absent(&e) => Ok(false),
         Err(e) => Err(e),
     }
 }
@@ -546,9 +553,7 @@ pub fn files_directly_under(root: &Path) -> io::Result<Vec<PathBuf>> {
 /// circles or where access is denied.
 fn links_to_folder(link: &Path) -> io::Result<bool> {
     match folder_exists(link) {
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(libc::ELOOP) => {
-            Ok(false)
-        }
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => Ok(false),
         known => known,
     }
 }
@@ -1158,6 +1163,12 @@ mod tests {
         assert!(files_under(&dir.join("missing")).is_err());
         assert!(!folder_exists(&dir.join("missing")).unwrap());
         assert!(!folder_exists(&dir.join("a.mkv/b")).unwrap());
+        #[cfg(unix)]
+        {
+            let circle = dir.join("circle");
+            std::os::unix::fs::symlink(&circle, &circle).unwrap();
+            assert!(!folder_exists(&circle).unwrap());
+        }
         assert!(folder_exists(&dir.join("d".repeat(300))).is_err());
         fs::remove_dir_all(&dir).unwrap();
     }

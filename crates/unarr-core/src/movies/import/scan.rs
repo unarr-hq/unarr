@@ -472,6 +472,20 @@ mod tests {
             assert_eq!(files.len(), 1);
         }
 
+        /// A folder that is a link to itself is none, as in the original.
+        #[cfg(unix)]
+        #[test]
+        fn a_scan_takes_a_folder_linked_to_itself_as_missing() {
+            let lib = library("circle", true);
+            std::fs::remove_dir(&lib.movie.path).unwrap();
+            std::os::unix::fs::symlink(&lib.movie.path, &lib.movie.path).unwrap();
+            let events = scan_with_delete_empty_folders(&lib);
+            assert!(events
+                .0
+                .iter()
+                .any(|e| matches!(e, MovieImportEvent::FileDeleted(_))));
+        }
+
         #[test]
         fn a_mk3d_movie_stays_in_the_library() {
             let lib = library("mk3d", true);

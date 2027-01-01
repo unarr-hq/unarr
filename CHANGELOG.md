@@ -27,6 +27,16 @@ an original (issue #9) is an entry of its own. How a version is cut:
 - Sonarr, Radarr and Lidarr: *Manual Import* takes again a file that is hard
   linked in the library, for example to correct its quality, as in the
   originals.
+- Sonarr, Radarr, Lidarr and Prowlarr: the releases of a feed whose `DOCTYPE`
+  defines an entity are found again, as in the originals. The entity itself is
+  not read.
+- Sonarr, Radarr and Lidarr: a folder that is a link to itself counts as
+  missing, as in the originals. It made the scan fail, and one of the whole
+  library stop there.
+- Sonarr: *Manual Import* shows the first version of an unknown quality as
+  version 1, not 0, as in the original.
+- Lidarr: *Manual Import* reads the artist, the title and the number of a track
+  from its file name when the file has no tags it can read, as in the original.
 - Lidarr: a finished download is imported also when qBittorrent's list does not
   say where its files are, as with Mularr. It stayed in the queue with *Download
   doesn't contain intermediate path*.

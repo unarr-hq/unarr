@@ -512,7 +512,7 @@ impl<'a> Sabnzbd<'a> {
             item.total_size = h.size;
             item.remaining_size = 0;
             item.remaining_time = Some(Duration::zero());
-            item.message = Some(h.fail_message.clone()).filter(|m| !m.is_empty());
+            item.message = Some(h.fail_message.clone());
             item.can_be_removed = true;
             item.can_move_files = true;
             item.status = match h.status {

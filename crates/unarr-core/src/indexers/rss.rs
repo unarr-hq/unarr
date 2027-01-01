@@ -231,8 +231,9 @@ const MAX_FEED_NODES: u32 = 1_000_000;
 const MAX_ELEMENT_ATTRIBUTES: usize = 256;
 const MAX_PREFIXES: usize = 32;
 
-/// An XML document as the originals read one: a `DOCTYPE` is no error. One
-/// that declares entities is: the parser would write out every use of them.
+/// An XML document as the originals read one (`DtdProcessing.Ignore`): a
+/// `DOCTYPE` is passed over, with the entities it declares, so that no use of
+/// one can be written out.
 pub(crate) fn read_xml(text: &str) -> Result<Document<'_>, String> {
     read_xml_within(text, MAX_FEED_NODES)
 }
@@ -240,9 +241,7 @@ pub(crate) fn read_xml(text: &str) -> Result<Document<'_>, String> {
 /// [`read_xml`] for a document of at most `max_nodes` nodes, and as many
 /// attributes.
 pub(crate) fn read_xml_within(text: &str, max_nodes: u32) -> Result<Document<'_>, String> {
-    if text.contains("<!DOCTYPE") && text.contains("<!ENTITY") {
-        return Err("entity declarations are not allowed".into());
-    }
+    let text = after_doctype(text).ok_or("the DOCTYPE does not end")?;
     // The parser makes room for a node at each `<` and for an attribute at
     // each `=` before it reads anything.
     let max = max_nodes as usize;
@@ -251,11 +250,47 @@ pub(crate) fn read_xml_within(text: &str, max_nodes: u32) -> Result<Document<'_>
         return Err("the document is too large".into());
     }
     let options = roxmltree::ParsingOptions {
-        allow_dtd: true,
+        allow_dtd: false,
         nodes_limit: max_nodes,
         ..Default::default()
     };
     Document::parse_with_options(text, options).map_err(|e| e.to_string())
+}
+
+/// What follows the `DOCTYPE` of a document, all of it when there is none
+/// before the root element; `None` when it has no end.
+fn after_doctype(text: &str) -> Option<&str> {
+    const COMMENT: (&str, &str) = ("<!--", "-->");
+    const INSTRUCTION: (&str, &str) = ("<?", "?>");
+    // What follows the first of these `text` starts with, `Err` when it has
+    // no end.
+    let past = |text: &'_ str, pairs: &[(&str, &str)]| -> Option<Result<usize, ()>> {
+        let (open, close) = pairs.iter().find(|(open, _)| text.starts_with(open))?;
+        let end = text[open.len()..].find(close);
+        Some(end.map(|at| open.len() + at + close.len()).ok_or(()))
+    };
+    let mut rest = text.strip_prefix('\u{feff}').unwrap_or(text).trim_start();
+    while let Some(Ok(end)) = past(rest, &[COMMENT, INSTRUCTION]) {
+        rest = rest[end..].trim_start();
+    }
+    let Some(mut rest) = rest.strip_prefix("<!DOCTYPE") else {
+        return Some(text);
+    };
+    let mut within = false;
+    loop {
+        rest = &rest[rest.find(['"', '\'', '<', '[', ']', '>'])?..];
+        if let Some(end) = past(rest, &[("\"", "\""), ("'", "'"), COMMENT, INSTRUCTION]) {
+            rest = &rest[end.ok()?..];
+            continue;
+        }
+        match rest.as_bytes()[0] {
+            b'[' => within = true,
+            b']' => within = false,
+            b'>' if !within => return Some(&rest[1..]),
+            _ => {}
+        }
+        rest = &rest[1..];
+    }
 }
 
 /// Whether no element has more than [`MAX_ELEMENT_ATTRIBUTES`] and the
@@ -976,23 +1011,6 @@ mod tests {
 
     #[test]
     fn a_document_is_read_within_limits() {
-        // A plain DOCTYPE is ignored, and the word alone declares nothing.
-        assert!(read_xml(r#"<!DOCTYPE rss SYSTEM "rss.dtd"><rss/>"#).is_ok());
-        assert!(read_xml("<rss><![CDATA[<!ENTITY a>]]></rss>").is_ok());
-        let declared = r#"<!DOCTYPE rss [<!ENTITY a "b">]><rss>&a;</rss>"#;
-        assert_eq!(
-            read_xml(declared).unwrap_err(),
-            "entity declarations are not allowed"
-        );
-        assert!(matches!(
-            parse_feed(
-                declared,
-                IndexerKind::Newznab,
-                "http://127.0.0.1/",
-                Personality::Sonarr
-            ),
-            Err(IndexerError::Xml(_))
-        ));
         // The nodes: the root, the element and what it holds.
         let of = |n: usize| format!("<a>{}</a>", "<b/>".repeat(n));
         assert!(read_xml_within(&of(98), 100).is_ok());
@@ -1264,6 +1282,47 @@ mod tests {
             );
             assert_eq!(radarr(attributes, IndexerKind::Newznab), names, "{attributes}");
         }
+    }
+
+    /// The entities a DOCTYPE declares are never read: a use of one is an
+    /// error, whatever it would have stood for.
+    #[test]
+    fn a_doctype_is_passed_over_with_its_entities() {
+        for doctype in [
+            r#"<!DOCTYPE rss SYSTEM "rss.dtd">"#,
+            r#"<!DOCTYPE rss [<!ENTITY a "b">]>"#,
+            r#"<!DOCTYPE rss [<!ENTITY a SYSTEM "file:///etc/passwd">]>"#,
+            r#"<!DOCTYPE rss [<!ENTITY a "]>"> <!ENTITY b '"]>'>]>"#,
+            "<!DOCTYPE rss [<!-- it's ]> --><?x it's ]> ?><!ELEMENT rss (a)>] >",
+            "\u{feff}<?xml version=\"1.0\"?>\n<!-- <!DOCTYPE -->\n<!DOCTYPE rss>\n",
+        ] {
+            let doc = format!("{doctype}<rss>x</rss>");
+            let read = read_xml(&doc).unwrap_or_else(|e| panic!("{doctype}: {e}"));
+            assert_eq!(read.root_element().text(), Some("x"), "{doctype}");
+            assert!(
+                read_xml(&format!("{doctype}<rss>&a;</rss>")).is_err(),
+                "{doctype}"
+            );
+            assert!(
+                read_xml(&format!("{doctype}<rss x='&a;'/>")).is_err(),
+                "{doctype}"
+            );
+            // A second one is no more read than the first.
+            assert!(read_xml(&format!("{doctype}<!DOCTYPE rss [<!ENTITY a \"b\">]><rss/>")).is_err());
+        }
+        for cut in ["<!DOCTYPE rss [<rss/>", "<!DOCTYPE rss \"><rss/>", "<!DOCTYPE"] {
+            assert!(read_xml(cut).is_err(), "{cut}");
+        }
+        // The word alone declares nothing.
+        assert!(read_xml("<rss><![CDATA[<!DOCTYPE a [<!ENTITY a>]]></rss>").is_ok());
+        let feed = r#"<!DOCTYPE rss [<!ENTITY zz "yy">]><rss><channel><item><title>A &zz; b</title><pubDate>Thu, 01 Jan 2026 00:00:00 +0000</pubDate><enclosure url="http://a.example/1" type="application/x-nzb"/></item></channel></rss>"#;
+        let read = parse_feed(
+            feed,
+            IndexerKind::Newznab,
+            "http://a.example/api",
+            Personality::Sonarr,
+        );
+        assert_eq!(read.expect("the feed")[0].title, "A &zz; b");
     }
 
     /// Old feeds and capabilities name a DTD, which nobody fetches.

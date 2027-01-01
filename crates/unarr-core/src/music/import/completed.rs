@@ -108,9 +108,7 @@ fn empty_result_issue(folder: &str, loose: Option<&str>) -> Option<TrackImportRe
             exts.contains(&ext.as_str())
         })
     };
-    let executables = &[
-        ".exe", ".bat", ".cmd", ".com", ".scr", ".msi", ".ps1", ".vbs", ".jar", ".sh",
-    ];
+    let executables = &[".exe", ".bat", ".cmd", ".sh"];
     if has(&files, executables) || has(&loose, executables) {
         return Some(TrackImportResult::rejected("Caution: Found executable file"));
     }
@@ -660,7 +658,7 @@ pub fn import(
         not_imported.sort_by(|a, b| {
             let pa = a.decision.item.as_ref().map(|i| i.path()).unwrap_or("");
             let pb = b.decision.item.as_ref().map(|i| i.path()).unwrap_or("");
-            pa.cmp(pb)
+            crate::collation::compare(pa, pb)
         });
         for r in not_imported {
             let path = r.decision.item.as_ref().map(|i| i.path()).unwrap_or("");
@@ -827,4 +825,23 @@ pub async fn process_monitored_downloads<F: Future<Output = ()>>(
     }
     downloads.rebuild_queue_now(now);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_the_original_calls_executable_is_an_issue() {
+        let dir = std::env::temp_dir().join(format!("unarr-music-issue-{}", std::process::id()));
+        let issue = |file: &str| {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(file), b"x").unwrap();
+            empty_result_issue(&dir.to_string_lossy(), None).map(|r| r.errors[0].clone())
+        };
+        assert_eq!(issue("x.SH").as_deref(), Some("Caution: Found executable file"));
+        assert_eq!(issue("x.ps1"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

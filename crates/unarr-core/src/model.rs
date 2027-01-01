@@ -123,12 +123,24 @@ impl HistoryEvent {
 }
 
 /// A quality plus its revision (proper/repack counters).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QualityModel {
     pub quality_id: i64,
     pub version: i64,
     pub real: i64,
     pub is_repack: bool,
+}
+
+/// `new QualityModel()`: the unknown quality, in its first version.
+impl Default for QualityModel {
+    fn default() -> Self {
+        QualityModel {
+            quality_id: 0,
+            version: 1,
+            real: 0,
+            is_repack: false,
+        }
+    }
 }
 
 /// Community rating.

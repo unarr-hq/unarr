@@ -256,6 +256,10 @@ async fn usenet_clients_take_an_nzb_and_report_it_through_the_queue() {
         assert_eq!(items[0].status, DownloadItemStatus::Completed, "{kind:?}");
         assert_eq!(items[0].output_path.as_deref(), Some(completed));
         assert_eq!(items[0].remaining_size, 0);
+        if kind == ClientKind::Sabnzbd {
+            // Nothing failed: the queue shows an empty message, not none.
+            assert_eq!(items[0].message.as_deref(), Some(""));
+        }
         if kind == ClientKind::Nzbget {
             // Each status fills its own token but the script's: the client
             // is Sonarr's, whose pin leaves `{scriptStatus}` in the message

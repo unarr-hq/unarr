@@ -203,7 +203,7 @@ async fn grabs_are_tracked_through_the_queue_and_the_history() {
     assert_eq!(item.indexer.as_deref(), Some("Mock newznab"));
     assert_eq!(item.added, Some(now()));
     assert_eq!(item.protocol, Protocol::Usenet);
-    assert!(item.custom_formats.iter().any(|f| f.name == "AMZN"));
+    assert!(item.custom_formats.iter().flatten().any(|f| f.name == "AMZN"));
     // The decision engine sees the download too.
     let queued = downloads.queued_releases();
     assert_eq!(queued.len(), 1);

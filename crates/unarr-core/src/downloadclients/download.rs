@@ -460,7 +460,7 @@ mod tests {
         let ok = br#"<?xml version="1.0"?><!DOCTYPE nzb PUBLIC "-//newzBin//DTD NZB 1.1//EN" "http://www.newzbin.com/DTD/nzb/nzb-1.1.dtd"><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="p" date="1" subject="s"><groups><group>g</group></groups><segments><segment bytes="1" number="1">x</segment></segments></file></nzb>"#;
         assert!(validate_nzb("a.nzb", ok).is_ok());
         // A DOCTYPE that defines an entity used many times would expand to
-        // gigabytes before the first check.
+        // gigabytes before the first check: what it defines is not read.
         let laughs = format!(
             r#"<?xml version="1.0"?><!DOCTYPE nzb [<!ENTITY a "{}">]><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file subject="{}"/></nzb>"#,
             "x".repeat(100),
@@ -468,7 +468,7 @@ mod tests {
         );
         assert!(matches!(
             validate_nzb("b.nzb", laughs.as_bytes()),
-            Err(DownloadError::InvalidNzb(m)) if m.contains("entity declarations")
+            Err(DownloadError::InvalidNzb(m)) if m.contains("unknown entity reference")
         ));
         let empty = br#"<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>"#;
         assert_eq!(

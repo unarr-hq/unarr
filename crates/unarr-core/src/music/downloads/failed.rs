@@ -39,11 +39,7 @@ pub fn check(conn: &Connection, t: &mut TrackedAlbumDownload) -> anyhow::Result<
     }
     if t.item.is_encrypted || t.item.status == DownloadItemStatus::Failed {
         if grabbed_history(conn, t.download_id())?.is_empty() {
-            t.warn(if t.item.is_encrypted {
-                "Download is encrypted and wasn't grabbed by Lidarr, skipping automatic download handling"
-            } else {
-                "Download has failed wasn't grabbed by Lidarr, skipping automatic download handling"
-            });
+            t.warn("Download wasn't grabbed by Lidarr, skipping");
             return Ok(());
         }
         t.state = TrackedDownloadState::FailedPending;
@@ -556,4 +552,48 @@ pub async fn ignore_download(
             Ok(true)
         })
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::downloadclients::{ClientKind, DownloadClientItem, ItemClientInfo};
+    use crate::model::Protocol;
+
+    #[test]
+    fn a_failed_download_of_no_grab_is_passed_over() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&mut conn, crate::Personality::Lidarr).unwrap();
+        let info = ItemClientInfo {
+            protocol: Protocol::Usenet,
+            kind: ClientKind::Sabnzbd,
+            id: 1,
+            name: "SABnzbd".into(),
+            remove_completed_downloads: true,
+            has_post_import_category: false,
+        };
+        let mut item = DownloadClientItem::new(info, "a", "a");
+        item.status = DownloadItemStatus::Failed;
+        let mut tracked = TrackedAlbumDownload {
+            download_client: 1,
+            item,
+            import_item: None,
+            state: TrackedDownloadState::Downloading,
+            status: crate::downloads::TrackedDownloadStatus::Ok,
+            remote: None,
+            status_messages: Vec::new(),
+            protocol: Protocol::Usenet,
+            indexer: None,
+            added: None,
+            is_trackable: true,
+            order: 0,
+            download_forced: false,
+        };
+        check(&conn, &mut tracked).unwrap();
+        assert_eq!(tracked.state, TrackedDownloadState::Downloading);
+        assert_eq!(
+            tracked.status_messages[0].messages,
+            ["Download wasn't grabbed by Lidarr, skipping"]
+        );
+    }
 }

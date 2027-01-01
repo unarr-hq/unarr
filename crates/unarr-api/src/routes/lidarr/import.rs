@@ -152,8 +152,11 @@ async fn manual_resource(state: &AppState, item: &ManualItem) -> Value {
             }
             m.insert("album".into(), r);
         }
-        m.insert("albumReleaseId".into(), json!(release.id));
     }
+    m.insert(
+        "albumReleaseId".into(),
+        json!(t.release().map_or(0, |release| release.id)),
+    );
     let mut tracks = Vec::new();
     for track in t.tracks() {
         if let Some(mut r) = resource_of(|| library::track(State(state.clone()), Path(track.id))).await {

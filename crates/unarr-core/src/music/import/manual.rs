@@ -1009,6 +1009,18 @@ mod tests {
         assert_eq!(library.files_of_tracks(), [1]);
     }
 
+    /// A folder that is a link to itself is none, as in the original.
+    #[cfg(unix)]
+    #[test]
+    fn a_rescan_takes_a_folder_linked_to_itself_as_missing() {
+        let library = Library::new("circle");
+        let artist = library.root.join("music/Artist");
+        std::fs::remove_dir_all(&artist).unwrap();
+        std::os::unix::fs::symlink(&artist, &artist).unwrap();
+        library.scan(Some(vec![artist.to_string_lossy().into_owned()]));
+        assert_eq!(library.files_of_tracks(), [0]);
+    }
+
     #[test]
     fn a_rescan_that_cannot_read_a_folder_forgets_nothing() {
         let library = Library::new("unreadable");
