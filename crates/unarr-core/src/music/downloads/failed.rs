@@ -34,7 +34,10 @@ fn grabbed_history(conn: &Connection, download_id: &str) -> anyhow::Result<Vec<D
 /// `FailedDownloadService.Check`: an encrypted or failed item of a grab
 /// becomes `DownloadFailedPending`.
 pub fn check(conn: &Connection, t: &mut TrackedAlbumDownload) -> anyhow::Result<()> {
-    if t.state != TrackedDownloadState::Downloading {
+    if !matches!(
+        t.state,
+        TrackedDownloadState::Downloading | TrackedDownloadState::ImportBlocked
+    ) {
         return Ok(());
     }
     if t.item.is_encrypted || t.item.status == DownloadItemStatus::Failed {
@@ -561,7 +564,7 @@ mod tests {
     use crate::model::Protocol;
 
     #[test]
-    fn a_failed_download_of_no_grab_is_passed_over() {
+    fn a_failed_download_fails_when_it_was_grabbed() {
         let mut conn = Connection::open_in_memory().unwrap();
         crate::db::migrate(&mut conn, crate::Personality::Lidarr).unwrap();
         let info = ItemClientInfo {
@@ -595,5 +598,24 @@ mod tests {
             tracked.status_messages[0].messages,
             ["Download wasn't grabbed by Lidarr, skipping"]
         );
+        // One that was grabbed fails also after an import that was blocked,
+        // and not once it is imported.
+        conn.execute(
+            "INSERT INTO history (id, artist_id, album_id, track_id, source_title, date, quality, data, event_type, download_id)
+             VALUES (1, 1, 1, 0, 'a', '2026-01-01T00:00:00Z', '{}', '{}', ?1, 'a')",
+            [history_event::GRABBED],
+        )
+        .unwrap();
+        for (state, then) in [
+            (
+                TrackedDownloadState::ImportBlocked,
+                TrackedDownloadState::FailedPending,
+            ),
+            (TrackedDownloadState::Imported, TrackedDownloadState::Imported),
+        ] {
+            tracked.state = state;
+            check(&conn, &mut tracked).unwrap();
+            assert_eq!(tracked.state, then);
+        }
     }
 }
