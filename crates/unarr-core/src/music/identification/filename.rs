@@ -58,18 +58,13 @@ fn group<'a>(c: &'a Groups, name: &str) -> &'a str {
 /// `AggregateFilenameInfo.Aggregate`.
 pub fn aggregate(release: &mut LocalAlbumRelease) {
     let tracks = &release.local_tracks;
-    // `TrackNumbers.First()` throws on a file with no track numbers (a file
-    // whose tags could not be read): the augmenting service logs it, and
-    // nothing is aggregated.
-    if tracks.iter().any(|t| t.file_track_info.track_numbers.is_empty()) {
-        return;
-    }
+    // A file whose tags could not be read has no title, and no track numbers.
     let lacking = tracks.iter().any(|t| {
         t.file_track_info
             .title
             .as_deref()
             .is_none_or(|s| s.trim().is_empty())
-            || t.file_track_info.track_numbers[0] == 0
+            || t.file_track_info.track_numbers.first().is_none_or(|n| *n == 0)
             || t.file_track_info.disc_number == 0
     });
     if !lacking {
@@ -149,5 +144,25 @@ pub struct FilenameInfo;
 impl Augment for FilenameInfo {
     fn augment_release(&self, release: &mut LocalAlbumRelease) {
         aggregate(release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_without_tags_is_named_by_its_file_name() {
+        let track = LocalTrack {
+            path: "/music/Artist/Artist - Album - 01 - Title.ogg".into(),
+            ..Default::default()
+        };
+        assert!(track.file_track_info.track_numbers.is_empty());
+        let mut release = LocalAlbumRelease::new(vec![track]);
+        aggregate(&mut release);
+        let info = &release.local_tracks[0].file_track_info;
+        assert_eq!(info.artist_title.as_deref(), Some("Artist"));
+        assert_eq!(info.title.as_deref(), Some("Title"));
+        assert_eq!(info.track_numbers, [1]);
     }
 }

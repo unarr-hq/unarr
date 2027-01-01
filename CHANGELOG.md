@@ -35,6 +35,8 @@ an original (issue #9) is an entry of its own. How a version is cut:
   library stop there.
 - Sonarr: *Manual Import* shows the first version of an unknown quality as
   version 1, not 0, as in the original.
+- Lidarr: *Manual Import* reads the artist, the title and the number of a track
+  from its file name when the file has no tags it can read, as in the original.
 - Lidarr: a finished download is imported also when qBittorrent's list does not
   say where its files are, as with Mularr. It stayed in the queue with *Download
   doesn't contain intermediate path*.

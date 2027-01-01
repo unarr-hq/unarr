@@ -306,6 +306,14 @@
   {
     "of": "data",
     "app": "lidarr",
+    "request": "GET manual import page",
+    "case": "file a *link*",
+    "field": "size",
+    "reason": "A link has the size of the file it leads to (docs/DESIGN.md §33), not that of its name; one that leads nowhere has none."
+  },
+  {
+    "of": "data",
+    "app": "lidarr",
     "request": "GET rescan: files of the library",
     "case": "file a *link*, in the library",
     "field": "mediaInfo.*",
