@@ -40,6 +40,8 @@ an original (issue #9) is an entry of its own. How a version is cut:
 - Lidarr: a finished download is imported also when qBittorrent's list does not
   say where its files are, as with Mularr. It stayed in the queue with *Download
   doesn't contain intermediate path*.
+- Lidarr: a download that fails after its import was blocked is marked as
+  failed, as in the original. It stayed in the queue.
 - Lidarr: when a scan fails at one folder, the files it had already found
   missing disappear from the interface too.
 

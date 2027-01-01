@@ -194,9 +194,7 @@ impl MusicDownloads {
                             if import_item.is_some() {
                                 t.import_item = import_item.map(Box::new);
                             }
-                            if t.state == TrackedDownloadState::Downloading {
-                                failed::check(conn, &mut t)?;
-                            }
+                            failed::check(conn, &mut t)?;
                             crate::music::import::completed::check(conn, &mut t)?;
                             out.push(t);
                         }
